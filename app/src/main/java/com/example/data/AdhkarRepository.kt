@@ -1,0 +1,374 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.AdhkarCategory
+import com.example.model.AppSettings
+import com.example.model.AppThemeId
+import com.example.model.DailyAdhkarProgress
+import com.example.model.DhikrFontChoice
+import com.example.model.DhikrItem
+import com.example.model.HapticStrength
+import com.example.model.TasbeehState
+import com.example.model.ThemeMode
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Context.azkarDataStore by preferencesDataStore(name = "azkari_prefs")
+
+class AdhkarRepository(private val context: Context) {
+
+  private object Keys {
+    val THEME_ID = stringPreferencesKey("theme_id")
+    val THEME_MODE = stringPreferencesKey("theme_mode")
+    val FONT_SIZE = floatPreferencesKey("font_size")
+    val FONT_CHOICE = stringPreferencesKey("font_choice")
+    val HAPTIC_ENABLED = booleanPreferencesKey("haptic_enabled")
+    val HAPTIC_STRENGTH = stringPreferencesKey("haptic_strength")
+    val SOUND_ENABLED = booleanPreferencesKey("sound_enabled")
+    val AUTO_ADVANCE = booleanPreferencesKey("auto_advance")
+    val SHOW_NOTE = booleanPreferencesKey("show_note")
+    val SHOW_HIJRI = booleanPreferencesKey("show_hijri")
+
+    val PROGRESS_DATE = stringPreferencesKey("progress_date")
+    val PROGRESS_JSON = stringPreferencesKey("progress_json")
+
+    val TASBEEH_PRESET = stringPreferencesKey("tasbeeh_preset")
+    val TASBEEH_CUSTOM_TEXT = stringPreferencesKey("tasbeeh_custom_text")
+    val TASBEEH_TARGET = intPreferencesKey("tasbeeh_target")
+    val TASBEEH_SESSION = intPreferencesKey("tasbeeh_session")
+    val TASBEEH_TODAY = intPreferencesKey("tasbeeh_today")
+    val TASBEEH_LIFETIME = longPreferencesKey("tasbeeh_lifetime")
+    val TASBEEH_DATE = stringPreferencesKey("tasbeeh_date")
+  }
+
+  fun currentDateKey(): String {
+    return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+  }
+
+  fun loadCategories(): List<AdhkarCategory> {
+    return try {
+      val jsonText = context.assets.open("adhkar.json").bufferedReader(Charsets.UTF_8).use {
+        it.readText()
+      }
+      val array = JSONArray(jsonText)
+      buildList {
+        for (i in 0 until array.length()) {
+          val catObj = array.getJSONObject(i)
+          val itemsArr = catObj.getJSONArray("items")
+          val items = buildList {
+            for (j in 0 until itemsArr.length()) {
+              val itemObj = itemsArr.getJSONObject(j)
+              val note = if (itemObj.has("note") && !itemObj.isNull("note")) {
+                itemObj.getString("note").takeIf { it.isNotBlank() }
+              } else {
+                null
+              }
+              add(
+                DhikrItem(
+                  id = itemObj.getString("id"),
+                  text = itemObj.getString("text"),
+                  count = itemObj.getInt("count").coerceAtLeast(1),
+                  note = note,
+                )
+              )
+            }
+          }
+          add(
+            AdhkarCategory(
+              id = catObj.getString("id"),
+              title = catObj.getString("title"),
+              subtitle = catObj.optString("subtitle", ""),
+              items = items,
+            )
+          )
+        }
+      }
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  val settingsFlow: Flow<AppSettings> =
+    context.azkarDataStore.data.map { prefs ->
+      AppSettings(
+        themeId = AppThemeId.fromId(prefs[Keys.THEME_ID] ?: AppThemeId.ISLAMIC_GREEN.id),
+        themeMode = ThemeMode.fromId(prefs[Keys.THEME_MODE] ?: ThemeMode.AUTO.id),
+        dhikrFontSizeSp = (prefs[Keys.FONT_SIZE] ?: 26f).coerceIn(20f, 48f),
+        dhikrFontChoice = DhikrFontChoice.fromId(prefs[Keys.FONT_CHOICE] ?: DhikrFontChoice.AMIRI.id),
+        hapticEnabled = prefs[Keys.HAPTIC_ENABLED] ?: true,
+        hapticStrength = HapticStrength.fromId(prefs[Keys.HAPTIC_STRENGTH] ?: HapticStrength.MEDIUM.id),
+        soundEnabled = prefs[Keys.SOUND_ENABLED] ?: false,
+        autoAdvance = prefs[Keys.AUTO_ADVANCE] ?: true,
+        showNote = prefs[Keys.SHOW_NOTE] ?: true,
+        showHijriDate = prefs[Keys.SHOW_HIJRI] ?: true,
+      )
+    }
+
+  val progressFlow: Flow<DailyAdhkarProgress> =
+    context.azkarDataStore.data.map { prefs ->
+      val today = currentDateKey()
+      val storedDate = prefs[Keys.PROGRESS_DATE] ?: ""
+      if (storedDate != today) {
+        DailyAdhkarProgress(date = today, remainingByItem = emptyMap())
+      } else {
+        val raw = prefs[Keys.PROGRESS_JSON] ?: "{}"
+        DailyAdhkarProgress(date = today, remainingByItem = parseProgressMap(raw))
+      }
+    }
+
+  val tasbeehFlow: Flow<TasbeehState> =
+    context.azkarDataStore.data.map { prefs ->
+      val today = currentDateKey()
+      val storedDate = prefs[Keys.TASBEEH_DATE] ?: ""
+      val todayTotal = if (storedDate == today) (prefs[Keys.TASBEEH_TODAY] ?: 0) else 0
+      TasbeehState(
+        selectedPresetId = prefs[Keys.TASBEEH_PRESET] ?: "subhanallah",
+        customText = prefs[Keys.TASBEEH_CUSTOM_TEXT] ?: "سبحان الله وبحمده",
+        target = prefs[Keys.TASBEEH_TARGET] ?: 33,
+        sessionCount = prefs[Keys.TASBEEH_SESSION] ?: 0,
+        todayTotal = todayTotal,
+        lifetimeTotal = prefs[Keys.TASBEEH_LIFETIME] ?: 0L,
+        lastDate = today,
+      )
+    }
+
+  suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
+    val current = settingsFlow.first()
+    val updated = transform(current)
+    context.azkarDataStore.edit { prefs ->
+      prefs[Keys.THEME_ID] = updated.themeId.id
+      prefs[Keys.THEME_MODE] = updated.themeMode.id
+      prefs[Keys.FONT_SIZE] = updated.dhikrFontSizeSp.coerceIn(20f, 48f)
+      prefs[Keys.FONT_CHOICE] = updated.dhikrFontChoice.id
+      prefs[Keys.HAPTIC_ENABLED] = updated.hapticEnabled
+      prefs[Keys.HAPTIC_STRENGTH] = updated.hapticStrength.id
+      prefs[Keys.SOUND_ENABLED] = updated.soundEnabled
+      prefs[Keys.AUTO_ADVANCE] = updated.autoAdvance
+      prefs[Keys.SHOW_NOTE] = updated.showNote
+      prefs[Keys.SHOW_HIJRI] = updated.showHijriDate
+    }
+  }
+
+  suspend fun setItemRemaining(itemId: String, remaining: Int) {
+    val today = currentDateKey()
+    context.azkarDataStore.edit { prefs ->
+      val storedDate = prefs[Keys.PROGRESS_DATE] ?: ""
+      val map = if (storedDate == today) {
+        parseProgressMap(prefs[Keys.PROGRESS_JSON] ?: "{}").toMutableMap()
+      } else {
+        mutableMapOf()
+      }
+      map[itemId] = remaining.coerceAtLeast(0)
+      prefs[Keys.PROGRESS_DATE] = today
+      prefs[Keys.PROGRESS_JSON] = encodeProgressMap(map)
+    }
+  }
+
+  suspend fun resetTodayProgress() {
+    val today = currentDateKey()
+    context.azkarDataStore.edit { prefs ->
+      prefs[Keys.PROGRESS_DATE] = today
+      prefs[Keys.PROGRESS_JSON] = "{}"
+    }
+  }
+
+  suspend fun updateTasbeeh(transform: (TasbeehState) -> TasbeehState) {
+    val today = currentDateKey()
+    val current = tasbeehFlow.first()
+    val updated = transform(current)
+    context.azkarDataStore.edit { prefs ->
+      prefs[Keys.TASBEEH_PRESET] = updated.selectedPresetId
+      prefs[Keys.TASBEEH_CUSTOM_TEXT] = updated.customText
+      prefs[Keys.TASBEEH_TARGET] = updated.target
+      prefs[Keys.TASBEEH_SESSION] = updated.sessionCount.coerceAtLeast(0)
+      prefs[Keys.TASBEEH_TODAY] = updated.todayTotal.coerceAtLeast(0)
+      prefs[Keys.TASBEEH_LIFETIME] = updated.lifetimeTotal.coerceAtLeast(0L)
+      prefs[Keys.TASBEEH_DATE] = today
+    }
+  }
+
+  suspend fun resetLifetimeTasbeeh() {
+    val today = currentDateKey()
+    context.azkarDataStore.edit { prefs ->
+      prefs[Keys.TASBEEH_SESSION] = 0
+      prefs[Keys.TASBEEH_TODAY] = 0
+      prefs[Keys.TASBEEH_LIFETIME] = 0L
+      prefs[Keys.TASBEEH_DATE] = today
+    }
+  }
+
+  suspend fun exportBackupJson(): String {
+    val settings = settingsFlow.first()
+    val progress = progressFlow.first()
+    val tasbeeh = tasbeehFlow.first()
+
+    val root = JSONObject()
+    root.put("version", 1)
+    root.put("exportedAt", currentDateKey())
+
+    val settingsObj = JSONObject().apply {
+      put("themeId", settings.themeId.id)
+      put("themeMode", settings.themeMode.id)
+      put("dhikrFontSizeSp", settings.dhikrFontSizeSp.toDouble())
+      put("dhikrFontChoice", settings.dhikrFontChoice.id)
+      put("hapticEnabled", settings.hapticEnabled)
+      put("hapticStrength", settings.hapticStrength.id)
+      put("soundEnabled", settings.soundEnabled)
+      put("autoAdvance", settings.autoAdvance)
+      put("showNote", settings.showNote)
+      put("showHijriDate", settings.showHijriDate)
+    }
+    root.put("settings", settingsObj)
+
+    val progressObj = JSONObject().apply {
+      put("date", progress.date)
+      val itemsObj = JSONObject()
+      progress.remainingByItem.forEach { (k, v) -> itemsObj.put(k, v) }
+      put("remainingByItem", itemsObj)
+    }
+    root.put("progress", progressObj)
+
+    val tasbeehObj = JSONObject().apply {
+      put("selectedPresetId", tasbeeh.selectedPresetId)
+      put("customText", tasbeeh.customText)
+      put("target", tasbeeh.target)
+      put("sessionCount", tasbeeh.sessionCount)
+      put("todayTotal", tasbeeh.todayTotal)
+      put("lifetimeTotal", tasbeeh.lifetimeTotal)
+      put("lastDate", tasbeeh.lastDate)
+    }
+    root.put("tasbeeh", tasbeehObj)
+
+    return root.toString(2)
+  }
+
+  suspend fun importBackupJson(rawJson: String): Result<Unit> {
+    return try {
+      val root = JSONObject(rawJson.trim())
+      if (!root.has("settings") && !root.has("tasbeeh") && !root.has("progress")) {
+        return Result.failure(IllegalArgumentException("بنية ملف النسخة الاحتياطية غير صالحة"))
+      }
+
+      val settingsObj = root.optJSONObject("settings")
+      val progressObj = root.optJSONObject("progress")
+      val tasbeehObj = root.optJSONObject("tasbeeh")
+
+      // Validate types before mutating DataStore
+      val validatedTheme = settingsObj?.optString("themeId")?.let { AppThemeId.fromId(it) }
+      val validatedMode = settingsObj?.optString("themeMode")?.let { ThemeMode.fromId(it) }
+      val validatedSize = settingsObj?.optDouble("dhikrFontSizeSp", 26.0)?.toFloat()?.coerceIn(20f, 48f)
+      val validatedFont = settingsObj?.optString("fontChoice")?.ifBlank { null }
+        ?: settingsObj?.optString("dhikrFontChoice")
+
+      val today = currentDateKey()
+      val importedMap = mutableMapOf<String, Int>()
+      if (progressObj != null) {
+        val pDate = progressObj.optString("date", "")
+        val remObj = progressObj.optJSONObject("remainingByItem")
+        if (pDate == today && remObj != null) {
+          val keys = remObj.keys()
+          while (keys.hasNext()) {
+            val key = keys.next()
+            importedMap[key] = remObj.getInt(key).coerceAtLeast(0)
+          }
+        }
+      }
+
+      context.azkarDataStore.edit { prefs ->
+        if (settingsObj != null) {
+          if (validatedTheme != null) prefs[Keys.THEME_ID] = validatedTheme.id
+          if (validatedMode != null) prefs[Keys.THEME_MODE] = validatedMode.id
+          if (validatedSize != null) prefs[Keys.FONT_SIZE] = validatedSize
+          if (!validatedFont.isNullOrBlank()) {
+            prefs[Keys.FONT_CHOICE] = DhikrFontChoice.fromId(validatedFont).id
+          }
+          if (settingsObj.has("hapticEnabled")) {
+            prefs[Keys.HAPTIC_ENABLED] = settingsObj.getBoolean("hapticEnabled")
+          }
+          if (settingsObj.has("hapticStrength")) {
+            prefs[Keys.HAPTIC_STRENGTH] =
+              HapticStrength.fromId(settingsObj.getString("hapticStrength")).id
+          }
+          if (settingsObj.has("soundEnabled")) {
+            prefs[Keys.SOUND_ENABLED] = settingsObj.getBoolean("soundEnabled")
+          }
+          if (settingsObj.has("autoAdvance")) {
+            prefs[Keys.AUTO_ADVANCE] = settingsObj.getBoolean("autoAdvance")
+          }
+          if (settingsObj.has("showNote")) {
+            prefs[Keys.SHOW_NOTE] = settingsObj.getBoolean("showNote")
+          }
+          if (settingsObj.has("showHijriDate")) {
+            prefs[Keys.SHOW_HIJRI] = settingsObj.getBoolean("showHijriDate")
+          }
+        }
+
+        if (progressObj != null) {
+          prefs[Keys.PROGRESS_DATE] = today
+          prefs[Keys.PROGRESS_JSON] = encodeProgressMap(importedMap)
+        }
+
+        if (tasbeehObj != null) {
+          if (tasbeehObj.has("selectedPresetId")) {
+            prefs[Keys.TASBEEH_PRESET] = tasbeehObj.getString("selectedPresetId")
+          }
+          if (tasbeehObj.has("customText")) {
+            prefs[Keys.TASBEEH_CUSTOM_TEXT] = tasbeehObj.getString("customText")
+          }
+          if (tasbeehObj.has("target")) {
+            prefs[Keys.TASBEEH_TARGET] = tasbeehObj.getInt("target").coerceAtLeast(0)
+          }
+          if (tasbeehObj.has("sessionCount")) {
+            prefs[Keys.TASBEEH_SESSION] = tasbeehObj.getInt("sessionCount").coerceAtLeast(0)
+          }
+          if (tasbeehObj.has("todayTotal")) {
+            val tDate = tasbeehObj.optString("lastDate", today)
+            prefs[Keys.TASBEEH_TODAY] =
+              if (tDate == today) tasbeehObj.getInt("todayTotal").coerceAtLeast(0) else 0
+            prefs[Keys.TASBEEH_DATE] = today
+          }
+          if (tasbeehObj.has("lifetimeTotal")) {
+            prefs[Keys.TASBEEH_LIFETIME] = tasbeehObj.getLong("lifetimeTotal").coerceAtLeast(0L)
+          }
+        }
+      }
+      Result.success(Unit)
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+
+  private fun parseProgressMap(raw: String): Map<String, Int> {
+    return try {
+      val obj = JSONObject(raw)
+      buildMap {
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+          val k = keys.next()
+          put(k, obj.getInt(k).coerceAtLeast(0))
+        }
+      }
+    } catch (_: Exception) {
+      emptyMap()
+    }
+  }
+
+  private fun encodeProgressMap(map: Map<String, Int>): String {
+    val obj = JSONObject()
+    map.forEach { (k, v) -> obj.put(k, v) }
+    return obj.toString()
+  }
+}

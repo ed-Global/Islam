@@ -1,0 +1,732 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.model.AppSettings
+import com.example.model.AppThemeId
+import com.example.model.DhikrFontChoice
+import com.example.model.HapticStrength
+import com.example.model.ThemeMode
+import com.example.ui.components.ArabesqueHeaderBackground
+import com.example.ui.theme.AmiriFontFamily
+import com.example.ui.theme.CairoFontFamily
+import com.example.ui.theme.LocalAzkarColors
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(
+  settings: AppSettings,
+  onSelectTheme: (AppThemeId) -> Unit,
+  onSelectMode: (ThemeMode) -> Unit,
+  onFontSizeChange: (Float) -> Unit,
+  onFontChoiceChange: (DhikrFontChoice) -> Unit,
+  onHapticEnabledChange: (Boolean) -> Unit,
+  onHapticStrengthChange: (HapticStrength) -> Unit,
+  onSoundEnabledChange: (Boolean) -> Unit,
+  onAutoAdvanceChange: (Boolean) -> Unit,
+  onShowNoteChange: (Boolean) -> Unit,
+  onShowHijriDateChange: (Boolean) -> Unit,
+  onResetTodayProgress: (() -> Unit) -> Unit,
+  onResetLifetimeTasbeeh: (() -> Unit) -> Unit,
+  onExportBackupJson: ((String) -> Unit) -> Unit,
+  onImportBackupJson: (String, (Result<Unit>) -> Unit) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+  @Suppress("DEPRECATION")
+  val clipboardManager = LocalClipboardManager.current
+
+  var confirmResetToday by remember { mutableStateOf(false) }
+  var confirmResetLifetime by remember { mutableStateOf(false) }
+  var backupInput by remember { mutableStateOf("") }
+  var statusMessage by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+  if (confirmResetToday) {
+    AlertDialog(
+      onDismissRequest = { confirmResetToday = false },
+      title = { Text("إعادة تعيين أذكار اليوم") },
+      text = { Text("سيتم تصفير تقدم الأذكار المسجل لهذا اليوم فقط.") },
+      confirmButton = {
+        Button(
+          onClick = {
+            onResetTodayProgress {
+              statusMessage = "تم تصفير تقدم اليوم" to false
+            }
+            confirmResetToday = false
+          },
+        ) { Text("تأكيد") }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirmResetToday = false }) { Text("إلغاء") }
+      },
+    )
+  }
+
+  if (confirmResetLifetime) {
+    AlertDialog(
+      onDismissRequest = { confirmResetLifetime = false },
+      title = { Text("تصفير إجمالي السبحة") },
+      text = { Text("سيتم حذف إجمالي التسبيح التراكمي والعداد اليومي للسبحة بشكل نهائي.") },
+      confirmButton = {
+        Button(
+          onClick = {
+            onResetLifetimeTasbeeh {
+              statusMessage = "تم تصفير إجمالي السبحة" to false
+            }
+            confirmResetLifetime = false
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+        ) { Text("حذف وتصفير") }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirmResetLifetime = false }) { Text("إلغاء") }
+      },
+    )
+  }
+
+  Box(
+    modifier = modifier.fillMaxSize(),
+    contentAlignment = Alignment.TopCenter,
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .widthIn(max = 640.dp)
+        .verticalScroll(rememberScrollState())
+        .padding(bottom = 28.dp),
+    ) {
+      // Header
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)),
+      ) {
+        ArabesqueHeaderBackground(modifier = Modifier.matchParentSize())
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+              top = statusBarTop + 18.dp,
+              bottom = 20.dp,
+              start = 20.dp,
+              end = 20.dp,
+            ),
+        ) {
+          Text(
+            text = "الإعدادات",
+            style = MaterialTheme.typography.headlineMedium,
+            color = Color.White,
+          )
+          Spacer(modifier = Modifier.height(4.dp))
+          Text(
+            text = "تخصيص المظهر والسلوك والنسخ الاحتياطي",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.White.copy(alpha = 0.88f),
+          )
+        }
+      }
+
+      Spacer(modifier = Modifier.height(16.dp))
+
+      // Section 1: Appearance
+      SettingsSectionCard(
+        title = "المظهر",
+        icon = Icons.Rounded.Palette,
+      ) {
+        Text(
+          text = "لون السمة",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          AppThemeId.entries.forEach { themeItem ->
+            val selected = settings.themeId == themeItem
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { onSelectTheme(themeItem) }
+                .padding(4.dp)
+                .testTag("theme_swatch_${themeItem.id}"),
+            ) {
+              Box(
+                modifier = Modifier
+                  .size(44.dp)
+                  .clip(CircleShape)
+                  .background(
+                    if (themeItem.isAlwaysDark) Color.Black else Color(themeItem.primaryHex)
+                  )
+                  .border(
+                    width = if (selected) 3.dp else 1.5.dp,
+                    color = if (selected) {
+                      LocalAzkarColors.current.accent
+                    } else {
+                      LocalAzkarColors.current.cardBorder
+                    },
+                    shape = CircleShape,
+                  ),
+                contentAlignment = Alignment.Center,
+              ) {
+                if (selected) {
+                  Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = themeItem.labelAr,
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                  )
+                } else if (themeItem.isAlwaysDark) {
+                  Box(
+                    modifier = Modifier
+                      .size(14.dp)
+                      .clip(CircleShape)
+                      .background(Color(themeItem.primaryHex)),
+                  )
+                }
+              }
+              Spacer(modifier = Modifier.height(4.dp))
+              Text(
+                text = themeItem.labelAr,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (selected) {
+                  MaterialTheme.colorScheme.primary
+                } else {
+                  LocalAzkarColors.current.mutedText
+                },
+              )
+            }
+          }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        HorizontalDivider(color = LocalAzkarColors.current.cardBorder)
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Text(
+          text = "وضع العرض",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          ThemeMode.entries.forEach { mode ->
+            FilterChip(
+              selected = settings.themeMode == mode,
+              onClick = { onSelectMode(mode) },
+              enabled = !settings.themeId.isAlwaysDark,
+              label = { Text(mode.labelAr) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                selectedLabelColor = MaterialTheme.colorScheme.primary,
+              ),
+              modifier = Modifier
+                .weight(1f)
+                .testTag("theme_mode_${mode.id}"),
+            )
+          }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        HorizontalDivider(color = LocalAzkarColors.current.cardBorder)
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "حجم خط الأذكار",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Text(
+            text = "${settings.dhikrFontSizeSp.roundToInt()} px",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
+        Slider(
+          value = settings.dhikrFontSizeSp,
+          onValueChange = onFontSizeChange,
+          valueRange = 20f..48f,
+          modifier = Modifier.testTag("font_size_slider"),
+        )
+
+        val previewFont = if (settings.dhikrFontChoice == DhikrFontChoice.AMIRI) {
+          AmiriFontFamily
+        } else {
+          CairoFontFamily
+        }
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = LocalAzkarColors.current.softPrimaryContainer,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text(
+            text = "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ",
+            fontFamily = previewFont,
+            fontSize = settings.dhikrFontSizeSp.sp,
+            lineHeight = (settings.dhikrFontSizeSp * 1.5f).sp,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(14.dp),
+          )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+          text = "نوع الخط",
+          style = MaterialTheme.typography.labelLarge,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          DhikrFontChoice.entries.forEach { choice ->
+            FilterChip(
+              selected = settings.dhikrFontChoice == choice,
+              onClick = { onFontChoiceChange(choice) },
+              label = { Text(choice.labelAr) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                selectedLabelColor = MaterialTheme.colorScheme.primary,
+              ),
+              modifier = Modifier
+                .weight(1f)
+                .testTag("font_choice_${choice.id}"),
+            )
+          }
+        }
+      }
+
+      Spacer(modifier = Modifier.height(14.dp))
+
+      // Section 2: Behavior
+      SettingsSectionCard(
+        title = "السلوك",
+        icon = Icons.Rounded.Tune,
+      ) {
+        SettingsSwitchRow(
+          title = "الاهتزاز عند الضغط",
+          subtitle = "تنبيه لمسي خفيف مع كل تسبيحة وذكر",
+          checked = settings.hapticEnabled,
+          onCheckedChange = onHapticEnabledChange,
+          testTag = "switch_haptic",
+        )
+
+        if (settings.hapticEnabled) {
+          Spacer(modifier = Modifier.height(6.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            HapticStrength.entries.forEach { strength ->
+              FilterChip(
+                selected = settings.hapticStrength == strength,
+                onClick = { onHapticStrengthChange(strength) },
+                label = { Text(strength.labelAr) },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                  selectedLabelColor = MaterialTheme.colorScheme.primary,
+                ),
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("haptic_strength_${strength.id}"),
+              )
+            }
+          }
+        }
+
+        HorizontalDivider(
+          color = LocalAzkarColors.current.cardBorder,
+          modifier = Modifier.padding(vertical = 10.dp),
+        )
+
+        SettingsSwitchRow(
+          title = "صوت النقر",
+          subtitle = "نغمة هادئة مدمجة عند العد والاكتمال",
+          checked = settings.soundEnabled,
+          onCheckedChange = onSoundEnabledChange,
+          testTag = "switch_sound",
+        )
+
+        HorizontalDivider(
+          color = LocalAzkarColors.current.cardBorder,
+          modifier = Modifier.padding(vertical = 10.dp),
+        )
+
+        SettingsSwitchRow(
+          title = "الانتقال التلقائي للذكر التالي",
+          subtitle = "ينتقل بعد اكتمال العدد خلال 400 مللي ثانية",
+          checked = settings.autoAdvance,
+          onCheckedChange = onAutoAdvanceChange,
+          testTag = "switch_auto_advance",
+        )
+
+        HorizontalDivider(
+          color = LocalAzkarColors.current.cardBorder,
+          modifier = Modifier.padding(vertical = 10.dp),
+        )
+
+        SettingsSwitchRow(
+          title = "إظهار الفضل والمصدر",
+          subtitle = "عرض الملاحظة والحديث أسفل نص الذكر",
+          checked = settings.showNote,
+          onCheckedChange = onShowNoteChange,
+          testTag = "switch_show_note",
+        )
+
+        HorizontalDivider(
+          color = LocalAzkarColors.current.cardBorder,
+          modifier = Modifier.padding(vertical = 10.dp),
+        )
+
+        SettingsSwitchRow(
+          title = "إظهار التاريخ الهجري",
+          subtitle = "عرض التاريخ الهجري مع الميلادي في الرئيسية",
+          checked = settings.showHijriDate,
+          onCheckedChange = onShowHijriDateChange,
+          testTag = "switch_show_hijri",
+        )
+      }
+
+      Spacer(modifier = Modifier.height(14.dp))
+
+      // Section 3: Data
+      SettingsSectionCard(
+        title = "البيانات والنسخ الاحتياطي",
+        icon = Icons.Rounded.Storage,
+      ) {
+        OutlinedButton(
+          onClick = { confirmResetToday = true },
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .testTag("reset_today_button"),
+          shape = RoundedCornerShape(14.dp),
+        ) {
+          Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(8.dp))
+          Text("إعادة تعيين تقدم أذكار اليوم")
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        OutlinedButton(
+          onClick = { confirmResetLifetime = true },
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .testTag("reset_lifetime_button"),
+          shape = RoundedCornerShape(14.dp),
+          colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+        ) {
+          Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(8.dp))
+          Text("تصفير إجمالي السبحة الكلي")
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+        HorizontalDivider(color = LocalAzkarColors.current.cardBorder)
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Button(
+          onClick = {
+            onExportBackupJson { json ->
+              try {
+                clipboardManager.setText(AnnotatedString(json))
+                backupInput = json
+                statusMessage = "تم نسخ النسخة الاحتياطية JSON للحافظة" to false
+              } catch (_: Exception) {
+                backupInput = json
+                statusMessage = "تم تجهيز النص في الصندوق أدناه" to false
+              }
+            }
+          },
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .testTag("copy_backup_button"),
+          shape = RoundedCornerShape(14.dp),
+        ) {
+          Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(8.dp))
+          Text("نسخ نسخة احتياطية JSON")
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedTextField(
+          value = backupInput,
+          onValueChange = { backupInput = it },
+          label = { Text("الصق نص JSON هنا للاستعادة") },
+          minLines = 3,
+          maxLines = 6,
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("restore_backup_input"),
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        OutlinedButton(
+          onClick = {
+            if (backupInput.isBlank()) {
+              statusMessage = "يرجى لصق نص JSON صالح أولاً" to true
+            } else {
+              onImportBackupJson(backupInput) { result ->
+                result.onSuccess {
+                  statusMessage = "تمت استعادة البيانات والإعدادات بنجاح" to false
+                }.onFailure {
+                  statusMessage = "فشل التحقق: صيغة JSON غير صالحة" to true
+                }
+              }
+            }
+          },
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .testTag("restore_backup_button"),
+          shape = RoundedCornerShape(14.dp),
+        ) {
+          Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(modifier = Modifier.width(8.dp))
+          Text("استعادة من النسخة الاحتياطية")
+        }
+
+        statusMessage?.let { (msg, isError) ->
+          Spacer(modifier = Modifier.height(10.dp))
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (isError) {
+              MaterialTheme.colorScheme.errorContainer
+            } else {
+              LocalAzkarColors.current.softPrimaryContainer
+            },
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = msg,
+              style = MaterialTheme.typography.bodySmall,
+              color = if (isError) {
+                MaterialTheme.colorScheme.onErrorContainer
+              } else {
+                MaterialTheme.colorScheme.primary
+              },
+              modifier = Modifier.padding(12.dp),
+            )
+          }
+        }
+      }
+
+      Spacer(modifier = Modifier.height(14.dp))
+
+      // Section 4: About
+      SettingsSectionCard(
+        title = "حول التطبيق",
+        icon = Icons.Rounded.Info,
+      ) {
+        InfoLine(label = "الإصدار", value = "1.0.0")
+        Spacer(modifier = Modifier.height(8.dp))
+        InfoLine(label = "المصدر", value = "حصن المسلم - سعيد بن علي بن وهف القحطاني")
+        Spacer(modifier = Modifier.height(10.dp))
+        Surface(
+          shape = RoundedCornerShape(12.dp),
+          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text(
+            text = "يرجى مراجعة النصوص من مصدر موثوق",
+            style = MaterialTheme.typography.bodySmall,
+            color = LocalAzkarColors.current.mutedText,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(12.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SettingsSectionCard(
+  title: String,
+  icon: ImageVector,
+  content: @Composable () -> Unit,
+) {
+  Card(
+    shape = MaterialTheme.shapes.large,
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(horizontal = 16.dp),
+  ) {
+    Column(modifier = Modifier.padding(16.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = LocalAzkarColors.current.softPrimaryContainer,
+          modifier = Modifier.size(36.dp),
+        ) {
+          Box(contentAlignment = Alignment.Center) {
+            Icon(
+              imageVector = icon,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(20.dp),
+            )
+          }
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+          text = title,
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+      }
+      Spacer(modifier = Modifier.height(14.dp))
+      content()
+    }
+  }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+  title: String,
+  subtitle: String,
+  checked: Boolean,
+  onCheckedChange: (Boolean) -> Unit,
+  testTag: String,
+) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clickable { onCheckedChange(!checked) }
+      .padding(vertical = 4.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(modifier = Modifier.weight(1f)) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      Text(
+        text = subtitle,
+        style = MaterialTheme.typography.bodySmall,
+        color = LocalAzkarColors.current.mutedText,
+      )
+    }
+    Spacer(modifier = Modifier.width(12.dp))
+    Switch(
+      checked = checked,
+      onCheckedChange = onCheckedChange,
+      modifier = Modifier.testTag(testTag),
+    )
+  }
+}
+
+@Composable
+private fun InfoLine(label: String, value: String) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.Top,
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.bodyMedium,
+      color = LocalAzkarColors.current.mutedText,
+    )
+    Spacer(modifier = Modifier.width(16.dp))
+    Text(
+      text = value,
+      style = MaterialTheme.typography.bodyMedium,
+      color = MaterialTheme.colorScheme.onSurface,
+      textAlign = TextAlign.End,
+      modifier = Modifier.weight(1f),
+    )
+  }
+}

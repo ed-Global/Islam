@@ -1,0 +1,219 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.RadioButtonChecked
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.model.AppTab
+import com.example.ui.screens.DhikrScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.TasbeehScreen
+import com.example.ui.theme.AzkariTheme
+import com.example.viewmodel.AdhkarViewModel
+
+private data class NavDestination(
+  val tab: AppTab,
+  val label: String,
+  val selectedIcon: ImageVector,
+  val unselectedIcon: ImageVector,
+)
+
+private val NavDestinations = listOf(
+  NavDestination(AppTab.HOME, "الرئيسية", Icons.Rounded.Home, Icons.Outlined.Home),
+  NavDestination(
+    AppTab.TASBEEH,
+    "السبحة",
+    Icons.Rounded.RadioButtonChecked,
+    Icons.Outlined.RadioButtonChecked,
+  ),
+  NavDestination(AppTab.SETTINGS, "الإعدادات", Icons.Rounded.Settings, Icons.Outlined.Settings),
+)
+
+class MainActivity : ComponentActivity() {
+  override fun onCreate(savedInstanceState: Bundle?) {
+    super.onCreate(savedInstanceState)
+    enableEdgeToEdge()
+    setContent {
+      val viewModel: AdhkarViewModel = viewModel()
+      val settings by viewModel.settings.collectAsStateWithLifecycle()
+      val dailyProgress by viewModel.dailyProgress.collectAsStateWithLifecycle()
+      val tasbeehState by viewModel.tasbeehState.collectAsStateWithLifecycle()
+      val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
+      val activeCategoryId by viewModel.activeCategoryId.collectAsStateWithLifecycle()
+      val currentDhikrIndex by viewModel.currentDhikrIndex.collectAsStateWithLifecycle()
+      val showCompleted by viewModel.showCategoryCompleted.collectAsStateWithLifecycle()
+
+      AzkariTheme(settings = settings) {
+        val activeCategory = activeCategoryId?.let { id ->
+          viewModel.categories.firstOrNull { it.id == id }
+        }
+
+        if (activeCategory != null) {
+          DhikrScreen(
+            category = activeCategory,
+            currentIndex = currentDhikrIndex,
+            showCompletedView = showCompleted,
+            dailyProgress = dailyProgress,
+            settings = settings,
+            onTapCount = viewModel::tapCurrentDhikr,
+            onPrevious = viewModel::previousDhikr,
+            onNext = viewModel::nextDhikr,
+            onJumpToDhikr = viewModel::jumpToDhikr,
+            onResetDhikr = viewModel::resetCurrentDhikr,
+            onRestartCategory = viewModel::restartCategoryFromBeginning,
+            onBack = viewModel::closeCategory,
+          )
+        } else {
+          AzkariMainShell(
+            currentTab = currentTab,
+            onSelectTab = viewModel::selectTab,
+          ) { modifier ->
+            when (currentTab) {
+              AppTab.HOME -> HomeScreen(
+                categories = viewModel.categories,
+                dailyProgress = dailyProgress,
+                tasbeehState = tasbeehState,
+                settings = settings,
+                onOpenCategory = viewModel::openCategory,
+                onOpenTasbeeh = { viewModel.selectTab(AppTab.TASBEEH) },
+                modifier = modifier,
+              )
+
+              AppTab.TASBEEH -> TasbeehScreen(
+                tasbeehState = tasbeehState,
+                activeLabel = viewModel.getActiveTasbeehLabel(tasbeehState),
+                settings = settings,
+                onTap = viewModel::tapTasbeeh,
+                onSelectPreset = viewModel::selectTasbeehPreset,
+                onUpdateCustomText = viewModel::updateTasbeehCustomText,
+                onSelectTarget = viewModel::selectTasbeehTarget,
+                onResetSession = viewModel::resetTasbeehSession,
+                modifier = modifier,
+              )
+
+              AppTab.SETTINGS -> SettingsScreen(
+                settings = settings,
+                onSelectTheme = viewModel::setThemeId,
+                onSelectMode = viewModel::setThemeMode,
+                onFontSizeChange = viewModel::setFontSize,
+                onFontChoiceChange = viewModel::setFontChoice,
+                onHapticEnabledChange = viewModel::setHapticEnabled,
+                onHapticStrengthChange = viewModel::setHapticStrength,
+                onSoundEnabledChange = viewModel::setSoundEnabled,
+                onAutoAdvanceChange = viewModel::setAutoAdvance,
+                onShowNoteChange = viewModel::setShowNote,
+                onShowHijriDateChange = viewModel::setShowHijriDate,
+                onResetTodayProgress = viewModel::resetTodayAdhkarProgress,
+                onResetLifetimeTasbeeh = viewModel::resetLifetimeTasbeeh,
+                onExportBackupJson = viewModel::exportBackupJson,
+                onImportBackupJson = viewModel::importBackupJson,
+                modifier = modifier,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun AzkariMainShell(
+  currentTab: AppTab,
+  onSelectTab: (AppTab) -> Unit,
+  content: @Composable (Modifier) -> Unit,
+) {
+  BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val useRail = maxWidth >= 600.dp
+    if (useRail) {
+      Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+      ) { innerPadding ->
+        Row(
+          modifier = Modifier
+            .fillMaxSize()
+            .padding(innerPadding),
+        ) {
+          NavigationRail(
+            containerColor = MaterialTheme.colorScheme.surface,
+          ) {
+            NavDestinations.forEach { dest ->
+              val selected = currentTab == dest.tab
+              NavigationRailItem(
+                selected = selected,
+                onClick = { onSelectTab(dest.tab) },
+                icon = {
+                  Icon(
+                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                    contentDescription = dest.label,
+                  )
+                },
+                label = { Text(dest.label) },
+                modifier = Modifier.testTag("nav_${dest.tab.name.lowercase()}"),
+              )
+            }
+          }
+          content(Modifier.weight(1f).fillMaxSize())
+        }
+      }
+    } else {
+      Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = {
+          NavigationBar(
+            containerColor = MaterialTheme.colorScheme.surface,
+          ) {
+            NavDestinations.forEach { dest ->
+              val selected = currentTab == dest.tab
+              NavigationBarItem(
+                selected = selected,
+                onClick = { onSelectTab(dest.tab) },
+                icon = {
+                  Icon(
+                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                    contentDescription = dest.label,
+                  )
+                },
+                label = { Text(dest.label) },
+                modifier = Modifier.testTag("nav_${dest.tab.name.lowercase()}"),
+              )
+            }
+          }
+        },
+      ) { innerPadding ->
+        content(Modifier.fillMaxSize().padding(innerPadding))
+      }
+    }
+  }
+}

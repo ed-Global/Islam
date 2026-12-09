@@ -1,0 +1,6 @@
+{
+  "name": "أذكاري",
+  "description": "تطبيق أذكار المسلم اليومية والسبحة الإلكترونية يعمل بالكامل بدون إنترنت",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
