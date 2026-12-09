@@ -28,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
@@ -548,29 +549,58 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        OutlinedButton(
-          onClick = {
-            if (backupInput.isBlank()) {
-              statusMessage = "يرجى لصق نص JSON صالح أولاً" to true
-            } else {
-              onImportBackupJson(backupInput) { result ->
-                result.onSuccess {
-                  statusMessage = "تمت استعادة البيانات والإعدادات بنجاح" to false
-                }.onFailure {
-                  statusMessage = "فشل التحقق: صيغة JSON غير صالحة" to true
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          OutlinedButton(
+            onClick = {
+              try {
+                val clip = clipboardManager.getText()?.text
+                if (!clip.isNullOrBlank()) {
+                  backupInput = clip
+                  statusMessage = "تم لصق النص من الحافظة" to false
+                } else {
+                  statusMessage = "الحافظة فارغة" to true
+                }
+              } catch (_: Exception) {
+                statusMessage = "تعذر القراءة من الحافظة" to true
+              }
+            },
+            modifier = Modifier
+              .height(48.dp)
+              .testTag("paste_backup_button"),
+            shape = RoundedCornerShape(14.dp),
+          ) {
+            Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("لصق")
+          }
+
+          OutlinedButton(
+            onClick = {
+              if (backupInput.isBlank()) {
+                statusMessage = "يرجى لصق نص JSON صالح أولاً" to true
+              } else {
+                onImportBackupJson(backupInput) { result ->
+                  result.onSuccess {
+                    statusMessage = "تمت استعادة البيانات والإعدادات بنجاح" to false
+                  }.onFailure {
+                    statusMessage = "فشل التحقق: صيغة JSON غير صالحة" to true
+                  }
                 }
               }
-            }
-          },
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .testTag("restore_backup_button"),
-          shape = RoundedCornerShape(14.dp),
-        ) {
-          Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(8.dp))
-          Text("استعادة من النسخة الاحتياطية")
+            },
+            modifier = Modifier
+              .weight(1f)
+              .height(48.dp)
+              .testTag("restore_backup_button"),
+            shape = RoundedCornerShape(14.dp),
+          ) {
+            Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("استعادة النسخة")
+          }
         }
 
         statusMessage?.let { (msg, isError) ->

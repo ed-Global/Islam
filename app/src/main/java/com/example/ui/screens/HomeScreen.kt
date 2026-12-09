@@ -69,8 +69,18 @@ fun HomeScreen(
 ) {
   val gregorianDate = remember(dailyProgress.date) { ArabicDateFormatter.formatGregorianArabic() }
   val hijriDate = remember(dailyProgress.date) { ArabicDateFormatter.formatHijriArabic() }
-  val recommendedId = remember { ArabicDateFormatter.smartRecommendedCategoryId() }
+  val recommendedId = remember(dailyProgress.date) { ArabicDateFormatter.smartRecommendedCategoryId() }
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
+  val totalDailyAdhkar = remember(categories) { categories.sumOf { it.items.size } }
+  val completedDailyAdhkar = categories.sumOf { cat ->
+    cat.items.count { item -> (dailyProgress.remainingByItem[item.id] ?: item.count) <= 0 }
+  }
+  val overallDailyProgress by animateFloatAsState(
+    targetValue = if (totalDailyAdhkar > 0) completedDailyAdhkar.toFloat() / totalDailyAdhkar.toFloat() else 0f,
+    animationSpec = spring(),
+    label = "home_daily_progress",
+  )
 
   Box(
     modifier = modifier.fillMaxSize(),
@@ -96,7 +106,7 @@ fun HomeScreen(
               .fillMaxWidth()
               .padding(
                 top = statusBarTop + 20.dp,
-                bottom = 24.dp,
+                bottom = 22.dp,
                 start = 20.dp,
                 end = 20.dp,
               ),
@@ -140,6 +150,46 @@ fun HomeScreen(
                     contentDescription = null,
                     tint = LocalAzkarColors.current.accent,
                     modifier = Modifier.size(28.dp),
+                  )
+                }
+              }
+            }
+
+            if (totalDailyAdhkar > 0) {
+              Spacer(modifier = Modifier.height(16.dp))
+              Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color.White.copy(alpha = 0.14f),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                  Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Text(
+                      text = "إنجاز اليوم",
+                      style = MaterialTheme.typography.labelLarge,
+                      color = Color.White,
+                    )
+                    Text(
+                      text = "$completedDailyAdhkar / $totalDailyAdhkar ذكر",
+                      style = MaterialTheme.typography.labelMedium,
+                      color = LocalAzkarColors.current.accent,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  }
+                  Spacer(modifier = Modifier.height(6.dp))
+                  LinearProgressIndicator(
+                    progress = { overallDailyProgress },
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .height(6.dp)
+                      .clip(RoundedCornerShape(4.dp)),
+                    color = LocalAzkarColors.current.accent,
+                    trackColor = Color.White.copy(alpha = 0.22f),
+                    strokeCap = StrokeCap.Round,
                   )
                 }
               }

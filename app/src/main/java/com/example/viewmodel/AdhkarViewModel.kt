@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -31,6 +32,8 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   val categories: List<AdhkarCategory> = repository.loadCategories()
 
+  private val currentDateFlow = MutableStateFlow(repository.currentDateKey())
+
   val settings: StateFlow<AppSettings> =
     repository.settingsFlow.stateIn(
       scope = viewModelScope,
@@ -39,18 +42,29 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     )
 
   val dailyProgress: StateFlow<DailyAdhkarProgress> =
-    repository.progressFlow.stateIn(
+    combine(repository.progressFlow, currentDateFlow) { progress, today ->
+      if (progress.date == today) progress else DailyAdhkarProgress(date = today)
+    }.stateIn(
       scope = viewModelScope,
       started = SharingStarted.Eagerly,
       initialValue = DailyAdhkarProgress(date = repository.currentDateKey()),
     )
 
   val tasbeehState: StateFlow<TasbeehState> =
-    repository.tasbeehFlow.stateIn(
+    combine(repository.tasbeehFlow, currentDateFlow) { tasbeeh, today ->
+      if (tasbeeh.lastDate == today) tasbeeh else tasbeeh.copy(todayTotal = 0, lastDate = today)
+    }.stateIn(
       scope = viewModelScope,
       started = SharingStarted.Eagerly,
       initialValue = TasbeehState(lastDate = repository.currentDateKey()),
     )
+
+  fun refreshDateIfNeeded() {
+    val latest = repository.currentDateKey()
+    if (currentDateFlow.value != latest) {
+      currentDateFlow.value = latest
+    }
+  }
 
   private val _currentTab = MutableStateFlow(AppTab.HOME)
   val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()

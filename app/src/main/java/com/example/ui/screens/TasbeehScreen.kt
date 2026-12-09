@@ -5,6 +5,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -31,20 +31,26 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,11 +65,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppSettings
@@ -75,7 +83,7 @@ import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.CairoFontFamily
 import com.example.ui.theme.LocalAzkarColors
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun TasbeehScreen(
   tasbeehState: TasbeehState,
@@ -91,6 +99,7 @@ fun TasbeehScreen(
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   var showResetDialog by remember { mutableStateOf(false) }
   var showCustomTargetDialog by remember { mutableStateOf(false) }
+  var showOptionsSheet by remember { mutableStateOf(false) }
   var customTargetInput by remember { mutableStateOf("100") }
 
   val targetOptions = listOf(33, 100, 500, 1000, 0)
@@ -162,6 +171,140 @@ fun TasbeehScreen(
     )
   }
 
+  if (showOptionsSheet) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+      onDismissRequest = { showOptionsSheet = false },
+      sheetState = sheetState,
+      containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 20.dp)
+          .padding(bottom = 24.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "اختيار الذكر والهدف",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          TextButton(onClick = { showOptionsSheet = false }) {
+            Text("إغلاق")
+          }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        HorizontalDivider(color = LocalAzkarColors.current.cardBorder)
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Text(
+          text = "الأذكار",
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          DefaultTasbeehPresets.forEach { preset ->
+            val selected = tasbeehState.selectedPresetId == preset.id
+            FilterChip(
+              selected = selected,
+              onClick = {
+                onSelectPreset(preset.id)
+                if (!preset.isCustom) {
+                  showOptionsSheet = false
+                }
+              },
+              label = { Text(preset.text) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                selectedLabelColor = MaterialTheme.colorScheme.primary,
+              ),
+              modifier = Modifier.testTag("tasbeeh_preset_${preset.id}"),
+            )
+          }
+        }
+
+        if (tasbeehState.selectedPresetId == "custom") {
+          Spacer(modifier = Modifier.height(12.dp))
+          OutlinedTextField(
+            value = tasbeehState.customText,
+            onValueChange = onUpdateCustomText,
+            label = { Text("نص الذكر المخصص") },
+            singleLine = true,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("tasbeeh_custom_text_input"),
+          )
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        Text(
+          text = "الهدف",
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          targetOptions.forEach { targetVal ->
+            val label = if (targetVal == 0) "مفتوح" else targetVal.toString()
+            FilterChip(
+              selected = tasbeehState.target == targetVal,
+              onClick = {
+                onSelectTarget(targetVal)
+                showOptionsSheet = false
+              },
+              label = { Text(label) },
+              colors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                selectedLabelColor = MaterialTheme.colorScheme.primary,
+              ),
+              modifier = Modifier.testTag("tasbeeh_target_$targetVal"),
+            )
+          }
+          FilterChip(
+            selected = !isPresetTarget,
+            onClick = {
+              customTargetInput = if (tasbeehState.target > 0) tasbeehState.target.toString() else "100"
+              showCustomTargetDialog = true
+            },
+            label = {
+              Text(if (!isPresetTarget) "مخصص (${tasbeehState.target})" else "رقم مخصص")
+            },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+              selectedLabelColor = MaterialTheme.colorScheme.primary,
+            ),
+            modifier = Modifier.testTag("tasbeeh_target_custom"),
+          )
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+        Button(
+          onClick = { showOptionsSheet = false },
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp),
+          shape = RoundedCornerShape(14.dp),
+        ) {
+          Text("تم — العودة للتسبيح")
+        }
+      }
+    }
+  }
+
   Box(
     modifier = modifier.fillMaxSize(),
     contentAlignment = Alignment.TopCenter,
@@ -169,24 +312,22 @@ fun TasbeehScreen(
     Column(
       modifier = Modifier
         .fillMaxSize()
-        .widthIn(max = 640.dp)
-        .verticalScroll(rememberScrollState())
-        .padding(bottom = 24.dp),
+        .widthIn(max = 640.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      // Header
+      // Compact Header
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)),
+          .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)),
       ) {
         ArabesqueHeaderBackground(modifier = Modifier.matchParentSize())
         Column(
           modifier = Modifier
             .fillMaxWidth()
             .padding(
-              top = statusBarTop + 18.dp,
-              bottom = 20.dp,
+              top = statusBarTop + 14.dp,
+              bottom = 14.dp,
               start = 20.dp,
               end = 20.dp,
             ),
@@ -194,28 +335,30 @@ fun TasbeehScreen(
         ) {
           Text(
             text = "السبحة الإلكترونية",
-            style = MaterialTheme.typography.headlineMedium,
+            style = MaterialTheme.typography.titleLarge,
             color = Color.White,
           )
-          Spacer(modifier = Modifier.height(6.dp))
+          Spacer(modifier = Modifier.height(4.dp))
           Text(
             text = activeLabel,
             fontFamily = dhikrFontFamily,
-            fontSize = 24.sp,
+            fontSize = 23.sp,
             color = LocalAzkarColors.current.accent,
             textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
           )
         }
       }
 
-      Spacer(modifier = Modifier.height(16.dp))
+      Spacer(modifier = Modifier.height(10.dp))
 
-      // Stats Row
+      // Compact Stats Row
       Row(
         modifier = Modifier
           .fillMaxWidth()
           .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         StatBox(
           title = "الجلسة",
@@ -234,124 +377,139 @@ fun TasbeehScreen(
         )
       }
 
-      Spacer(modifier = Modifier.height(24.dp))
+      Spacer(modifier = Modifier.height(10.dp))
 
-      // Big Tap Counter Ring
-      TasbeehTapCircle(
-        count = tasbeehState.sessionCount,
-        target = tasbeehState.target,
-        onClick = onTap,
-      )
-
-      Spacer(modifier = Modifier.height(18.dp))
-
-      // Reset session button
-      OutlinedButton(
-        onClick = { showResetDialog = true },
-        shape = RoundedCornerShape(14.dp),
-        modifier = Modifier
-          .height(48.dp)
-          .testTag("tasbeeh_reset_button"),
-        contentPadding = PaddingValues(horizontal = 20.dp),
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.Refresh,
-          contentDescription = null,
-          modifier = Modifier.size(18.dp),
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text("تصفير الجلسة")
-      }
-
-      Spacer(modifier = Modifier.height(22.dp))
-
-      // Presets Card
+      // Pull/Tap Strip for Choosing Dhikr & Target (hides cleanly when dismissed)
       Card(
-        shape = MaterialTheme.shapes.large,
+        onClick = { showOptionsSheet = true },
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
         modifier = Modifier
           .fillMaxWidth()
-          .padding(horizontal = 16.dp),
-      ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-          Text(
-            text = "اختر الذكر",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-          Spacer(modifier = Modifier.height(10.dp))
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            DefaultTasbeehPresets.forEach { preset ->
-              val selected = tasbeehState.selectedPresetId == preset.id
-              FilterChip(
-                selected = selected,
-                onClick = { onSelectPreset(preset.id) },
-                label = { Text(preset.text) },
-                colors = FilterChipDefaults.filterChipColors(
-                  selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                  selectedLabelColor = MaterialTheme.colorScheme.primary,
-                ),
-                modifier = Modifier.testTag("tasbeeh_preset_${preset.id}"),
-              )
+          .padding(horizontal = 16.dp)
+          .pointerInput(Unit) {
+            detectVerticalDragGestures { _, dragAmount ->
+              if (dragAmount > 16f || dragAmount < -16f) {
+                showOptionsSheet = true
+              }
             }
           }
+          .testTag("tasbeeh_options_strip"),
+      ) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Tune,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+          )
+          Spacer(modifier = Modifier.width(10.dp))
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "الأذكار والهدف",
+              style = MaterialTheme.typography.labelLarge,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+              text = "الهدف: ${if (tasbeehState.target > 0) tasbeehState.target else "مفتوح"} • اضغط أو اسحب للتغيير",
+              style = MaterialTheme.typography.bodySmall,
+              color = LocalAzkarColors.current.mutedText,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          Icon(
+            imageVector = Icons.Rounded.KeyboardArrowDown,
+            contentDescription = "فتح قائمة الأذكار",
+            tint = MaterialTheme.colorScheme.primary,
+          )
+        }
+      }
 
-          if (tasbeehState.selectedPresetId == "custom") {
-            Spacer(modifier = Modifier.height(10.dp))
-            OutlinedTextField(
-              value = tasbeehState.customText,
-              onValueChange = onUpdateCustomText,
-              label = { Text("نص الذكر المخصص") },
-              singleLine = true,
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("tasbeeh_custom_text_input"),
+      Spacer(modifier = Modifier.height(10.dp))
+
+      // Spacious Thumb-Zone Tap Pad occupying the lower half of the screen
+      Card(
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 20.dp, bottomEnd = 20.dp),
+        colors = CardDefaults.cardColors(
+          containerColor = MaterialTheme.colorScheme.surface,
+        ),
+        border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .weight(1f)
+          .padding(horizontal = 14.dp)
+          .padding(bottom = 12.dp)
+          .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 20.dp, bottomEnd = 20.dp))
+          .clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = androidx.compose.material3.ripple(),
+            role = Role.Button,
+            onClick = onTap,
+          )
+          .testTag("tasbeeh_thumb_pad"),
+      ) {
+        androidx.compose.foundation.layout.BoxWithConstraints(
+          modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        ) {
+          val circleSize = if (maxHeight < 290.dp) 148.dp else 196.dp
+
+          // Reset button tucked safely at top-end of the tap pad
+          FilledTonalIconButton(
+            onClick = { showResetDialog = true },
+            modifier = Modifier
+              .align(Alignment.TopEnd)
+              .size(48.dp)
+              .testTag("tasbeeh_reset_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Refresh,
+              contentDescription = "تصفير الجلسة",
             )
           }
 
-          Spacer(modifier = Modifier.height(16.dp))
-
-          Text(
-            text = "الهدف",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-          )
-          Spacer(modifier = Modifier.height(10.dp))
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            targetOptions.forEach { targetVal ->
-              val label = if (targetVal == 0) "مفتوح" else targetVal.toString()
-              FilterChip(
-                selected = tasbeehState.target == targetVal,
-                onClick = { onSelectTarget(targetVal) },
-                label = { Text(label) },
-                colors = FilterChipDefaults.filterChipColors(
-                  selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                  selectedLabelColor = MaterialTheme.colorScheme.primary,
-                ),
-                modifier = Modifier.testTag("tasbeeh_target_$targetVal"),
+          if (tasbeehState.target > 0 && tasbeehState.sessionCount >= tasbeehState.target) {
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = LocalAzkarColors.current.accent.copy(alpha = 0.2f),
+              modifier = Modifier.align(Alignment.TopStart),
+            ) {
+              Text(
+                text = "أتممت الهدف (${tasbeehState.target}) ✓",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
               )
             }
-            FilterChip(
-              selected = !isPresetTarget,
-              onClick = {
-                customTargetInput = if (tasbeehState.target > 0) tasbeehState.target.toString() else "100"
-                showCustomTargetDialog = true
-              },
-              label = {
-                Text(if (!isPresetTarget) "مخصص (${tasbeehState.target})" else "رقم مخصص")
-              },
-              colors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                selectedLabelColor = MaterialTheme.colorScheme.primary,
-              ),
-              modifier = Modifier.testTag("tasbeeh_target_custom"),
+          }
+
+          // Positioned low in the pad right under the thumb for effortless one-handed tapping
+          Column(
+            modifier = Modifier
+              .align(Alignment.BottomCenter)
+              .padding(bottom = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            TasbeehTapCircle(
+              count = tasbeehState.sessionCount,
+              target = tasbeehState.target,
+              circleSize = circleSize,
+              onClick = onTap,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+              text = "اضغط في أي مكان بهذه المساحة للتسبيح",
+              style = MaterialTheme.typography.bodySmall,
+              color = LocalAzkarColors.current.mutedText,
             )
           }
         }
@@ -375,7 +533,7 @@ private fun StatBox(
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(vertical = 12.dp, horizontal = 8.dp),
+        .padding(vertical = 8.dp, horizontal = 6.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       Text(
@@ -383,10 +541,11 @@ private fun StatBox(
         style = MaterialTheme.typography.bodySmall,
         color = LocalAzkarColors.current.mutedText,
       )
-      Spacer(modifier = Modifier.height(4.dp))
+      Spacer(modifier = Modifier.height(2.dp))
       Text(
         text = value,
-        style = MaterialTheme.typography.titleLarge,
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.primary,
       )
     }
@@ -397,6 +556,7 @@ private fun StatBox(
 private fun TasbeehTapCircle(
   count: Int,
   target: Int,
+  circleSize: androidx.compose.ui.unit.Dp,
   onClick: () -> Unit,
 ) {
   val interactionSource = remember { MutableInteractionSource() }
@@ -425,7 +585,7 @@ private fun TasbeehTapCircle(
 
   Box(
     modifier = Modifier
-      .size(214.dp)
+      .size(circleSize)
       .scale(scale)
       .clip(CircleShape)
       .clickable(
@@ -438,7 +598,7 @@ private fun TasbeehTapCircle(
     contentAlignment = Alignment.Center,
   ) {
     Canvas(modifier = Modifier.fillMaxSize()) {
-      val strokePx = 11.dp.toPx()
+      val strokePx = 10.dp.toPx()
       val inset = strokePx / 2f + 4.dp.toPx()
       val arcSize = Size(this.size.width - inset * 2, this.size.height - inset * 2)
 
@@ -466,7 +626,7 @@ private fun TasbeehTapCircle(
     Surface(
       shape = CircleShape,
       color = if (targetReached) accent.copy(alpha = 0.16f) else primary.copy(alpha = 0.08f),
-      modifier = Modifier.size(174.dp),
+      modifier = Modifier.size(circleSize - 34.dp),
     ) {
       Column(
         modifier = Modifier.fillMaxSize(),
@@ -475,7 +635,7 @@ private fun TasbeehTapCircle(
       ) {
         Text(
           text = count.toString(),
-          fontSize = 46.sp,
+          fontSize = 44.sp,
           fontWeight = FontWeight.Bold,
           color = primary,
         )

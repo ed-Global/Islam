@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -65,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -103,6 +106,7 @@ fun DhikrScreen(
 
   val snackbarHostState = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
+  val context = LocalContext.current
   @Suppress("DEPRECATION")
   val clipboardManager = LocalClipboardManager.current
   var showIndexSheet by remember { mutableStateOf(false) }
@@ -481,7 +485,7 @@ fun DhikrScreen(
                 remaining = remaining,
                 total = item.count,
                 isCompleted = isItemDone,
-                label = "متبقي",
+                label = if (item.count > 1) "من ${item.count}" else "متبقي",
                 onClick = onTapCount,
                 size = 124.dp,
                 testTag = "dhikr_counter_button",
@@ -513,7 +517,7 @@ fun DhikrScreen(
                   Text("السابق")
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                   FilledTonalIconButton(
                     onClick = onResetDhikr,
                     modifier = Modifier
@@ -546,6 +550,37 @@ fun DhikrScreen(
                     Icon(
                       imageVector = Icons.Rounded.ContentCopy,
                       contentDescription = "نسخ الذكر",
+                    )
+                  }
+
+                  FilledTonalIconButton(
+                    onClick = {
+                      try {
+                        val shareText = buildString {
+                          append(item.text)
+                          if (!item.note.isNullOrBlank()) {
+                            append("\n\n— ")
+                            append(item.note)
+                          }
+                        }
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                          type = "text/plain"
+                          putExtra(Intent.EXTRA_TEXT, shareText)
+                        }
+                        context.startActivity(Intent.createChooser(intent, "مشاركة الذكر"))
+                      } catch (_: Exception) {
+                        scope.launch {
+                          snackbarHostState.showSnackbar("تعذر فتح المشاركة")
+                        }
+                      }
+                    },
+                    modifier = Modifier
+                      .size(48.dp)
+                      .testTag("dhikr_share_button"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.Share,
+                      contentDescription = "مشاركة الذكر",
                     )
                   }
                 }
