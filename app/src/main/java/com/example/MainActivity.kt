@@ -1,8 +1,12 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,7 +36,6 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -52,29 +55,43 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
+import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.AppTab
+import com.example.notifications.AzkarNotificationManager
+import com.example.ui.screens.BatteryGuideScreen
 import com.example.ui.screens.DhikrScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.PrayerTimesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TasbeehScreen
 import com.example.ui.theme.AzkariTheme
 import com.example.util.LocationHelper
 import com.example.viewmodel.AdhkarViewModel
+import kotlinx.coroutines.launch
+
+private enum class SettingsSubScreen {
+  MAIN,
+  NOTIFICATIONS,
+  BATTERY_GUIDE,
+}
 
 private data class NavDestination(
   val tab: AppTab,
@@ -96,9 +113,15 @@ private val NavDestinations = listOf(
 )
 
 class MainActivity : ComponentActivity() {
+
+  private var pendingLaunchIntent by mutableStateOf<Intent?>(null)
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    AzkarNotificationManager.createChannels(this)
+    pendingLaunchIntent = intent
+
     setContent {
       val viewModel: AdhkarViewModel = viewModel()
       val categories by viewModel.categories.collectAsStateWithLifecycle()
@@ -110,14 +133,100 @@ class MainActivity : ComponentActivity() {
       val prayerSchedule by viewModel.prayerSchedule.collectAsStateWithLifecycle()
       val gpsStatus by viewModel.gpsStatus.collectAsStateWithLifecycle()
       val prayerSettingsLoaded by viewModel.prayerSettingsLoaded.collectAsStateWithLifecycle()
+      val notificationSettings by viewModel.notificationSettings.collectAsStateWithLifecycle()
+      val notificationSettingsLoaded by viewModel.notificationSettingsLoaded.collectAsStateWithLifecycle()
       val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
       val activeCategoryId by viewModel.activeCategoryId.collectAsStateWithLifecycle()
       val currentDhikrIndex by viewModel.currentDhikrIndex.collectAsStateWithLifecycle()
       val showCompleted by viewModel.showCategoryCompleted.collectAsStateWithLifecycle()
+
       val snackbarHostState = remember { SnackbarHostState() }
       val scope = rememberCoroutineScope()
       val context = LocalContext.current
       var lastBackPressAt by remember { mutableLongStateOf(0L) }
+      var settingsSubScreen by rememberSaveable { mutableStateOf(SettingsSubScreen.MAIN) }
+
+      var hasNotifPermission by remember {
+        mutableStateOf(AzkarNotificationManager.hasNotificationPermission(context))
+      }
+      var canExactAlarms by remember {
+        mutableStateOf(AzkarNotificationManager.canScheduleExactAlarms(context))
+      }
+      var isBatteryUnrestricted by remember {
+        mutableStateOf(AzkarNotificationManager.isIgnoringBatteryOptimizations(context))
+      }
+      var notifOnboardingStep by rememberSaveable { mutableIntStateOf(0) }
+      var notifPermRequestedOnce by rememberSaveable { mutableStateOf(false) }
+
+      val openExactAlarmSettings: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          val alarmIntent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+          }
+          try {
+            startActivity(alarmIntent)
+          } catch (_: Exception) {
+            try {
+              startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                  data = Uri.fromParts("package", context.packageName, null)
+                },
+              )
+            } catch (_: Exception) {
+            }
+          }
+        }
+      }
+
+      val openAppNotificationSettings: () -> Unit = {
+        val sysNotifIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+          }
+        } else {
+          Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+          }
+        }
+        try {
+          startActivity(sysNotifIntent)
+        } catch (_: Exception) {
+        }
+      }
+
+      val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+      ) { granted ->
+        hasNotifPermission = granted || AzkarNotificationManager.hasNotificationPermission(context)
+        notifPermRequestedOnce = true
+        if (granted) {
+          viewModel.rescheduleNotifications()
+        }
+        if (!notificationSettings.hasPromptedNotificationPermissions) {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !AzkarNotificationManager.canScheduleExactAlarms(context)) {
+            notifOnboardingStep = 2
+          } else {
+            notifOnboardingStep = 0
+            viewModel.markNotificationPermissionsPrompted()
+          }
+        }
+      }
+
+      val requestNotificationPermissionOrOpenSettings: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+          val canShowRationale = ActivityCompat.shouldShowRequestPermissionRationale(
+            this@MainActivity,
+            Manifest.permission.POST_NOTIFICATIONS,
+          )
+          if (notifPermRequestedOnce && !canShowRationale) {
+            openAppNotificationSettings()
+          } else {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+          }
+        } else {
+          openAppNotificationSettings()
+        }
+      }
 
       val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -149,13 +258,72 @@ class MainActivity : ComponentActivity() {
         }
       }
 
+      LaunchedEffect(pendingLaunchIntent, categories) {
+        val launchIntent = pendingLaunchIntent ?: return@LaunchedEffect
+        val targetCatId = launchIntent.getStringExtra(AzkarNotificationManager.EXTRA_TARGET_CATEGORY_ID)
+        val targetTab = launchIntent.getStringExtra(AzkarNotificationManager.EXTRA_TARGET_TAB)
+
+        if (!targetCatId.isNullOrBlank()) {
+          if (categories.isEmpty()) return@LaunchedEffect
+          launchIntent.removeExtra(AzkarNotificationManager.EXTRA_TARGET_CATEGORY_ID)
+          launchIntent.removeExtra(AzkarNotificationManager.EXTRA_TARGET_TAB)
+          pendingLaunchIntent = null
+          viewModel.selectTab(AppTab.HOME)
+          viewModel.openCategory(targetCatId)
+        } else if (!targetTab.isNullOrBlank()) {
+          launchIntent.removeExtra(AzkarNotificationManager.EXTRA_TARGET_TAB)
+          pendingLaunchIntent = null
+          val destTab = when (targetTab) {
+            "PRAYER_TIMES" -> AppTab.PRAYER_TIMES
+            "TASBEEH" -> AppTab.TASBEEH
+            "SETTINGS" -> AppTab.SETTINGS
+            else -> AppTab.HOME
+          }
+          viewModel.selectTab(destTab)
+        } else {
+          pendingLaunchIntent = null
+        }
+      }
+
+      LaunchedEffect(currentTab) {
+        if (currentTab != AppTab.SETTINGS) {
+          settingsSubScreen = SettingsSubScreen.MAIN
+        }
+      }
+
       LaunchedEffect(currentTab, activeCategoryId) {
         lastBackPressAt = 0L
       }
 
-      LaunchedEffect(prayerSettingsLoaded) {
+      LaunchedEffect(prayerSettingsLoaded, notificationSettingsLoaded) {
         if (prayerSettingsLoaded) {
           viewModel.refreshGpsIfEnabled()
+        }
+        if (prayerSettingsLoaded && notificationSettingsLoaded) {
+          viewModel.rescheduleNotifications()
+        }
+      }
+
+      // Auto-complete notification onboarding silently if OS version requires no runtime prompt
+      LaunchedEffect(
+        prayerSettingsLoaded,
+        notificationSettingsLoaded,
+        prayerSettings.hasPromptedLocationPermission,
+        notificationSettings.hasPromptedNotificationPermissions,
+        hasNotifPermission,
+        canExactAlarms,
+      ) {
+        if (
+          prayerSettingsLoaded &&
+          notificationSettingsLoaded &&
+          prayerSettings.hasPromptedLocationPermission &&
+          !notificationSettings.hasPromptedNotificationPermissions
+        ) {
+          val needsPostNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission
+          val needsExactAlarm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !canExactAlarms
+          if (!needsPostNotif && !needsExactAlarm) {
+            viewModel.markNotificationPermissionsPrompted()
+          }
         }
       }
 
@@ -163,9 +331,15 @@ class MainActivity : ComponentActivity() {
         if (prayerSettingsLoaded) {
           viewModel.refreshGpsIfEnabled()
         }
+        if (prayerSettingsLoaded && notificationSettingsLoaded) {
+          viewModel.rescheduleNotifications()
+        }
       }
 
       LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        hasNotifPermission = AzkarNotificationManager.hasNotificationPermission(context)
+        canExactAlarms = AzkarNotificationManager.canScheduleExactAlarms(context)
+        isBatteryUnrestricted = AzkarNotificationManager.isIgnoringBatteryOptimizations(context)
         viewModel.refreshDateIfNeeded()
       }
 
@@ -208,6 +382,98 @@ class MainActivity : ComponentActivity() {
               }
             },
           )
+        } else if (
+          prayerSettingsLoaded &&
+          notificationSettingsLoaded &&
+          prayerSettings.hasPromptedLocationPermission &&
+          !notificationSettings.hasPromptedNotificationPermissions
+        ) {
+          val needsPostNotif =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission
+          val needsExactAlarm =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !canExactAlarms
+
+          if (notifOnboardingStep == 0 && needsPostNotif) {
+            AlertDialog(
+              onDismissRequest = {
+                if (needsExactAlarm) {
+                  notifOnboardingStep = 2
+                } else {
+                  viewModel.markNotificationPermissionsPrompted()
+                }
+              },
+              title = { Text("تنبيهات الصلاة والأذكار") },
+              text = {
+                Text(
+                  "يرسل التطبيق إشعارات محلية تلقائية بدون إنترنت لتذكيرك بالصلوات قبل الأذان وعند الأذان وأذكار الصباح والمساء والنوم وصيام الأيام الفاضلة. هل تسمح بإرسال الإشعارات؟",
+                )
+              },
+              confirmButton = {
+                Button(
+                  onClick = {
+                    notifOnboardingStep = 1
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                  },
+                  modifier = Modifier.testTag("allow_notifications_dialog_button"),
+                ) {
+                  Text("السماح بالإشعارات")
+                }
+              },
+              dismissButton = {
+                TextButton(
+                  onClick = {
+                    if (needsExactAlarm) {
+                      notifOnboardingStep = 2
+                    } else {
+                      viewModel.markNotificationPermissionsPrompted()
+                    }
+                  },
+                  modifier = Modifier.testTag("skip_notifications_dialog_button"),
+                ) {
+                  Text("لاحقاً")
+                }
+              },
+            )
+          } else if ((notifOnboardingStep == 2 || !needsPostNotif) && notifOnboardingStep != 1 && needsExactAlarm) {
+            AlertDialog(
+              onDismissRequest = {
+                notifOnboardingStep = 0
+                viewModel.markNotificationPermissionsPrompted()
+                viewModel.rescheduleNotifications()
+              },
+              title = { Text("دقة مواعيد الأذان والمنبهات") },
+              text = {
+                Text(
+                  "يتطلب نظام أندرويد السماح بإذن «المنبهات والتذكيرات» لكي تصل إشعارات الأذان والأذكار في وقتها الدقيق دون تأخير من النظام. يمكنك منحه الآن من الصفحة التالية.",
+                )
+              },
+              confirmButton = {
+                Button(
+                  onClick = {
+                    notifOnboardingStep = 0
+                    viewModel.markNotificationPermissionsPrompted()
+                    viewModel.rescheduleNotifications()
+                    openExactAlarmSettings()
+                  },
+                  modifier = Modifier.testTag("allow_exact_alarm_dialog_button"),
+                ) {
+                  Text("فتح إعداد المنبهات")
+                }
+              },
+              dismissButton = {
+                TextButton(
+                  onClick = {
+                    notifOnboardingStep = 0
+                    viewModel.markNotificationPermissionsPrompted()
+                    viewModel.rescheduleNotifications()
+                  },
+                  modifier = Modifier.testTag("skip_exact_alarm_dialog_button"),
+                ) {
+                  Text("لاحقاً")
+                }
+              },
+            )
+          }
         }
 
         val activeCategory = activeCategoryId?.let { id ->
@@ -302,34 +568,67 @@ class MainActivity : ComponentActivity() {
                 modifier = modifier,
               )
 
-              AppTab.SETTINGS -> SettingsScreen(
-                settings = settings,
-                prayerSettings = prayerSettings,
-                onSelectTheme = viewModel::setThemeId,
-                onSelectMode = viewModel::setThemeMode,
-                onFontSizeChange = viewModel::setFontSize,
-                onFontChoiceChange = viewModel::setFontChoice,
-                onHapticEnabledChange = viewModel::setHapticEnabled,
-                onHapticStrengthChange = viewModel::setHapticStrength,
-                onSoundEnabledChange = viewModel::setSoundEnabled,
-                onAutoAdvanceChange = viewModel::setAutoAdvance,
-                onShowNoteChange = viewModel::setShowNote,
-                onShowHijriDateChange = viewModel::setShowHijriDate,
-                onSelectPrayerCountry = viewModel::selectPrayerCountry,
-                onEnableGpsLocation = { requestGpsWithPermission(true) },
-                onSelectPrayerMethod = viewModel::setPrayerCalculationMethod,
-                onSelectPrayerMadhab = viewModel::setPrayerMadhab,
-                onResetTodayProgress = viewModel::resetTodayAdhkarProgress,
-                onResetLifetimeTasbeeh = viewModel::resetLifetimeTasbeeh,
-                onExportBackupJson = viewModel::exportBackupJson,
-                onImportBackupJson = viewModel::importBackupJson,
-                modifier = modifier,
-              )
+              AppTab.SETTINGS -> when (settingsSubScreen) {
+                SettingsSubScreen.MAIN -> SettingsScreen(
+                  settings = settings,
+                  prayerSettings = prayerSettings,
+                  notificationSettings = notificationSettings,
+                  hasNotificationPermission = hasNotifPermission,
+                  canScheduleExactAlarms = canExactAlarms,
+                  onOpenNotifications = { settingsSubScreen = SettingsSubScreen.NOTIFICATIONS },
+                  onSelectTheme = viewModel::setThemeId,
+                  onSelectMode = viewModel::setThemeMode,
+                  onFontSizeChange = viewModel::setFontSize,
+                  onFontChoiceChange = viewModel::setFontChoice,
+                  onHapticEnabledChange = viewModel::setHapticEnabled,
+                  onHapticStrengthChange = viewModel::setHapticStrength,
+                  onSoundEnabledChange = viewModel::setSoundEnabled,
+                  onAutoAdvanceChange = viewModel::setAutoAdvance,
+                  onShowNoteChange = viewModel::setShowNote,
+                  onShowHijriDateChange = viewModel::setShowHijriDate,
+                  onSelectPrayerCountry = viewModel::selectPrayerCountry,
+                  onEnableGpsLocation = { requestGpsWithPermission(true) },
+                  onSelectPrayerMethod = viewModel::setPrayerCalculationMethod,
+                  onSelectPrayerMadhab = viewModel::setPrayerMadhab,
+                  onResetTodayProgress = viewModel::resetTodayAdhkarProgress,
+                  onResetLifetimeTasbeeh = viewModel::resetLifetimeTasbeeh,
+                  onExportBackupJson = viewModel::exportBackupJson,
+                  onImportBackupJson = viewModel::importBackupJson,
+                  modifier = modifier,
+                )
+
+                SettingsSubScreen.NOTIFICATIONS -> NotificationsScreen(
+                  notificationSettings = notificationSettings,
+                  locationSummary = prayerSettings.resolvedLocationTitle(),
+                  hasNotificationPermission = hasNotifPermission,
+                  canScheduleExactAlarms = canExactAlarms,
+                  isBatteryUnrestricted = isBatteryUnrestricted,
+                  onToggleType = viewModel::toggleNotificationType,
+                  onSendTestNotification = viewModel::sendTestNotification,
+                  onRequestNotificationPermission = requestNotificationPermissionOrOpenSettings,
+                  onRequestExactAlarmPermission = openExactAlarmSettings,
+                  onOpenBatteryGuide = { settingsSubScreen = SettingsSubScreen.BATTERY_GUIDE },
+                  onBack = { settingsSubScreen = SettingsSubScreen.MAIN },
+                  modifier = modifier,
+                )
+
+                SettingsSubScreen.BATTERY_GUIDE -> BatteryGuideScreen(
+                  isBatteryUnrestricted = isBatteryUnrestricted,
+                  onBack = { settingsSubScreen = SettingsSubScreen.NOTIFICATIONS },
+                  modifier = modifier,
+                )
+              }
             }
           }
         }
       }
     }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    pendingLaunchIntent = intent
   }
 }
 

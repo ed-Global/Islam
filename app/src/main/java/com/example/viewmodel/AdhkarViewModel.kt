@@ -15,6 +15,8 @@ import com.example.model.DhikrFontChoice
 import com.example.model.DhikrItem
 import com.example.model.GpsUiStatus
 import com.example.model.HapticStrength
+import com.example.model.NotificationSettings
+import com.example.model.NotificationType
 import com.example.model.PrayerCalculationMethod
 import com.example.model.PrayerCountry
 import com.example.model.PrayerMadhab
@@ -24,6 +26,8 @@ import com.example.model.TasbeehState
 import com.example.model.ThemeMode
 import com.example.model.findNearestCity
 import com.example.model.findPrayerCity
+import com.example.notifications.AzkarNotificationManager
+import com.example.notifications.NotificationScheduler
 import com.example.util.AdhanCalculator
 import com.example.util.FeedbackHelper
 import com.example.util.GpsFetchResult
@@ -103,6 +107,12 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val _prayerSettingsLoaded = MutableStateFlow(false)
   val prayerSettingsLoaded: StateFlow<Boolean> = _prayerSettingsLoaded.asStateFlow()
 
+  private val _notificationSettings = MutableStateFlow(NotificationSettings())
+  val notificationSettings: StateFlow<NotificationSettings> = _notificationSettings.asStateFlow()
+
+  private val _notificationSettingsLoaded = MutableStateFlow(false)
+  val notificationSettingsLoaded: StateFlow<Boolean> = _notificationSettingsLoaded.asStateFlow()
+
   private val _currentTab = MutableStateFlow(AppTab.HOME)
   val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
 
@@ -120,12 +130,15 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private var saveProgressJob: Job? = null
   private var saveTasbeehJob: Job? = null
   private var savePrayerSettingsJob: Job? = null
+  private var saveNotificationSettingsJob: Job? = null
+  private var rescheduleJob: Job? = null
   private var gpsRefreshJob: Job? = null
 
   private var hasDirtySettings = false
   private var hasDirtyProgress = false
   private var hasDirtyTasbeeh = false
   private var hasDirtyPrayerSettings = false
+  private var hasDirtyNotificationSettings = false
 
   init {
     viewModelScope.launch {
@@ -153,6 +166,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       val initialProgress = repository.progressFlow.first()
       val initialTasbeeh = repository.tasbeehFlow.first()
       val initialPrayerSettings = repository.prayerSettingsFlow.first()
+      val initialNotifSettings = repository.notificationSettingsFlow.first()
       if (!hasDirtySettings) _settings.value = initialSettings
       if (!hasDirtyProgress) _dailyProgress.value = initialProgress
       if (!hasDirtyTasbeeh) _tasbeehState.value = initialTasbeeh
@@ -160,7 +174,12 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
         _prayerSettings.value = initialPrayerSettings
         _prayerSchedule.value = AdhanCalculator.calculateSchedule(initialPrayerSettings)
       }
+      if (!hasDirtyNotificationSettings) {
+        _notificationSettings.value = initialNotifSettings
+      }
       _prayerSettingsLoaded.value = true
+      _notificationSettingsLoaded.value = true
+      rescheduleNotifications()
     }
   }
 
@@ -173,17 +192,24 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun refreshDateIfNeeded() {
     val latest = repository.currentDateKey()
+    var shouldReschedule = false
     if (_dailyProgress.value.date != latest) {
       _dailyProgress.value = DailyAdhkarProgress(date = latest)
       scheduleSaveProgress()
+      shouldReschedule = true
     }
     val curTasbeeh = _tasbeehState.value
     if (curTasbeeh.lastDate != latest) {
       _tasbeehState.value = curTasbeeh.copy(todayTotal = 0, lastDate = latest)
       scheduleSaveTasbeeh()
+      shouldReschedule = true
     }
     if (_prayerSchedule.value.dateKey != currentPrayerDateKey()) {
       recalculatePrayerSchedule()
+      shouldReschedule = true
+    }
+    if (shouldReschedule && _prayerSettingsLoaded.value && _notificationSettingsLoaded.value) {
+      rescheduleNotifications()
     }
   }
 
@@ -205,28 +231,33 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     val flushProgress = hasDirtyProgress
     val flushTasbeeh = hasDirtyTasbeeh
     val flushPrayer = hasDirtyPrayerSettings
-    if (!flushSettings && !flushProgress && !flushTasbeeh && !flushPrayer) return
+    val flushNotif = hasDirtyNotificationSettings
+    if (!flushSettings && !flushProgress && !flushTasbeeh && !flushPrayer && !flushNotif) return
 
     saveSettingsJob?.cancel()
     saveProgressJob?.cancel()
     saveTasbeehJob?.cancel()
     savePrayerSettingsJob?.cancel()
+    saveNotificationSettingsJob?.cancel()
 
     val settingsSnapshot = _settings.value
     val progressSnapshot = _dailyProgress.value
     val tasbeehSnapshot = _tasbeehState.value
     val prayerSnapshot = _prayerSettings.value
+    val notifSnapshot = _notificationSettings.value
 
     hasDirtySettings = false
     hasDirtyProgress = false
     hasDirtyTasbeeh = false
     hasDirtyPrayerSettings = false
+    hasDirtyNotificationSettings = false
 
     viewModelScope.launch(Dispatchers.IO + NonCancellable) {
       if (flushSettings) repository.saveSettings(settingsSnapshot)
       if (flushProgress) repository.saveProgress(progressSnapshot)
       if (flushTasbeeh) repository.saveTasbeehState(tasbeehSnapshot)
       if (flushPrayer) repository.savePrayerSettings(prayerSnapshot)
+      if (flushNotif) repository.saveNotificationSettings(notifSnapshot)
     }
   }
 
@@ -277,6 +308,49 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       hasDirtyPrayerSettings = false
       repository.savePrayerSettings(snapshot)
     }
+  }
+
+  private fun scheduleSaveNotificationSettings() {
+    hasDirtyNotificationSettings = true
+    saveNotificationSettingsJob?.cancel()
+    saveNotificationSettingsJob = viewModelScope.launch(Dispatchers.IO) {
+      delay(180L)
+      val snapshot = _notificationSettings.value
+      hasDirtyNotificationSettings = false
+      repository.saveNotificationSettings(snapshot)
+    }
+  }
+
+  fun rescheduleNotifications() {
+    if (!_prayerSettingsLoaded.value || !_notificationSettingsLoaded.value) return
+    val prayerSnapshot = _prayerSettings.value
+    val notifSnapshot = _notificationSettings.value
+    rescheduleJob?.cancel()
+    rescheduleJob = viewModelScope.launch(Dispatchers.Default) {
+      NotificationScheduler.rescheduleAll(
+        context = getApplication(),
+        prayerSettings = prayerSnapshot,
+        notificationSettings = notifSnapshot,
+      )
+    }
+  }
+
+  fun toggleNotificationType(type: NotificationType, enabled: Boolean) {
+    _notificationSettings.value = _notificationSettings.value.withEnabled(type, enabled)
+    scheduleSaveNotificationSettings()
+    rescheduleNotifications()
+  }
+
+  fun markNotificationPermissionsPrompted() {
+    if (_notificationSettings.value.hasPromptedNotificationPermissions) return
+    _notificationSettings.value = _notificationSettings.value.copy(
+      hasPromptedNotificationPermissions = true,
+    )
+    scheduleSaveNotificationSettings()
+  }
+
+  fun sendTestNotification(): Boolean {
+    return AzkarNotificationManager.sendTestNotification(getApplication())
   }
 
   fun selectTab(tab: AppTab) {
@@ -522,6 +596,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     _prayerSettings.value = transform(_prayerSettings.value)
     recalculatePrayerSchedule()
     scheduleSavePrayerSettings()
+    rescheduleNotifications()
   }
 
   fun setPrayerCalculationMethod(method: PrayerCalculationMethod) =
@@ -714,6 +789,10 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
           hasDirtyPrayerSettings = false
           repository.savePrayerSettings(_prayerSettings.value)
         }
+        if (hasDirtyNotificationSettings) {
+          hasDirtyNotificationSettings = false
+          repository.saveNotificationSettings(_notificationSettings.value)
+        }
         repository.exportBackupJson()
       }
       onResult(json)
@@ -730,10 +809,12 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
         saveProgressJob?.cancel()
         saveTasbeehJob?.cancel()
         savePrayerSettingsJob?.cancel()
+        saveNotificationSettingsJob?.cancel()
         hasDirtySettings = false
         hasDirtyProgress = false
         hasDirtyTasbeeh = false
         hasDirtyPrayerSettings = false
+        hasDirtyNotificationSettings = false
         withContext(Dispatchers.IO) {
           _settings.value = repository.settingsFlow.first()
           _dailyProgress.value = repository.progressFlow.first()
@@ -741,7 +822,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
           val loadedPrayer = repository.prayerSettingsFlow.first()
           _prayerSettings.value = loadedPrayer
           _prayerSchedule.value = AdhanCalculator.calculateSchedule(loadedPrayer)
+          _notificationSettings.value = repository.notificationSettingsFlow.first()
         }
+        rescheduleNotifications()
       }
       onResult(res)
     }

@@ -16,6 +16,7 @@ import com.example.model.DailyAdhkarProgress
 import com.example.model.DhikrFontChoice
 import com.example.model.DhikrItem
 import com.example.model.HapticStrength
+import com.example.model.NotificationSettings
 import com.example.model.PrayerCalculationMethod
 import com.example.model.PrayerCountry
 import com.example.model.PrayerMadhab
@@ -73,6 +74,16 @@ class AdhkarRepository(private val context: Context) {
     val PRAYER_GPS_LON = doublePreferencesKey("prayer_gps_lon")
     val PRAYER_GPS_UPDATED_AT = longPreferencesKey("prayer_gps_updated_at")
     val PRAYER_PROMPTED_LOCATION = booleanPreferencesKey("prayer_prompted_location")
+
+    val NOTIF_PRE_PRAYER = booleanPreferencesKey("notif_pre_prayer")
+    val NOTIF_ADHAN = booleanPreferencesKey("notif_adhan")
+    val NOTIF_AFTER_PRAYER = booleanPreferencesKey("notif_after_prayer")
+    val NOTIF_MORNING = booleanPreferencesKey("notif_morning")
+    val NOTIF_EVENING = booleanPreferencesKey("notif_evening")
+    val NOTIF_SLEEP = booleanPreferencesKey("notif_sleep")
+    val NOTIF_FRIDAY = booleanPreferencesKey("notif_friday")
+    val NOTIF_FASTING = booleanPreferencesKey("notif_fasting")
+    val NOTIF_PROMPTED_PERMS = booleanPreferencesKey("notif_prompted_perms")
   }
 
   fun currentDateKey(): String {
@@ -198,6 +209,21 @@ class AdhkarRepository(private val context: Context) {
       )
     }.distinctUntilChanged()
 
+  val notificationSettingsFlow: Flow<NotificationSettings> =
+    context.azkarDataStore.data.map { prefs ->
+      NotificationSettings(
+        prePrayerEnabled = prefs[Keys.NOTIF_PRE_PRAYER] ?: true,
+        adhanEnabled = prefs[Keys.NOTIF_ADHAN] ?: true,
+        afterPrayerEnabled = prefs[Keys.NOTIF_AFTER_PRAYER] ?: true,
+        morningAdhkarEnabled = prefs[Keys.NOTIF_MORNING] ?: true,
+        eveningAdhkarEnabled = prefs[Keys.NOTIF_EVENING] ?: true,
+        sleepAdhkarEnabled = prefs[Keys.NOTIF_SLEEP] ?: true,
+        fridayKahfEnabled = prefs[Keys.NOTIF_FRIDAY] ?: true,
+        fastingEnabled = prefs[Keys.NOTIF_FASTING] ?: true,
+        hasPromptedNotificationPermissions = prefs[Keys.NOTIF_PROMPTED_PERMS] ?: false,
+      )
+    }.distinctUntilChanged()
+
   suspend fun saveSettings(updated: AppSettings) {
     context.azkarDataStore.edit { prefs ->
       prefs[Keys.THEME_ID] = updated.themeId.id
@@ -269,11 +295,26 @@ class AdhkarRepository(private val context: Context) {
     }
   }
 
+  suspend fun saveNotificationSettings(updated: NotificationSettings) {
+    context.azkarDataStore.edit { prefs ->
+      prefs[Keys.NOTIF_PRE_PRAYER] = updated.prePrayerEnabled
+      prefs[Keys.NOTIF_ADHAN] = updated.adhanEnabled
+      prefs[Keys.NOTIF_AFTER_PRAYER] = updated.afterPrayerEnabled
+      prefs[Keys.NOTIF_MORNING] = updated.morningAdhkarEnabled
+      prefs[Keys.NOTIF_EVENING] = updated.eveningAdhkarEnabled
+      prefs[Keys.NOTIF_SLEEP] = updated.sleepAdhkarEnabled
+      prefs[Keys.NOTIF_FRIDAY] = updated.fridayKahfEnabled
+      prefs[Keys.NOTIF_FASTING] = updated.fastingEnabled
+      prefs[Keys.NOTIF_PROMPTED_PERMS] = updated.hasPromptedNotificationPermissions
+    }
+  }
+
   suspend fun exportBackupJson(): String {
     val settings = settingsFlow.first()
     val progress = progressFlow.first()
     val tasbeeh = tasbeehFlow.first()
     val prayer = prayerSettingsFlow.first()
+    val notifications = notificationSettingsFlow.first()
 
     val root = JSONObject()
     root.put("version", 1)
@@ -327,13 +368,25 @@ class AdhkarRepository(private val context: Context) {
     }
     root.put("prayer", prayerObj)
 
+    val notifObj = JSONObject().apply {
+      put("prePrayerEnabled", notifications.prePrayerEnabled)
+      put("adhanEnabled", notifications.adhanEnabled)
+      put("afterPrayerEnabled", notifications.afterPrayerEnabled)
+      put("morningAdhkarEnabled", notifications.morningAdhkarEnabled)
+      put("eveningAdhkarEnabled", notifications.eveningAdhkarEnabled)
+      put("sleepAdhkarEnabled", notifications.sleepAdhkarEnabled)
+      put("fridayKahfEnabled", notifications.fridayKahfEnabled)
+      put("fastingEnabled", notifications.fastingEnabled)
+    }
+    root.put("notifications", notifObj)
+
     return root.toString(2)
   }
 
   suspend fun importBackupJson(rawJson: String): Result<Unit> {
     return try {
       val root = JSONObject(rawJson.trim())
-      if (!root.has("settings") && !root.has("tasbeeh") && !root.has("progress") && !root.has("prayer")) {
+      if (!root.has("settings") && !root.has("tasbeeh") && !root.has("progress") && !root.has("prayer") && !root.has("notifications")) {
         return Result.failure(IllegalArgumentException("بنية ملف النسخة الاحتياطية غير صالحة"))
       }
 
@@ -341,6 +394,7 @@ class AdhkarRepository(private val context: Context) {
       val progressObj = root.optJSONObject("progress")
       val tasbeehObj = root.optJSONObject("tasbeeh")
       val prayerObj = root.optJSONObject("prayer")
+      val notifObj = root.optJSONObject("notifications")
 
       // Validate types before mutating DataStore
       val validatedTheme = settingsObj?.optString("themeId")?.let { AppThemeId.fromId(it) }
@@ -456,6 +510,33 @@ class AdhkarRepository(private val context: Context) {
           }
           if (prayerObj.has("hasPromptedLocationPermission")) {
             prefs[Keys.PRAYER_PROMPTED_LOCATION] = prayerObj.getBoolean("hasPromptedLocationPermission")
+          }
+        }
+
+        if (notifObj != null) {
+          if (notifObj.has("prePrayerEnabled")) {
+            prefs[Keys.NOTIF_PRE_PRAYER] = notifObj.getBoolean("prePrayerEnabled")
+          }
+          if (notifObj.has("adhanEnabled")) {
+            prefs[Keys.NOTIF_ADHAN] = notifObj.getBoolean("adhanEnabled")
+          }
+          if (notifObj.has("afterPrayerEnabled")) {
+            prefs[Keys.NOTIF_AFTER_PRAYER] = notifObj.getBoolean("afterPrayerEnabled")
+          }
+          if (notifObj.has("morningAdhkarEnabled")) {
+            prefs[Keys.NOTIF_MORNING] = notifObj.getBoolean("morningAdhkarEnabled")
+          }
+          if (notifObj.has("eveningAdhkarEnabled")) {
+            prefs[Keys.NOTIF_EVENING] = notifObj.getBoolean("eveningAdhkarEnabled")
+          }
+          if (notifObj.has("sleepAdhkarEnabled")) {
+            prefs[Keys.NOTIF_SLEEP] = notifObj.getBoolean("sleepAdhkarEnabled")
+          }
+          if (notifObj.has("fridayKahfEnabled")) {
+            prefs[Keys.NOTIF_FRIDAY] = notifObj.getBoolean("fridayKahfEnabled")
+          }
+          if (notifObj.has("fastingEnabled")) {
+            prefs[Keys.NOTIF_FASTING] = notifObj.getBoolean("fastingEnabled")
           }
         }
       }

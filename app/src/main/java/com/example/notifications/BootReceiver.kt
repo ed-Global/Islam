@@ -1,0 +1,49 @@
+package com.example.notifications
+
+import android.app.AlarmManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import com.example.data.AdhkarRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+class BootReceiver : BroadcastReceiver() {
+
+  override fun onReceive(context: Context, intent: Intent) {
+    val action = intent.action ?: return
+    val isExactAlarmStateChanged =
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        action == AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+    val isSupported = action == Intent.ACTION_BOOT_COMPLETED ||
+      action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+      action == Intent.ACTION_TIME_CHANGED ||
+      action == Intent.ACTION_TIMEZONE_CHANGED ||
+      isExactAlarmStateChanged
+
+    if (!isSupported) return
+
+    val appContext = context.applicationContext
+    val pendingResult = goAsync()
+
+    CoroutineScope(Dispatchers.IO).launch {
+      try {
+        val repo = AdhkarRepository(appContext)
+        val prayerSettings = repo.prayerSettingsFlow.first()
+        val notificationSettings = repo.notificationSettingsFlow.first()
+        NotificationScheduler.rescheduleAll(
+          context = appContext,
+          prayerSettings = prayerSettings,
+          notificationSettings = notificationSettings,
+        )
+      } catch (_: Exception) {
+        // Safe guard
+      } finally {
+        pendingResult.finish()
+      }
+    }
+  }
+}

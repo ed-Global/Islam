@@ -28,12 +28,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
@@ -83,6 +85,8 @@ import com.example.model.AppSettings
 import com.example.model.AppThemeId
 import com.example.model.DhikrFontChoice
 import com.example.model.HapticStrength
+import com.example.model.NotificationSettings
+import com.example.model.NotificationType
 import com.example.model.PrayerCalculationMethod
 import com.example.model.PrayerCountry
 import com.example.model.PrayerMadhab
@@ -99,6 +103,10 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
   settings: AppSettings,
   prayerSettings: PrayerSettings,
+  notificationSettings: NotificationSettings,
+  hasNotificationPermission: Boolean,
+  canScheduleExactAlarms: Boolean,
+  onOpenNotifications: () -> Unit,
   onSelectTheme: (AppThemeId) -> Unit,
   onSelectMode: (ThemeMode) -> Unit,
   onFontSizeChange: (Float) -> Unit,
@@ -878,6 +886,82 @@ fun SettingsScreen(
         }
       }
 
+      val enabledNotificationCount = NotificationType.entries.count {
+        notificationSettings.isEnabled(it)
+      }
+      val needsNotificationAttention = !hasNotificationPermission || !canScheduleExactAlarms
+
+      val notificationsSection: @Composable (Modifier) -> Unit = { sectionModifier ->
+        SettingsSectionCard(
+          title = "الإشعارات",
+          icon = Icons.Rounded.NotificationsActive,
+          modifier = sectionModifier,
+        ) {
+          Surface(
+            onClick = onOpenNotifications,
+            shape = RoundedCornerShape(14.dp),
+            color = if (needsNotificationAttention) {
+              MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+            } else {
+              LocalAzkarColors.current.softPrimaryContainer
+            },
+            border = BorderStroke(
+              width = 1.dp,
+              color = if (needsNotificationAttention) {
+                MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
+              } else {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+              },
+            ),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("settings_open_notifications_button"),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "إدارة تنبيهات الصلاة والأذكار",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = if (needsNotificationAttention) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                  } else {
+                    MaterialTheme.colorScheme.primary
+                  },
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                  text = if (needsNotificationAttention) {
+                    "تنبيه: يوجد إذن مطلوب لوصول الإشعارات في وقتها"
+                  } else {
+                    "مفعّل $enabledNotificationCount من ${NotificationType.entries.size} • تلقائية حسب مواقيت الصلاة"
+                  },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = if (needsNotificationAttention) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                  } else {
+                    LocalAzkarColors.current.mutedText
+                  },
+                )
+              }
+              Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = "فتح إعدادات الإشعارات",
+                tint = if (needsNotificationAttention) {
+                  MaterialTheme.colorScheme.error
+                } else {
+                  MaterialTheme.colorScheme.primary
+                },
+              )
+            }
+          }
+        }
+      }
+
       val aboutSection: @Composable (Modifier) -> Unit = { sectionModifier ->
         SettingsSectionCard(
           title = "حول التطبيق",
@@ -969,8 +1053,8 @@ fun SettingsScreen(
               horizontalArrangement = Arrangement.spacedBy(14.dp),
               verticalAlignment = Alignment.Top,
             ) {
+              notificationsSection(Modifier.weight(1f))
               prayerSection(Modifier.weight(1f))
-              Spacer(modifier = Modifier.weight(1f))
             }
           }
           item(key = "settings_row_bottom", contentType = "settings_row") {
@@ -986,6 +1070,9 @@ fun SettingsScreen(
             }
           }
         } else {
+          item(key = "settings_notifications", contentType = "settings_notifications") {
+            notificationsSection(Modifier.padding(horizontal = 16.dp))
+          }
           item(key = "settings_prayer", contentType = "settings_prayer") {
             prayerSection(Modifier.padding(horizontal = 16.dp))
           }
