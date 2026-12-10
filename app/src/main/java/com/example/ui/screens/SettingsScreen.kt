@@ -33,9 +33,11 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -73,10 +75,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.RadioButton
 import com.example.model.AppSettings
 import com.example.model.AppThemeId
 import com.example.model.DhikrFontChoice
 import com.example.model.HapticStrength
+import com.example.model.PrayerCalculationMethod
+import com.example.model.PrayerCountry
+import com.example.model.PrayerMadhab
+import com.example.model.PrayerSettings
 import com.example.model.ThemeMode
 import com.example.ui.components.ArabesqueHeaderBackground
 import com.example.ui.theme.AmiriFontFamily
@@ -88,6 +97,7 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(
   settings: AppSettings,
+  prayerSettings: PrayerSettings,
   onSelectTheme: (AppThemeId) -> Unit,
   onSelectMode: (ThemeMode) -> Unit,
   onFontSizeChange: (Float) -> Unit,
@@ -98,6 +108,10 @@ fun SettingsScreen(
   onAutoAdvanceChange: (Boolean) -> Unit,
   onShowNoteChange: (Boolean) -> Unit,
   onShowHijriDateChange: (Boolean) -> Unit,
+  onSelectPrayerCountry: (PrayerCountry) -> Unit,
+  onEnableGpsLocation: () -> Unit,
+  onSelectPrayerMethod: (PrayerCalculationMethod) -> Unit,
+  onSelectPrayerMadhab: (PrayerMadhab) -> Unit,
   onResetTodayProgress: (() -> Unit) -> Unit,
   onResetLifetimeTasbeeh: (() -> Unit) -> Unit,
   onExportBackupJson: ((String) -> Unit) -> Unit,
@@ -110,8 +124,120 @@ fun SettingsScreen(
 
   var confirmResetToday by rememberSaveable { mutableStateOf(false) }
   var confirmResetLifetime by rememberSaveable { mutableStateOf(false) }
+  var showCountryDialog by rememberSaveable { mutableStateOf(false) }
+  var showMethodDialog by rememberSaveable { mutableStateOf(false) }
   var backupInput by rememberSaveable { mutableStateOf("") }
   var statusMessage by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+  if (showCountryDialog) {
+    AlertDialog(
+      onDismissRequest = { showCountryDialog = false },
+      title = { Text("اختيار الدولة") },
+      text = {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          PrayerCountry.entries.forEach { country ->
+            val selected = prayerSettings.selectedCountry == country
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable {
+                  onSelectPrayerCountry(country)
+                  showCountryDialog = false
+                }
+                .padding(vertical = 8.dp, horizontal = 6.dp)
+                .testTag("settings_country_option_${country.id}"),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              RadioButton(
+                selected = selected,
+                onClick = {
+                  onSelectPrayerCountry(country)
+                  showCountryDialog = false
+                },
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = country.nameAr,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = country.defaultMethod.labelAr,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = LocalAzkarColors.current.mutedText,
+                )
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showCountryDialog = false }) { Text("إغلاق") }
+      },
+    )
+  }
+
+  if (showMethodDialog) {
+    AlertDialog(
+      onDismissRequest = { showMethodDialog = false },
+      title = { Text("طريقة حساب مواقيت الصلاة") },
+      text = {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          PrayerCalculationMethod.entries.forEach { method ->
+            val selected = prayerSettings.calculationMethod == method
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable {
+                  onSelectPrayerMethod(method)
+                  showMethodDialog = false
+                }
+                .padding(vertical = 8.dp, horizontal = 6.dp)
+                .testTag("prayer_method_option_${method.id}"),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              RadioButton(
+                selected = selected,
+                onClick = {
+                  onSelectPrayerMethod(method)
+                  showMethodDialog = false
+                },
+              )
+              Spacer(modifier = Modifier.width(6.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = method.labelAr,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = method.subtitleAr,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = LocalAzkarColors.current.mutedText,
+                )
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        TextButton(onClick = { showMethodDialog = false }) { Text("إغلاق") }
+      },
+    )
+  }
 
   if (confirmResetToday) {
     AlertDialog(
@@ -599,6 +725,158 @@ fun SettingsScreen(
         }
       }
 
+      val prayerSection: @Composable (Modifier) -> Unit = { sectionModifier ->
+        SettingsSectionCard(
+          title = "مواعيد الصلاة",
+          icon = Icons.Rounded.Schedule,
+          modifier = sectionModifier,
+        ) {
+          Text(
+            text = "الدولة والموقع",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Spacer(modifier = Modifier.height(8.dp))
+          Surface(
+            onClick = { showCountryDialog = true },
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("settings_prayer_country_button"),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = if (prayerSettings.isUsingSavedGps()) {
+                    "تلقائي عبر GPS (${prayerSettings.selectedCountry.nameAr})"
+                  } else {
+                    prayerSettings.selectedCountry.nameAr
+                  },
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = "الموقع الحالي: ${prayerSettings.resolvedLocationTitle()}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = LocalAzkarColors.current.mutedText,
+                )
+              }
+              Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "تغيير الدولة",
+                tint = MaterialTheme.colorScheme.primary,
+              )
+            }
+          }
+
+          if (!prayerSettings.useGpsLocation) {
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+              onClick = onEnableGpsLocation,
+              shape = RoundedCornerShape(14.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("settings_enable_gps_button"),
+            ) {
+              Text("العودة للتحديد التلقائي بالموقع (GPS)")
+            }
+          }
+
+          Spacer(modifier = Modifier.height(14.dp))
+          HorizontalDivider(color = LocalAzkarColors.current.cardBorder)
+          Spacer(modifier = Modifier.height(14.dp))
+
+          Text(
+            text = "طريقة الحساب",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Spacer(modifier = Modifier.height(8.dp))
+          Surface(
+            onClick = { showMethodDialog = true },
+            shape = RoundedCornerShape(14.dp),
+            color = LocalAzkarColors.current.softPrimaryContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("settings_prayer_method_button"),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = prayerSettings.calculationMethod.labelAr,
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = if (prayerSettings.isMethodManuallyOverridden) {
+                    "${prayerSettings.calculationMethod.subtitleAr} • اختيار يدوي"
+                  } else {
+                    "${prayerSettings.calculationMethod.subtitleAr} • تلقائي حسب الدولة"
+                  },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = LocalAzkarColors.current.mutedText,
+                )
+              }
+              Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "تغيير طريقة الحساب",
+                tint = MaterialTheme.colorScheme.primary,
+              )
+            }
+          }
+
+          Spacer(modifier = Modifier.height(14.dp))
+          HorizontalDivider(color = LocalAzkarColors.current.cardBorder)
+          Spacer(modifier = Modifier.height(14.dp))
+
+          Text(
+            text = "مذهب صلاة العصر",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Spacer(modifier = Modifier.height(8.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            PrayerMadhab.entries.forEach { madhab ->
+              FilterChip(
+                selected = prayerSettings.madhab == madhab,
+                onClick = { onSelectPrayerMadhab(madhab) },
+                label = {
+                  Text(
+                    text = if (madhab == PrayerMadhab.SHAFI) "الجمهور (الشافعي)" else "الحنفي",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                  selectedLabelColor = MaterialTheme.colorScheme.primary,
+                ),
+                modifier = Modifier
+                  .weight(1f)
+                  .testTag("prayer_madhab_${madhab.id}"),
+              )
+            }
+          }
+        }
+      }
+
       val aboutSection: @Composable (Modifier) -> Unit = { sectionModifier ->
         SettingsSectionCard(
           title = "حول التطبيق",
@@ -680,6 +958,18 @@ fun SettingsScreen(
               behaviorSection(Modifier.weight(1f))
             }
           }
+          item(key = "settings_row_mid", contentType = "settings_row") {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+              horizontalArrangement = Arrangement.spacedBy(14.dp),
+              verticalAlignment = Alignment.Top,
+            ) {
+              prayerSection(Modifier.weight(1f))
+              Spacer(modifier = Modifier.weight(1f))
+            }
+          }
           item(key = "settings_row_bottom", contentType = "settings_row") {
             Row(
               modifier = Modifier
@@ -693,6 +983,9 @@ fun SettingsScreen(
             }
           }
         } else {
+          item(key = "settings_prayer", contentType = "settings_prayer") {
+            prayerSection(Modifier.padding(horizontal = 16.dp))
+          }
           item(key = "settings_appearance", contentType = "settings_appearance") {
             appearanceSection(Modifier.padding(horizontal = 16.dp))
           }

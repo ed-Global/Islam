@@ -13,10 +13,24 @@ import com.example.model.DailyAdhkarProgress
 import com.example.model.DefaultTasbeehPresets
 import com.example.model.DhikrFontChoice
 import com.example.model.DhikrItem
+import com.example.model.GpsUiStatus
 import com.example.model.HapticStrength
+import com.example.model.PrayerCalculationMethod
+import com.example.model.PrayerCountry
+import com.example.model.PrayerMadhab
+import com.example.model.PrayerSchedule
+import com.example.model.PrayerSettings
 import com.example.model.TasbeehState
 import com.example.model.ThemeMode
+import com.example.model.findNearestCity
+import com.example.model.findPrayerCity
+import com.example.util.AdhanCalculator
 import com.example.util.FeedbackHelper
+import com.example.util.GpsFetchResult
+import com.example.util.LocationHelper
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -75,6 +89,20 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   )
   val tasbeehState: StateFlow<TasbeehState> = _tasbeehState.asStateFlow()
 
+  private val _prayerSettings = MutableStateFlow(PrayerSettings())
+  val prayerSettings: StateFlow<PrayerSettings> = _prayerSettings.asStateFlow()
+
+  private val _prayerSchedule = MutableStateFlow(
+    AdhanCalculator.calculateSchedule(PrayerSettings()),
+  )
+  val prayerSchedule: StateFlow<PrayerSchedule> = _prayerSchedule.asStateFlow()
+
+  private val _gpsStatus = MutableStateFlow(GpsUiStatus.IDLE)
+  val gpsStatus: StateFlow<GpsUiStatus> = _gpsStatus.asStateFlow()
+
+  private val _prayerSettingsLoaded = MutableStateFlow(false)
+  val prayerSettingsLoaded: StateFlow<Boolean> = _prayerSettingsLoaded.asStateFlow()
+
   private val _currentTab = MutableStateFlow(AppTab.HOME)
   val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
 
@@ -91,10 +119,13 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private var saveSettingsJob: Job? = null
   private var saveProgressJob: Job? = null
   private var saveTasbeehJob: Job? = null
+  private var savePrayerSettingsJob: Job? = null
+  private var gpsRefreshJob: Job? = null
 
   private var hasDirtySettings = false
   private var hasDirtyProgress = false
   private var hasDirtyTasbeeh = false
+  private var hasDirtyPrayerSettings = false
 
   init {
     viewModelScope.launch {
@@ -121,10 +152,23 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       val initialSettings = repository.settingsFlow.first()
       val initialProgress = repository.progressFlow.first()
       val initialTasbeeh = repository.tasbeehFlow.first()
+      val initialPrayerSettings = repository.prayerSettingsFlow.first()
       if (!hasDirtySettings) _settings.value = initialSettings
       if (!hasDirtyProgress) _dailyProgress.value = initialProgress
       if (!hasDirtyTasbeeh) _tasbeehState.value = initialTasbeeh
+      if (!hasDirtyPrayerSettings) {
+        _prayerSettings.value = initialPrayerSettings
+        _prayerSchedule.value = AdhanCalculator.calculateSchedule(initialPrayerSettings)
+      }
+      _prayerSettingsLoaded.value = true
     }
+  }
+
+  private fun currentPrayerDateKey(): String {
+    val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+      timeZone = _prayerSettings.value.resolvedTimeZone()
+    }
+    return fmt.format(Date())
   }
 
   fun refreshDateIfNeeded() {
@@ -138,30 +182,51 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       _tasbeehState.value = curTasbeeh.copy(todayTotal = 0, lastDate = latest)
       scheduleSaveTasbeeh()
     }
+    if (_prayerSchedule.value.dateKey != currentPrayerDateKey()) {
+      recalculatePrayerSchedule()
+    }
+  }
+
+  fun recalculatePrayerScheduleIfDateChanged() {
+    if (_prayerSchedule.value.dateKey != currentPrayerDateKey()) {
+      refreshDateIfNeeded()
+    }
+  }
+
+  private fun recalculatePrayerSchedule() {
+    val snapshot = _prayerSettings.value
+    viewModelScope.launch(Dispatchers.Default) {
+      _prayerSchedule.value = AdhanCalculator.calculateSchedule(snapshot)
+    }
   }
 
   fun flushPendingWrites() {
     val flushSettings = hasDirtySettings
     val flushProgress = hasDirtyProgress
     val flushTasbeeh = hasDirtyTasbeeh
-    if (!flushSettings && !flushProgress && !flushTasbeeh) return
+    val flushPrayer = hasDirtyPrayerSettings
+    if (!flushSettings && !flushProgress && !flushTasbeeh && !flushPrayer) return
 
     saveSettingsJob?.cancel()
     saveProgressJob?.cancel()
     saveTasbeehJob?.cancel()
+    savePrayerSettingsJob?.cancel()
 
     val settingsSnapshot = _settings.value
     val progressSnapshot = _dailyProgress.value
     val tasbeehSnapshot = _tasbeehState.value
+    val prayerSnapshot = _prayerSettings.value
 
     hasDirtySettings = false
     hasDirtyProgress = false
     hasDirtyTasbeeh = false
+    hasDirtyPrayerSettings = false
 
     viewModelScope.launch(Dispatchers.IO + NonCancellable) {
       if (flushSettings) repository.saveSettings(settingsSnapshot)
       if (flushProgress) repository.saveProgress(progressSnapshot)
       if (flushTasbeeh) repository.saveTasbeehState(tasbeehSnapshot)
+      if (flushPrayer) repository.savePrayerSettings(prayerSnapshot)
     }
   }
 
@@ -200,6 +265,17 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       val snapshot = _tasbeehState.value
       hasDirtyTasbeeh = false
       repository.saveTasbeehState(snapshot)
+    }
+  }
+
+  private fun scheduleSavePrayerSettings() {
+    hasDirtyPrayerSettings = true
+    savePrayerSettingsJob?.cancel()
+    savePrayerSettingsJob = viewModelScope.launch(Dispatchers.IO) {
+      delay(220L)
+      val snapshot = _prayerSettings.value
+      hasDirtyPrayerSettings = false
+      repository.savePrayerSettings(snapshot)
     }
   }
 
@@ -441,6 +517,153 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun setShowHijriDate(enabled: Boolean) = updateSettingsState { it.copy(showHijriDate = enabled) }
 
+  // Prayer settings actions
+  private inline fun updatePrayerState(transform: (PrayerSettings) -> PrayerSettings) {
+    _prayerSettings.value = transform(_prayerSettings.value)
+    recalculatePrayerSchedule()
+    scheduleSavePrayerSettings()
+  }
+
+  fun setPrayerCalculationMethod(method: PrayerCalculationMethod) =
+    updatePrayerState {
+      it.copy(
+        calculationMethod = method,
+        isMethodManuallyOverridden = true,
+      )
+    }
+
+  fun setPrayerMadhab(madhab: PrayerMadhab) =
+    updatePrayerState { it.copy(madhab = madhab) }
+
+  fun selectPrayerCountry(country: PrayerCountry) =
+    updatePrayerState { current ->
+      val keepCity = current.resolvedCity().takeIf { it.country == country }?.id
+      current.copy(
+        selectedCountry = country,
+        selectedCityId = keepCity ?: country.defaultCityId,
+        calculationMethod = country.defaultMethod,
+        isMethodManuallyOverridden = false,
+        useGpsLocation = false,
+      )
+    }
+
+  fun selectPrayerCity(cityId: String) =
+    updatePrayerState { current ->
+      val city = findPrayerCity(cityId)
+      val countryChanged = city.country != current.selectedCountry
+      current.copy(
+        selectedCountry = city.country,
+        selectedCityId = city.id,
+        calculationMethod = if (countryChanged || !current.isMethodManuallyOverridden) {
+          city.country.defaultMethod
+        } else {
+          current.calculationMethod
+        },
+        isMethodManuallyOverridden = if (countryChanged) false else current.isMethodManuallyOverridden,
+        useGpsLocation = false,
+      )
+    }
+
+  fun markLocationPermissionPrompted() {
+    if (_prayerSettings.value.hasPromptedLocationPermission) return
+    updatePrayerState { it.copy(hasPromptedLocationPermission = true) }
+  }
+
+  fun onLocationPermissionDenied() {
+    _gpsStatus.value = GpsUiStatus.PERMISSION_DENIED
+    if (!_prayerSettings.value.hasPromptedLocationPermission) {
+      updatePrayerState { it.copy(hasPromptedLocationPermission = true) }
+    }
+  }
+
+  fun enableGpsAndRefresh() {
+    updatePrayerState {
+      it.copy(
+        useGpsLocation = true,
+        isMethodManuallyOverridden = false,
+        hasPromptedLocationPermission = true,
+      )
+    }
+    refreshGpsLocation()
+  }
+
+  fun refreshGpsIfEnabled() {
+    if (!_prayerSettings.value.useGpsLocation) return
+    if (!LocationHelper.hasLocationPermission(getApplication())) {
+      if (_prayerSettings.value.hasPromptedLocationPermission) {
+        _gpsStatus.value = GpsUiStatus.PERMISSION_DENIED
+      }
+      return
+    }
+    refreshGpsLocation()
+  }
+
+  fun refreshGpsLocation() {
+    gpsRefreshJob?.cancel()
+    _gpsStatus.value = GpsUiStatus.LOADING
+    gpsRefreshJob = viewModelScope.launch {
+      when (val result = LocationHelper.fetchCurrentOrLastKnown(getApplication())) {
+        is GpsFetchResult.Success -> {
+          val lat = result.latitude.coerceIn(-89.9, 89.9)
+          val lon = result.longitude.coerceIn(-180.0, 180.0)
+          val nearest = findNearestCity(lat, lon)
+          val now = System.currentTimeMillis()
+          updatePrayerState { current ->
+            if (nearest.distanceKm <= 250.0) {
+              val detectedCountry = nearest.city.country
+              val method = if (current.isMethodManuallyOverridden) {
+                current.calculationMethod
+              } else {
+                detectedCountry.defaultMethod
+              }
+              current.copy(
+                selectedCountry = detectedCountry,
+                selectedCityId = nearest.city.id,
+                calculationMethod = method,
+                useGpsLocation = true,
+                hasGpsCoordinates = true,
+                gpsLatitude = lat,
+                gpsLongitude = lon,
+                gpsUpdatedAtMillis = now,
+                hasPromptedLocationPermission = true,
+              )
+            } else {
+              val fallbackMethod = if (current.isMethodManuallyOverridden) {
+                current.calculationMethod
+              } else if (lon < -30.0) {
+                PrayerCalculationMethod.NORTH_AMERICA
+              } else {
+                PrayerCalculationMethod.MUSLIM_WORLD_LEAGUE
+              }
+              current.copy(
+                calculationMethod = fallbackMethod,
+                useGpsLocation = true,
+                hasGpsCoordinates = true,
+                gpsLatitude = lat,
+                gpsLongitude = lon,
+                gpsUpdatedAtMillis = now,
+                hasPromptedLocationPermission = true,
+              )
+            }
+          }
+          _gpsStatus.value = GpsUiStatus.READY
+        }
+
+        GpsFetchResult.PermissionDenied -> {
+          _gpsStatus.value = GpsUiStatus.PERMISSION_DENIED
+        }
+
+        GpsFetchResult.GpsDisabled -> {
+          _gpsStatus.value = GpsUiStatus.GPS_DISABLED
+        }
+
+        GpsFetchResult.Unavailable -> {
+          _gpsStatus.value = GpsUiStatus.UNAVAILABLE
+        }
+      }
+    }
+  }
+
   fun resetTodayAdhkarProgress(onDone: () -> Unit) {
     saveProgressJob?.cancel()
     hasDirtyProgress = false
@@ -487,6 +710,10 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
           hasDirtyTasbeeh = false
           repository.saveTasbeehState(_tasbeehState.value)
         }
+        if (hasDirtyPrayerSettings) {
+          hasDirtyPrayerSettings = false
+          repository.savePrayerSettings(_prayerSettings.value)
+        }
         repository.exportBackupJson()
       }
       onResult(json)
@@ -502,13 +729,18 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
         saveSettingsJob?.cancel()
         saveProgressJob?.cancel()
         saveTasbeehJob?.cancel()
+        savePrayerSettingsJob?.cancel()
         hasDirtySettings = false
         hasDirtyProgress = false
         hasDirtyTasbeeh = false
+        hasDirtyPrayerSettings = false
         withContext(Dispatchers.IO) {
           _settings.value = repository.settingsFlow.first()
           _dailyProgress.value = repository.progressFlow.first()
           _tasbeehState.value = repository.tasbeehFlow.first()
+          val loadedPrayer = repository.prayerSettingsFlow.first()
+          _prayerSettings.value = loadedPrayer
+          _prayerSchedule.value = AdhanCalculator.calculateSchedule(loadedPrayer)
         }
       }
       onResult(res)

@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -15,8 +16,13 @@ import com.example.model.DailyAdhkarProgress
 import com.example.model.DhikrFontChoice
 import com.example.model.DhikrItem
 import com.example.model.HapticStrength
+import com.example.model.PrayerCalculationMethod
+import com.example.model.PrayerCountry
+import com.example.model.PrayerMadhab
+import com.example.model.PrayerSettings
 import com.example.model.TasbeehState
 import com.example.model.ThemeMode
+import com.example.model.findPrayerCity
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -55,6 +61,18 @@ class AdhkarRepository(private val context: Context) {
     val TASBEEH_TODAY = intPreferencesKey("tasbeeh_today")
     val TASBEEH_LIFETIME = longPreferencesKey("tasbeeh_lifetime")
     val TASBEEH_DATE = stringPreferencesKey("tasbeeh_date")
+
+    val PRAYER_COUNTRY = stringPreferencesKey("prayer_country")
+    val PRAYER_METHOD = stringPreferencesKey("prayer_method")
+    val PRAYER_METHOD_OVERRIDDEN = booleanPreferencesKey("prayer_method_overridden")
+    val PRAYER_MADHAB = stringPreferencesKey("prayer_madhab")
+    val PRAYER_CITY_ID = stringPreferencesKey("prayer_city_id")
+    val PRAYER_USE_GPS = booleanPreferencesKey("prayer_use_gps")
+    val PRAYER_HAS_GPS = booleanPreferencesKey("prayer_has_gps")
+    val PRAYER_GPS_LAT = doublePreferencesKey("prayer_gps_lat")
+    val PRAYER_GPS_LON = doublePreferencesKey("prayer_gps_lon")
+    val PRAYER_GPS_UPDATED_AT = longPreferencesKey("prayer_gps_updated_at")
+    val PRAYER_PROMPTED_LOCATION = booleanPreferencesKey("prayer_prompted_location")
   }
 
   fun currentDateKey(): String {
@@ -158,6 +176,28 @@ class AdhkarRepository(private val context: Context) {
       )
     }.distinctUntilChanged()
 
+  val prayerSettingsFlow: Flow<PrayerSettings> =
+    context.azkarDataStore.data.map { prefs ->
+      val cityId = prefs[Keys.PRAYER_CITY_ID] ?: "cairo"
+      val country = prefs[Keys.PRAYER_COUNTRY]?.let { PrayerCountry.fromId(it) }
+        ?: findPrayerCity(cityId).country
+      PrayerSettings(
+        selectedCountry = country,
+        calculationMethod = PrayerCalculationMethod.fromId(
+          prefs[Keys.PRAYER_METHOD] ?: country.defaultMethod.id,
+        ),
+        isMethodManuallyOverridden = prefs[Keys.PRAYER_METHOD_OVERRIDDEN] ?: false,
+        madhab = PrayerMadhab.fromId(prefs[Keys.PRAYER_MADHAB] ?: PrayerMadhab.SHAFI.id),
+        selectedCityId = cityId,
+        useGpsLocation = prefs[Keys.PRAYER_USE_GPS] ?: true,
+        hasGpsCoordinates = prefs[Keys.PRAYER_HAS_GPS] ?: false,
+        gpsLatitude = (prefs[Keys.PRAYER_GPS_LAT] ?: 30.0444).coerceIn(-89.9, 89.9),
+        gpsLongitude = (prefs[Keys.PRAYER_GPS_LON] ?: 31.2357).coerceIn(-180.0, 180.0),
+        gpsUpdatedAtMillis = prefs[Keys.PRAYER_GPS_UPDATED_AT] ?: 0L,
+        hasPromptedLocationPermission = prefs[Keys.PRAYER_PROMPTED_LOCATION] ?: false,
+      )
+    }.distinctUntilChanged()
+
   suspend fun saveSettings(updated: AppSettings) {
     context.azkarDataStore.edit { prefs ->
       prefs[Keys.THEME_ID] = updated.themeId.id
@@ -213,10 +253,27 @@ class AdhkarRepository(private val context: Context) {
     }
   }
 
+  suspend fun savePrayerSettings(updated: PrayerSettings) {
+    context.azkarDataStore.edit { prefs ->
+      prefs[Keys.PRAYER_COUNTRY] = updated.selectedCountry.id
+      prefs[Keys.PRAYER_METHOD] = updated.calculationMethod.id
+      prefs[Keys.PRAYER_METHOD_OVERRIDDEN] = updated.isMethodManuallyOverridden
+      prefs[Keys.PRAYER_MADHAB] = updated.madhab.id
+      prefs[Keys.PRAYER_CITY_ID] = updated.selectedCityId
+      prefs[Keys.PRAYER_USE_GPS] = updated.useGpsLocation
+      prefs[Keys.PRAYER_HAS_GPS] = updated.hasGpsCoordinates
+      prefs[Keys.PRAYER_GPS_LAT] = updated.gpsLatitude.coerceIn(-89.9, 89.9)
+      prefs[Keys.PRAYER_GPS_LON] = updated.gpsLongitude.coerceIn(-180.0, 180.0)
+      prefs[Keys.PRAYER_GPS_UPDATED_AT] = updated.gpsUpdatedAtMillis.coerceAtLeast(0L)
+      prefs[Keys.PRAYER_PROMPTED_LOCATION] = updated.hasPromptedLocationPermission
+    }
+  }
+
   suspend fun exportBackupJson(): String {
     val settings = settingsFlow.first()
     val progress = progressFlow.first()
     val tasbeeh = tasbeehFlow.first()
+    val prayer = prayerSettingsFlow.first()
 
     val root = JSONObject()
     root.put("version", 1)
@@ -255,19 +312,35 @@ class AdhkarRepository(private val context: Context) {
     }
     root.put("tasbeeh", tasbeehObj)
 
+    val prayerObj = JSONObject().apply {
+      put("selectedCountry", prayer.selectedCountry.id)
+      put("calculationMethod", prayer.calculationMethod.id)
+      put("isMethodManuallyOverridden", prayer.isMethodManuallyOverridden)
+      put("madhab", prayer.madhab.id)
+      put("selectedCityId", prayer.selectedCityId)
+      put("useGpsLocation", prayer.useGpsLocation)
+      put("hasGpsCoordinates", prayer.hasGpsCoordinates)
+      put("gpsLatitude", prayer.gpsLatitude)
+      put("gpsLongitude", prayer.gpsLongitude)
+      put("gpsUpdatedAtMillis", prayer.gpsUpdatedAtMillis)
+      put("hasPromptedLocationPermission", prayer.hasPromptedLocationPermission)
+    }
+    root.put("prayer", prayerObj)
+
     return root.toString(2)
   }
 
   suspend fun importBackupJson(rawJson: String): Result<Unit> {
     return try {
       val root = JSONObject(rawJson.trim())
-      if (!root.has("settings") && !root.has("tasbeeh") && !root.has("progress")) {
+      if (!root.has("settings") && !root.has("tasbeeh") && !root.has("progress") && !root.has("prayer")) {
         return Result.failure(IllegalArgumentException("بنية ملف النسخة الاحتياطية غير صالحة"))
       }
 
       val settingsObj = root.optJSONObject("settings")
       val progressObj = root.optJSONObject("progress")
       val tasbeehObj = root.optJSONObject("tasbeeh")
+      val prayerObj = root.optJSONObject("prayer")
 
       // Validate types before mutating DataStore
       val validatedTheme = settingsObj?.optString("themeId")?.let { AppThemeId.fromId(it) }
@@ -345,6 +418,44 @@ class AdhkarRepository(private val context: Context) {
           }
           if (tasbeehObj.has("lifetimeTotal")) {
             prefs[Keys.TASBEEH_LIFETIME] = tasbeehObj.getLong("lifetimeTotal").coerceAtLeast(0L)
+          }
+        }
+
+        if (prayerObj != null) {
+          if (prayerObj.has("selectedCountry")) {
+            prefs[Keys.PRAYER_COUNTRY] =
+              PrayerCountry.fromId(prayerObj.getString("selectedCountry")).id
+          }
+          if (prayerObj.has("calculationMethod")) {
+            prefs[Keys.PRAYER_METHOD] =
+              PrayerCalculationMethod.fromId(prayerObj.getString("calculationMethod")).id
+          }
+          if (prayerObj.has("isMethodManuallyOverridden")) {
+            prefs[Keys.PRAYER_METHOD_OVERRIDDEN] = prayerObj.getBoolean("isMethodManuallyOverridden")
+          }
+          if (prayerObj.has("madhab")) {
+            prefs[Keys.PRAYER_MADHAB] = PrayerMadhab.fromId(prayerObj.getString("madhab")).id
+          }
+          if (prayerObj.has("selectedCityId")) {
+            prefs[Keys.PRAYER_CITY_ID] = prayerObj.getString("selectedCityId")
+          }
+          if (prayerObj.has("useGpsLocation")) {
+            prefs[Keys.PRAYER_USE_GPS] = prayerObj.getBoolean("useGpsLocation")
+          }
+          if (prayerObj.has("hasGpsCoordinates")) {
+            prefs[Keys.PRAYER_HAS_GPS] = prayerObj.getBoolean("hasGpsCoordinates")
+          }
+          if (prayerObj.has("gpsLatitude")) {
+            prefs[Keys.PRAYER_GPS_LAT] = prayerObj.getDouble("gpsLatitude").coerceIn(-89.9, 89.9)
+          }
+          if (prayerObj.has("gpsLongitude")) {
+            prefs[Keys.PRAYER_GPS_LON] = prayerObj.getDouble("gpsLongitude").coerceIn(-180.0, 180.0)
+          }
+          if (prayerObj.has("gpsUpdatedAtMillis")) {
+            prefs[Keys.PRAYER_GPS_UPDATED_AT] = prayerObj.getLong("gpsUpdatedAtMillis").coerceAtLeast(0L)
+          }
+          if (prayerObj.has("hasPromptedLocationPermission")) {
+            prefs[Keys.PRAYER_PROMPTED_LOCATION] = prayerObj.getBoolean("hasPromptedLocationPermission")
           }
         }
       }
