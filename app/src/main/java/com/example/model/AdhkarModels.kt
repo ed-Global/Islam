@@ -1,5 +1,7 @@
 package com.example.model
 
+import androidx.compose.runtime.Immutable
+
 enum class AppTab {
   HOME,
   TASBEEH,
@@ -57,6 +59,7 @@ enum class HapticStrength(val id: String, val labelAr: String, val durationMs: L
   }
 }
 
+@Immutable
 data class DhikrItem(
   val id: String,
   val text: String,
@@ -64,6 +67,7 @@ data class DhikrItem(
   val note: String? = null,
 )
 
+@Immutable
 data class AdhkarCategory(
   val id: String,
   val title: String,
@@ -71,6 +75,7 @@ data class AdhkarCategory(
   val items: List<DhikrItem>,
 )
 
+@Immutable
 data class AppSettings(
   val themeId: AppThemeId = AppThemeId.ISLAMIC_GREEN,
   val themeMode: ThemeMode = ThemeMode.AUTO,
@@ -84,6 +89,7 @@ data class AppSettings(
   val showHijriDate: Boolean = true,
 )
 
+@Immutable
 data class TasbeehPreset(
   val id: String,
   val text: String,
@@ -101,6 +107,7 @@ val DefaultTasbeehPresets = listOf(
   TasbeehPreset("custom", "ذكر مخصص", isCustom = true),
 )
 
+@Immutable
 data class TasbeehState(
   val selectedPresetId: String = "subhanallah",
   val customText: String = "سبحان الله وبحمده",
@@ -111,6 +118,7 @@ data class TasbeehState(
   val lastDate: String = "",
 )
 
+@Immutable
 data class DailyAdhkarProgress(
   val date: String = "",
   // Map of dhikrId -> remaining count (if absent, defaults to item.count)

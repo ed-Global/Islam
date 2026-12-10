@@ -20,9 +20,12 @@ import com.example.model.ThemeMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -56,6 +59,10 @@ class AdhkarRepository(private val context: Context) {
 
   fun currentDateKey(): String {
     return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+  }
+
+  suspend fun loadCategoriesAsync(): List<AdhkarCategory> = withContext(Dispatchers.IO) {
+    loadCategories()
   }
 
   fun loadCategories(): List<AdhkarCategory> {
@@ -115,19 +122,25 @@ class AdhkarRepository(private val context: Context) {
         showNote = prefs[Keys.SHOW_NOTE] ?: true,
         showHijriDate = prefs[Keys.SHOW_HIJRI] ?: true,
       )
-    }
+    }.distinctUntilChanged()
 
   val progressFlow: Flow<DailyAdhkarProgress> =
-    context.azkarDataStore.data.map { prefs ->
-      val today = currentDateKey()
-      val storedDate = prefs[Keys.PROGRESS_DATE] ?: ""
-      if (storedDate != today) {
-        DailyAdhkarProgress(date = today, remainingByItem = emptyMap())
-      } else {
+    context.azkarDataStore.data
+      .map { prefs ->
+        val storedDate = prefs[Keys.PROGRESS_DATE] ?: ""
         val raw = prefs[Keys.PROGRESS_JSON] ?: "{}"
-        DailyAdhkarProgress(date = today, remainingByItem = parseProgressMap(raw))
+        storedDate to raw
       }
-    }
+      .distinctUntilChanged()
+      .map { (storedDate, raw) ->
+        val today = currentDateKey()
+        if (storedDate != today) {
+          DailyAdhkarProgress(date = today, remainingByItem = emptyMap())
+        } else {
+          DailyAdhkarProgress(date = today, remainingByItem = parseProgressMap(raw))
+        }
+      }
+      .distinctUntilChanged()
 
   val tasbeehFlow: Flow<TasbeehState> =
     context.azkarDataStore.data.map { prefs ->
@@ -143,11 +156,9 @@ class AdhkarRepository(private val context: Context) {
         lifetimeTotal = prefs[Keys.TASBEEH_LIFETIME] ?: 0L,
         lastDate = today,
       )
-    }
+    }.distinctUntilChanged()
 
-  suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
-    val current = settingsFlow.first()
-    val updated = transform(current)
+  suspend fun saveSettings(updated: AppSettings) {
     context.azkarDataStore.edit { prefs ->
       prefs[Keys.THEME_ID] = updated.themeId.id
       prefs[Keys.THEME_MODE] = updated.themeMode.id
@@ -162,18 +173,12 @@ class AdhkarRepository(private val context: Context) {
     }
   }
 
-  suspend fun setItemRemaining(itemId: String, remaining: Int) {
+  suspend fun saveProgress(progress: DailyAdhkarProgress) {
     val today = currentDateKey()
+    val mapToSave = if (progress.date == today) progress.remainingByItem else emptyMap()
     context.azkarDataStore.edit { prefs ->
-      val storedDate = prefs[Keys.PROGRESS_DATE] ?: ""
-      val map = if (storedDate == today) {
-        parseProgressMap(prefs[Keys.PROGRESS_JSON] ?: "{}").toMutableMap()
-      } else {
-        mutableMapOf()
-      }
-      map[itemId] = remaining.coerceAtLeast(0)
       prefs[Keys.PROGRESS_DATE] = today
-      prefs[Keys.PROGRESS_JSON] = encodeProgressMap(map)
+      prefs[Keys.PROGRESS_JSON] = encodeProgressMap(mapToSave)
     }
   }
 
@@ -185,16 +190,14 @@ class AdhkarRepository(private val context: Context) {
     }
   }
 
-  suspend fun updateTasbeeh(transform: (TasbeehState) -> TasbeehState) {
+  suspend fun saveTasbeehState(updated: TasbeehState) {
     val today = currentDateKey()
-    val current = tasbeehFlow.first()
-    val updated = transform(current)
     context.azkarDataStore.edit { prefs ->
       prefs[Keys.TASBEEH_PRESET] = updated.selectedPresetId
       prefs[Keys.TASBEEH_CUSTOM_TEXT] = updated.customText
       prefs[Keys.TASBEEH_TARGET] = updated.target
       prefs[Keys.TASBEEH_SESSION] = updated.sessionCount.coerceAtLeast(0)
-      prefs[Keys.TASBEEH_TODAY] = updated.todayTotal.coerceAtLeast(0)
+      prefs[Keys.TASBEEH_TODAY] = if (updated.lastDate == today) updated.todayTotal.coerceAtLeast(0) else 0
       prefs[Keys.TASBEEH_LIFETIME] = updated.lifetimeTotal.coerceAtLeast(0L)
       prefs[Keys.TASBEEH_DATE] = today
     }

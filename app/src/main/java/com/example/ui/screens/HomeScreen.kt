@@ -60,36 +60,18 @@ import androidx.compose.ui.unit.dp
 import com.example.model.AdhkarCategory
 import com.example.model.AppSettings
 import com.example.model.DailyAdhkarProgress
-import com.example.model.DhikrItem
 import com.example.model.TasbeehState
 import com.example.ui.components.ArabesqueHeaderBackground
 import com.example.ui.components.categoryIcon
 import com.example.ui.theme.LocalAzkarColors
 import com.example.util.ArabicDateFormatter
-
-private data class SearchableDhikr(
-  val category: AdhkarCategory,
-  val itemIndex: Int,
-  val item: DhikrItem,
-  val normalizedText: String,
-)
-
-private val ArabicDiacriticsRegex = Regex("[\\u064B-\\u065F\\u0670\\u06D6-\\u06ED\\u0640]")
-
-private fun normalizeArabicForSearch(input: String): String {
-  return ArabicDiacriticsRegex.replace(input, "")
-    .replace('أ', 'ا')
-    .replace('إ', 'ا')
-    .replace('آ', 'ا')
-    .replace('ة', 'ه')
-    .replace('ى', 'ي')
-    .lowercase()
-    .trim()
-}
+import com.example.viewmodel.SearchableDhikr
+import com.example.viewmodel.normalizeArabicForSearch
 
 @Composable
 fun HomeScreen(
   categories: List<AdhkarCategory>,
+  searchIndex: List<SearchableDhikr>,
   dailyProgress: DailyAdhkarProgress,
   tasbeehState: TasbeehState,
   settings: AppSettings,
@@ -106,24 +88,12 @@ fun HomeScreen(
   var searchQuery by rememberSaveable { mutableStateOf("") }
 
   val totalDailyAdhkar = remember(categories) { categories.sumOf { it.items.size } }
-  val searchableItems = remember(categories) {
-    categories.flatMap { cat ->
-      cat.items.mapIndexed { idx, item ->
-        SearchableDhikr(
-          category = cat,
-          itemIndex = idx,
-          item = item,
-          normalizedText = normalizeArabicForSearch("${cat.title} ${item.text} ${item.note.orEmpty()}"),
-        )
-      }
-    }
-  }
   val normalizedQuery = remember(searchQuery) { normalizeArabicForSearch(searchQuery) }
-  val searchResults = remember(normalizedQuery, searchableItems) {
+  val searchResults = remember(normalizedQuery, searchIndex) {
     if (normalizedQuery.isEmpty()) {
       emptyList()
     } else {
-      searchableItems.filter { it.normalizedText.contains(normalizedQuery) }
+      searchIndex.filter { it.normalizedText.contains(normalizedQuery) }
     }
   }
 
@@ -131,8 +101,13 @@ fun HomeScreen(
     val primaryIds = setOf("morning", "evening", "after_prayer", "sleep", "wake_up", "istighfar")
     categories.partition { it.id in primaryIds }
   }
-  val completedDailyAdhkar = categories.sumOf { cat ->
-    cat.items.count { item -> (dailyProgress.remainingByItem[item.id] ?: item.count) <= 0 }
+  val completedByCategory = remember(categories, dailyProgress) {
+    categories.associate { cat ->
+      cat.id to cat.items.count { item -> (dailyProgress.remainingByItem[item.id] ?: item.count) <= 0 }
+    }
+  }
+  val completedDailyAdhkar = remember(completedByCategory) {
+    completedByCategory.values.sum()
   }
   val overallDailyProgress by animateFloatAsState(
     targetValue = if (totalDailyAdhkar > 0) completedDailyAdhkar.toFloat() / totalDailyAdhkar.toFloat() else 0f,
@@ -362,7 +337,7 @@ fun HomeScreen(
                 SearchResultCard(
                   result = result,
                   isDone = remaining <= 0,
-                  onClick = { onOpenDhikr(result.category.id, result.itemIndex) },
+                  onClick = { onOpenDhikr(result.categoryId, result.itemIndex) },
                   modifier = Modifier.weight(1f),
                 )
               }
@@ -378,7 +353,7 @@ fun HomeScreen(
             SearchResultCard(
               result = result,
               isDone = isDone,
-              onClick = { onOpenDhikr(result.category.id, result.itemIndex) },
+              onClick = { onOpenDhikr(result.categoryId, result.itemIndex) },
               modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 5.dp),
@@ -395,13 +370,15 @@ fun HomeScreen(
             modifier = Modifier.padding(horizontal = 16.dp),
           )
           Spacer(modifier = Modifier.height(20.dp))
-          Text(
-            text = "الأذكار اليومية الأساسية",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-          )
-          Spacer(modifier = Modifier.height(6.dp))
+          if (primaryCategories.isNotEmpty()) {
+            Text(
+              text = "الأذكار اليومية الأساسية",
+              style = MaterialTheme.typography.titleLarge,
+              color = MaterialTheme.colorScheme.onBackground,
+              modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+          }
         }
 
         if (isTabletGrid) {
@@ -414,12 +391,9 @@ fun HomeScreen(
               horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
               pair.forEach { category ->
-                val completedCount = category.items.count { item ->
-                  (dailyProgress.remainingByItem[item.id] ?: item.count) <= 0
-                }
                 CategoryCard(
                   category = category,
-                  completedCount = completedCount,
+                  completedCount = completedByCategory[category.id] ?: 0,
                   totalCount = category.items.size,
                   isRecommended = category.id == recommendedId,
                   onClick = { onOpenCategory(category.id) },
@@ -433,9 +407,7 @@ fun HomeScreen(
           }
         } else {
           items(primaryCategories, key = { it.id }) { category ->
-            val completedCount = category.items.count { item ->
-              (dailyProgress.remainingByItem[item.id] ?: item.count) <= 0
-            }
+            val completedCount = completedByCategory[category.id] ?: 0
             val totalCount = category.items.size
             val isRecommended = category.id == recommendedId
 
@@ -474,12 +446,9 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
               ) {
                 pair.forEach { category ->
-                  val completedCount = category.items.count { item ->
-                    (dailyProgress.remainingByItem[item.id] ?: item.count) <= 0
-                  }
                   CategoryCard(
                     category = category,
-                    completedCount = completedCount,
+                    completedCount = completedByCategory[category.id] ?: 0,
                     totalCount = category.items.size,
                     isRecommended = false,
                     onClick = { onOpenCategory(category.id) },
@@ -493,9 +462,7 @@ fun HomeScreen(
             }
           } else {
             items(extraCategories, key = { it.id }) { category ->
-              val completedCount = category.items.count { item ->
-                (dailyProgress.remainingByItem[item.id] ?: item.count) <= 0
-              }
+              val completedCount = completedByCategory[category.id] ?: 0
               val totalCount = category.items.size
 
               CategoryCard(
@@ -549,7 +516,7 @@ private fun SearchResultCard(
           color = LocalAzkarColors.current.softPrimaryContainer,
         ) {
           Text(
-            text = result.category.title,
+            text = result.categoryTitle,
             style = MaterialTheme.typography.labelMedium,
             color = primary,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),

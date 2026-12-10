@@ -19,92 +19,132 @@ import kotlin.math.PI
 import kotlin.math.sin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class FeedbackHelper(private val context: Context) {
 
-  private val soundScope = CoroutineScope(Dispatchers.Default)
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  private val audioChannel = Channel<Boolean>(Channel.CONFLATED)
 
-  fun vibrateTap(enabled: Boolean, strength: HapticStrength) {
-    if (!enabled) return
-    vibrate(strength.durationMs, strength.amplitude)
-  }
-
-  fun vibrateComplete(enabled: Boolean, strength: HapticStrength) {
-    if (!enabled) return
-    val duration = (strength.durationMs * 2L).coerceAtMost(140L)
-    val amplitude = (strength.amplitude + 60).coerceAtMost(255)
-    vibrate(duration, amplitude)
-  }
-
-  private fun vibrate(durationMs: Long, amplitude: Int) {
+  private val vibrator: Vibrator? by lazy {
     try {
-      val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      val v = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
         manager?.defaultVibrator
       } else {
         @Suppress("DEPRECATION")
         context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
       }
-      if (vibrator?.hasVibrator() == true) {
+      if (v?.hasVibrator() == true) v else null
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private val tapSamples: ShortArray by lazy { synthesizeTone(freq = 660.0, durationSec = 0.045) }
+  private val completeSamples: ShortArray by lazy { synthesizeTone(freq = 880.0, durationSec = 0.14) }
+
+  init {
+    scope.launch {
+      for (isCompletion in audioChannel) {
+        playToneSync(isCompletion)
+      }
+    }
+  }
+
+  fun vibrateTap(enabled: Boolean, strength: HapticStrength) {
+    if (!enabled) return
+    triggerVibration(strength.durationMs, strength.amplitude)
+  }
+
+  fun vibrateComplete(enabled: Boolean, strength: HapticStrength) {
+    if (!enabled) return
+    val duration = (strength.durationMs * 2L).coerceAtMost(140L)
+    val amplitude = (strength.amplitude + 60).coerceAtMost(255)
+    triggerVibration(duration, amplitude)
+  }
+
+  private fun triggerVibration(durationMs: Long, amplitude: Int) {
+    scope.launch {
+      try {
+        val v = vibrator ?: return@launch
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-          vibrator.vibrate(VibrationEffect.createOneShot(durationMs, amplitude))
+          v.vibrate(VibrationEffect.createOneShot(durationMs, amplitude))
         } else {
           @Suppress("DEPRECATION")
-          vibrator.vibrate(durationMs)
+          v.vibrate(durationMs)
         }
+      } catch (_: Exception) {
+        // Ignore on devices without vibrator
       }
-    } catch (_: Exception) {
-      // Ignore on devices without vibrator
     }
   }
 
   fun playBeep(enabled: Boolean, isCompletion: Boolean = false) {
     if (!enabled) return
-    soundScope.launch {
+    audioChannel.trySend(isCompletion)
+  }
+
+  private suspend fun playToneSync(isCompletion: Boolean) {
+    try {
+      val sampleRate = 22050
+      val samples = if (isCompletion) completeSamples else tapSamples
+      val durationMs = if (isCompletion) 150L else 55L
+
+      val track = AudioTrack.Builder()
+        .setAudioAttributes(
+          AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        )
+        .setAudioFormat(
+          AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(sampleRate)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .build()
+        )
+        .setBufferSizeInBytes(samples.size * 2)
+        .setTransferMode(AudioTrack.MODE_STATIC)
+        .build()
+
       try {
-        val sampleRate = 22050
-        val durationSec = if (isCompletion) 0.14 else 0.045
-        val numSamples = (sampleRate * durationSec).toInt()
-        val freq = if (isCompletion) 880.0 else 660.0
-        val samples = ShortArray(numSamples)
-        for (i in 0 until numSamples) {
-          val envelope = if (i < numSamples * 0.15) {
-            i / (numSamples * 0.15)
-          } else {
-            1.0 - ((i - numSamples * 0.15) / (numSamples * 0.85))
-          }
-          val angle = 2.0 * PI * i * freq / sampleRate
-          samples[i] = (sin(angle) * envelope * Short.MAX_VALUE * 0.25).toInt().toShort()
-        }
-
-        val track = AudioTrack.Builder()
-          .setAudioAttributes(
-            AudioAttributes.Builder()
-              .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-              .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-              .build()
-          )
-          .setAudioFormat(
-            AudioFormat.Builder()
-              .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-              .setSampleRate(sampleRate)
-              .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-              .build()
-          )
-          .setBufferSizeInBytes(samples.size * 2)
-          .setTransferMode(AudioTrack.MODE_STATIC)
-          .build()
-
         track.write(samples, 0, samples.size)
         track.play()
-        Thread.sleep((durationSec * 1000).toLong() + 30L)
+        delay(durationMs)
         track.stop()
+      } finally {
         track.release()
-      } catch (_: Exception) {
-        // Ignore audio playback errors
       }
+    } catch (_: Exception) {
+      // Ignore audio playback errors
     }
+  }
+
+  fun release() {
+    audioChannel.close()
+    scope.cancel()
+  }
+
+  private fun synthesizeTone(freq: Double, durationSec: Double): ShortArray {
+    val sampleRate = 22050
+    val numSamples = (sampleRate * durationSec).toInt()
+    val samples = ShortArray(numSamples)
+    for (i in 0 until numSamples) {
+      val envelope = if (i < numSamples * 0.15) {
+        i / (numSamples * 0.15)
+      } else {
+        1.0 - ((i - numSamples * 0.15) / (numSamples * 0.85))
+      }
+      val angle = 2.0 * PI * i * freq / sampleRate
+      samples[i] = (sin(angle) * envelope * Short.MAX_VALUE * 0.25).toInt().toShort()
+    }
+    return samples
   }
 }
 

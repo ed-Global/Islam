@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -43,16 +42,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -71,60 +70,56 @@ fun ArabesqueHeaderBackground(
   val accent = LocalAzkarColors.current.accent
 
   Box(
-    modifier = modifier.background(
-      Brush.linearGradient(
-        colors = listOf(primaryDark, primary),
-      )
-    )
-  ) {
-    Canvas(modifier = Modifier.fillMaxSize()) {
+    modifier = modifier.drawWithCache {
+      val gradientBrush = Brush.linearGradient(colors = listOf(primaryDark, primary))
       val step = 68.dp.toPx()
+      val radius = step * 0.28f
+      val half = (radius * 1.42f) / 2f
+      val stroke = Stroke(width = 1.2.dp.toPx())
       val patternColor = Color.White.copy(alpha = 0.08f)
       val accentDot = accent.copy(alpha = 0.14f)
+      val dotRadius = 2.dp.toPx()
+
+      val combinedStarsPath = Path()
+      val dots = mutableListOf<Offset>()
+      val unitSquare = Path().apply {
+        moveTo(-half, -half)
+        lineTo(half, -half)
+        lineTo(half, half)
+        lineTo(-half, half)
+        close()
+      }
+      val rotatedSquare = Path().apply {
+        addPath(unitSquare)
+        transform(Matrix().apply { rotateZ(45f) })
+      }
+      val starTemplate = Path().apply {
+        addPath(unitSquare)
+        addPath(rotatedSquare)
+      }
 
       var y = 0f
       var row = 0
       while (y < size.height + step) {
         var x = if (row % 2 == 0) 0f else step / 2f
         while (x < size.width + step) {
-          drawEightPointStar(
-            center = Offset(x, y),
-            radius = step * 0.28f,
-            strokeColor = patternColor,
-            dotColor = accentDot,
-          )
+          combinedStarsPath.addPath(starTemplate, Offset(x, y))
+          dots.add(Offset(x, y))
           x += step
         }
         y += step * 0.72f
         row++
       }
+
+      onDrawBehind {
+        drawRect(brush = gradientBrush)
+        drawPath(path = combinedStarsPath, color = patternColor, style = stroke)
+        for (dot in dots) {
+          drawCircle(color = accentDot, radius = dotRadius, center = dot)
+        }
+      }
     }
-  }
-}
-
-private fun DrawScope.drawEightPointStar(
-  center: Offset,
-  radius: Float,
-  strokeColor: Color,
-  dotColor: Color,
-) {
-  val squareSide = radius * 1.42f
-  val half = squareSide / 2f
-  val strokeWidth = 1.2.dp.toPx()
-
-  val squarePath = Path().apply {
-    moveTo(center.x - half, center.y - half)
-    lineTo(center.x + half, center.y - half)
-    lineTo(center.x + half, center.y + half)
-    lineTo(center.x - half, center.y + half)
-    close()
-  }
-
-  drawPath(squarePath, color = strokeColor, style = Stroke(width = strokeWidth))
-  rotate(degrees = 45f, pivot = center) {
-    drawPath(squarePath, color = strokeColor, style = Stroke(width = strokeWidth))
-  }
-  drawCircle(color = dotColor, radius = 2.dp.toPx(), center = center)
+  )
 }
 
 @Composable
@@ -175,31 +170,39 @@ fun CircularProgressCounterButton(
       .testTag(testTag),
     contentAlignment = Alignment.Center,
   ) {
-    Canvas(modifier = Modifier.fillMaxSize()) {
-      val strokePx = 8.dp.toPx()
-      val inset = strokePx / 2f + 2.dp.toPx()
-      val arcSize = Size(this.size.width - inset * 2, this.size.height - inset * 2)
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .drawWithCache {
+          val stroke = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round)
+          val inset = stroke.width / 2f + 2.dp.toPx()
+          val topLeft = Offset(inset, inset)
+          val arcSize = Size(this.size.width - inset * 2, this.size.height - inset * 2)
+          val activeColor = if (isCompleted) accentColor else primaryColor
 
-      drawArc(
-        color = trackColor,
-        startAngle = 0f,
-        sweepAngle = 360f,
-        useCenter = false,
-        topLeft = Offset(inset, inset),
-        size = arcSize,
-        style = Stroke(width = strokePx, cap = StrokeCap.Round),
-      )
+          onDrawBehind {
+            drawArc(
+              color = trackColor,
+              startAngle = 0f,
+              sweepAngle = 360f,
+              useCenter = false,
+              topLeft = topLeft,
+              size = arcSize,
+              style = stroke,
+            )
 
-      drawArc(
-        color = if (isCompleted) accentColor else primaryColor,
-        startAngle = -90f,
-        sweepAngle = 360f * animatedProgress,
-        useCenter = false,
-        topLeft = Offset(inset, inset),
-        size = arcSize,
-        style = Stroke(width = strokePx, cap = StrokeCap.Round),
-      )
-    }
+            drawArc(
+              color = activeColor,
+              startAngle = -90f,
+              sweepAngle = 360f * animatedProgress,
+              useCenter = false,
+              topLeft = topLeft,
+              size = arcSize,
+              style = stroke,
+            )
+          }
+        },
+    )
 
     Surface(
       modifier = Modifier.size(size - 24.dp),

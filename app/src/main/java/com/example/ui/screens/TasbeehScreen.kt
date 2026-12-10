@@ -3,7 +3,6 @@ package com.example.ui.screens
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -62,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -644,31 +644,39 @@ private fun TasbeehTapCircle(
       .testTag("tasbeeh_tap_circle"),
     contentAlignment = Alignment.Center,
   ) {
-    Canvas(modifier = Modifier.fillMaxSize()) {
-      val strokePx = 10.dp.toPx()
-      val inset = strokePx / 2f + 4.dp.toPx()
-      val arcSize = Size(this.size.width - inset * 2, this.size.height - inset * 2)
+    Box(
+      modifier = Modifier
+        .fillMaxSize()
+        .drawWithCache {
+          val stroke = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round)
+          val inset = stroke.width / 2f + 4.dp.toPx()
+          val topLeft = Offset(inset, inset)
+          val arcSize = Size(this.size.width - inset * 2, this.size.height - inset * 2)
+          val activeColor = if (targetReached) accent else primary
 
-      drawArc(
-        color = trackColor,
-        startAngle = 0f,
-        sweepAngle = 360f,
-        useCenter = false,
-        topLeft = Offset(inset, inset),
-        size = arcSize,
-        style = Stroke(width = strokePx, cap = StrokeCap.Round),
-      )
+          onDrawBehind {
+            drawArc(
+              color = trackColor,
+              startAngle = 0f,
+              sweepAngle = 360f,
+              useCenter = false,
+              topLeft = topLeft,
+              size = arcSize,
+              style = stroke,
+            )
 
-      drawArc(
-        color = if (targetReached) accent else primary,
-        startAngle = -90f,
-        sweepAngle = 360f * animatedProgress,
-        useCenter = false,
-        topLeft = Offset(inset, inset),
-        size = arcSize,
-        style = Stroke(width = strokePx, cap = StrokeCap.Round),
-      )
-    }
+            drawArc(
+              color = activeColor,
+              startAngle = -90f,
+              sweepAngle = 360f * animatedProgress,
+              useCenter = false,
+              topLeft = topLeft,
+              size = arcSize,
+              style = stroke,
+            )
+          }
+        },
+    )
 
     Surface(
       shape = CircleShape,

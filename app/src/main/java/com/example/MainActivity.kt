@@ -1,7 +1,9 @@
 package com.example
 
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -31,14 +34,24 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -75,6 +88,8 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     setContent {
       val viewModel: AdhkarViewModel = viewModel()
+      val categories by viewModel.categories.collectAsStateWithLifecycle()
+      val searchIndex by viewModel.searchIndex.collectAsStateWithLifecycle()
       val settings by viewModel.settings.collectAsStateWithLifecycle()
       val dailyProgress by viewModel.dailyProgress.collectAsStateWithLifecycle()
       val tasbeehState by viewModel.tasbeehState.collectAsStateWithLifecycle()
@@ -82,14 +97,25 @@ class MainActivity : ComponentActivity() {
       val activeCategoryId by viewModel.activeCategoryId.collectAsStateWithLifecycle()
       val currentDhikrIndex by viewModel.currentDhikrIndex.collectAsStateWithLifecycle()
       val showCompleted by viewModel.showCategoryCompleted.collectAsStateWithLifecycle()
+      val snackbarHostState = remember { SnackbarHostState() }
+      val scope = rememberCoroutineScope()
+      var lastBackPressAt by remember { mutableLongStateOf(0L) }
+
+      LaunchedEffect(currentTab, activeCategoryId) {
+        lastBackPressAt = 0L
+      }
 
       LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshDateIfNeeded()
       }
 
+      LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
+        viewModel.flushPendingWrites()
+      }
+
       AzkariTheme(settings = settings) {
         val activeCategory = activeCategoryId?.let { id ->
-          viewModel.categories.firstOrNull { it.id == id }
+          categories.firstOrNull { it.id == id }
         }
 
         if (activeCategory != null) {
@@ -108,13 +134,43 @@ class MainActivity : ComponentActivity() {
             onBack = viewModel::closeCategory,
           )
         } else {
+          BackHandler(enabled = currentTab != AppTab.HOME) {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            viewModel.selectTab(AppTab.HOME)
+          }
+
+          BackHandler(enabled = currentTab == AppTab.HOME) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastBackPressAt <= 2500L) {
+              snackbarHostState.currentSnackbarData?.dismiss()
+              viewModel.flushPendingWrites()
+              this@MainActivity.finish()
+            } else {
+              lastBackPressAt = now
+              scope.launch {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                val result = snackbarHostState.showSnackbar(
+                  message = "اضغط رجوع مرة أخرى للخروج من التطبيق",
+                  actionLabel = "خروج",
+                  duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) {
+                  viewModel.flushPendingWrites()
+                  this@MainActivity.finish()
+                }
+              }
+            }
+          }
+
           AzkariMainShell(
             currentTab = currentTab,
             onSelectTab = viewModel::selectTab,
+            snackbarHostState = snackbarHostState,
           ) { modifier ->
             when (currentTab) {
               AppTab.HOME -> HomeScreen(
-                categories = viewModel.categories,
+                categories = categories,
+                searchIndex = searchIndex,
                 dailyProgress = dailyProgress,
                 tasbeehState = tasbeehState,
                 settings = settings,
@@ -166,6 +222,7 @@ class MainActivity : ComponentActivity() {
 private fun AzkariMainShell(
   currentTab: AppTab,
   onSelectTab: (AppTab) -> Unit,
+  snackbarHostState: SnackbarHostState,
   content: @Composable (Modifier) -> Unit,
 ) {
   BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -173,6 +230,12 @@ private fun AzkariMainShell(
     if (useRail) {
       Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = {
+          SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier.navigationBarsPadding(),
+          )
+        },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
       ) { innerPadding ->
         Row(
@@ -217,6 +280,7 @@ private fun AzkariMainShell(
     } else {
       Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
           NavigationBar(

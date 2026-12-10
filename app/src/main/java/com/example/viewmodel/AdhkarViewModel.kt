@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.app.Application
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AdhkarRepository
@@ -11,60 +12,68 @@ import com.example.model.AppThemeId
 import com.example.model.DailyAdhkarProgress
 import com.example.model.DefaultTasbeehPresets
 import com.example.model.DhikrFontChoice
+import com.example.model.DhikrItem
 import com.example.model.HapticStrength
 import com.example.model.TasbeehState
 import com.example.model.ThemeMode
 import com.example.util.FeedbackHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@Immutable
+data class SearchableDhikr(
+  val categoryId: String,
+  val categoryTitle: String,
+  val itemIndex: Int,
+  val item: DhikrItem,
+  val normalizedText: String,
+)
+
+private val ArabicDiacriticsRegex = Regex("[\\u064B-\\u065F\\u0670\\u06D6-\\u06ED\\u0640]")
+
+fun normalizeArabicForSearch(input: String): String {
+  if (input.isEmpty()) return ""
+  return ArabicDiacriticsRegex.replace(input, "")
+    .replace('أ', 'ا')
+    .replace('إ', 'ا')
+    .replace('آ', 'ا')
+    .replace('ة', 'ه')
+    .replace('ى', 'ي')
+    .lowercase()
+    .trim()
+}
 
 class AdhkarViewModel(application: Application) : AndroidViewModel(application) {
 
   private val repository = AdhkarRepository(application)
   private val feedback = FeedbackHelper(application)
 
-  val categories: List<AdhkarCategory> = repository.loadCategories()
+  private val _categories = MutableStateFlow<List<AdhkarCategory>>(emptyList())
+  val categories: StateFlow<List<AdhkarCategory>> = _categories.asStateFlow()
 
-  private val currentDateFlow = MutableStateFlow(repository.currentDateKey())
+  private val _searchIndex = MutableStateFlow<List<SearchableDhikr>>(emptyList())
+  val searchIndex: StateFlow<List<SearchableDhikr>> = _searchIndex.asStateFlow()
 
-  val settings: StateFlow<AppSettings> =
-    repository.settingsFlow.stateIn(
-      scope = viewModelScope,
-      started = SharingStarted.Eagerly,
-      initialValue = AppSettings(),
-    )
+  private val _settings = MutableStateFlow(AppSettings())
+  val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
-  val dailyProgress: StateFlow<DailyAdhkarProgress> =
-    combine(repository.progressFlow, currentDateFlow) { progress, today ->
-      if (progress.date == today) progress else DailyAdhkarProgress(date = today)
-    }.stateIn(
-      scope = viewModelScope,
-      started = SharingStarted.Eagerly,
-      initialValue = DailyAdhkarProgress(date = repository.currentDateKey()),
-    )
+  private val _dailyProgress = MutableStateFlow(
+    DailyAdhkarProgress(date = repository.currentDateKey()),
+  )
+  val dailyProgress: StateFlow<DailyAdhkarProgress> = _dailyProgress.asStateFlow()
 
-  val tasbeehState: StateFlow<TasbeehState> =
-    combine(repository.tasbeehFlow, currentDateFlow) { tasbeeh, today ->
-      if (tasbeeh.lastDate == today) tasbeeh else tasbeeh.copy(todayTotal = 0, lastDate = today)
-    }.stateIn(
-      scope = viewModelScope,
-      started = SharingStarted.Eagerly,
-      initialValue = TasbeehState(lastDate = repository.currentDateKey()),
-    )
-
-  fun refreshDateIfNeeded() {
-    val latest = repository.currentDateKey()
-    if (currentDateFlow.value != latest) {
-      currentDateFlow.value = latest
-    }
-  }
+  private val _tasbeehState = MutableStateFlow(
+    TasbeehState(lastDate = repository.currentDateKey()),
+  )
+  val tasbeehState: StateFlow<TasbeehState> = _tasbeehState.asStateFlow()
 
   private val _currentTab = MutableStateFlow(AppTab.HOME)
   val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
@@ -79,6 +88,120 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   val showCategoryCompleted: StateFlow<Boolean> = _showCategoryCompleted.asStateFlow()
 
   private var autoAdvanceJob: Job? = null
+  private var saveSettingsJob: Job? = null
+  private var saveProgressJob: Job? = null
+  private var saveTasbeehJob: Job? = null
+
+  private var hasDirtySettings = false
+  private var hasDirtyProgress = false
+  private var hasDirtyTasbeeh = false
+
+  init {
+    viewModelScope.launch {
+      val loadedCategories = repository.loadCategoriesAsync()
+      _categories.value = loadedCategories
+
+      launch(Dispatchers.Default) {
+        val indexed = loadedCategories.flatMap { cat ->
+          cat.items.mapIndexed { idx, item ->
+            SearchableDhikr(
+              categoryId = cat.id,
+              categoryTitle = cat.title,
+              itemIndex = idx,
+              item = item,
+              normalizedText = normalizeArabicForSearch("${cat.title} ${item.text} ${item.note.orEmpty()}"),
+            )
+          }
+        }
+        _searchIndex.value = indexed
+      }
+    }
+
+    viewModelScope.launch(Dispatchers.IO) {
+      val initialSettings = repository.settingsFlow.first()
+      val initialProgress = repository.progressFlow.first()
+      val initialTasbeeh = repository.tasbeehFlow.first()
+      if (!hasDirtySettings) _settings.value = initialSettings
+      if (!hasDirtyProgress) _dailyProgress.value = initialProgress
+      if (!hasDirtyTasbeeh) _tasbeehState.value = initialTasbeeh
+    }
+  }
+
+  fun refreshDateIfNeeded() {
+    val latest = repository.currentDateKey()
+    if (_dailyProgress.value.date != latest) {
+      _dailyProgress.value = DailyAdhkarProgress(date = latest)
+      scheduleSaveProgress()
+    }
+    val curTasbeeh = _tasbeehState.value
+    if (curTasbeeh.lastDate != latest) {
+      _tasbeehState.value = curTasbeeh.copy(todayTotal = 0, lastDate = latest)
+      scheduleSaveTasbeeh()
+    }
+  }
+
+  fun flushPendingWrites() {
+    val flushSettings = hasDirtySettings
+    val flushProgress = hasDirtyProgress
+    val flushTasbeeh = hasDirtyTasbeeh
+    if (!flushSettings && !flushProgress && !flushTasbeeh) return
+
+    saveSettingsJob?.cancel()
+    saveProgressJob?.cancel()
+    saveTasbeehJob?.cancel()
+
+    val settingsSnapshot = _settings.value
+    val progressSnapshot = _dailyProgress.value
+    val tasbeehSnapshot = _tasbeehState.value
+
+    hasDirtySettings = false
+    hasDirtyProgress = false
+    hasDirtyTasbeeh = false
+
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      if (flushSettings) repository.saveSettings(settingsSnapshot)
+      if (flushProgress) repository.saveProgress(progressSnapshot)
+      if (flushTasbeeh) repository.saveTasbeehState(tasbeehSnapshot)
+    }
+  }
+
+  override fun onCleared() {
+    super.onCleared()
+    feedback.release()
+  }
+
+  private fun scheduleSaveSettings() {
+    hasDirtySettings = true
+    saveSettingsJob?.cancel()
+    saveSettingsJob = viewModelScope.launch(Dispatchers.IO) {
+      delay(220L)
+      val snapshot = _settings.value
+      hasDirtySettings = false
+      repository.saveSettings(snapshot)
+    }
+  }
+
+  private fun scheduleSaveProgress() {
+    hasDirtyProgress = true
+    saveProgressJob?.cancel()
+    saveProgressJob = viewModelScope.launch(Dispatchers.IO) {
+      delay(250L)
+      val snapshot = _dailyProgress.value
+      hasDirtyProgress = false
+      repository.saveProgress(snapshot)
+    }
+  }
+
+  private fun scheduleSaveTasbeeh() {
+    hasDirtyTasbeeh = true
+    saveTasbeehJob?.cancel()
+    saveTasbeehJob = viewModelScope.launch(Dispatchers.IO) {
+      delay(250L)
+      val snapshot = _tasbeehState.value
+      hasDirtyTasbeeh = false
+      repository.saveTasbeehState(snapshot)
+    }
+  }
 
   fun selectTab(tab: AppTab) {
     autoAdvanceJob?.cancel()
@@ -89,8 +212,8 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun openCategory(categoryId: String) {
     autoAdvanceJob?.cancel()
-    val category = categories.firstOrNull { it.id == categoryId } ?: return
-    val progress = dailyProgress.value.remainingByItem
+    val category = _categories.value.firstOrNull { it.id == categoryId } ?: return
+    val progress = _dailyProgress.value.remainingByItem
     val firstIncomplete = category.items.indexOfFirst { item ->
       (progress[item.id] ?: item.count) > 0
     }
@@ -106,7 +229,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun openCategoryAtItem(categoryId: String, itemIndex: Int) {
     autoAdvanceJob?.cancel()
-    val category = categories.firstOrNull { it.id == categoryId } ?: return
+    val category = _categories.value.firstOrNull { it.id == categoryId } ?: return
     if (category.items.isEmpty()) return
     _activeCategoryId.value = categoryId
     _currentDhikrIndex.value = itemIndex.coerceIn(0, category.items.lastIndex)
@@ -119,39 +242,35 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     _showCategoryCompleted.value = false
   }
 
-  fun getCategoryProgress(category: AdhkarCategory, progress: DailyAdhkarProgress): Pair<Int, Int> {
-    val total = category.items.size
-    val completed = category.items.count { item ->
-      (progress.remainingByItem[item.id] ?: item.count) <= 0
-    }
-    return completed to total
-  }
-
   fun tapCurrentDhikr() {
     val catId = _activeCategoryId.value ?: return
-    val category = categories.firstOrNull { it.id == catId } ?: return
+    val category = _categories.value.firstOrNull { it.id == catId } ?: return
     val idx = _currentDhikrIndex.value
     val item = category.items.getOrNull(idx) ?: return
-    val currentRemaining = dailyProgress.value.remainingByItem[item.id] ?: item.count
+
+    val today = repository.currentDateKey()
+    val currentProgress = if (_dailyProgress.value.date == today) {
+      _dailyProgress.value
+    } else {
+      DailyAdhkarProgress(date = today)
+    }
+    val currentRemaining = currentProgress.remainingByItem[item.id] ?: item.count
     if (currentRemaining <= 0) return
 
     val nextRemaining = (currentRemaining - 1).coerceAtLeast(0)
-    val currentSettings = settings.value
-
-    viewModelScope.launch {
-      repository.setItemRemaining(item.id, nextRemaining)
+    val updatedMap = currentProgress.remainingByItem.toMutableMap().apply {
+      put(item.id, nextRemaining)
     }
+    _dailyProgress.value = currentProgress.copy(remainingByItem = updatedMap)
+    scheduleSaveProgress()
 
+    val currentSettings = _settings.value
     if (nextRemaining == 0) {
       feedback.vibrateComplete(currentSettings.hapticEnabled, currentSettings.hapticStrength)
       feedback.playBeep(currentSettings.soundEnabled, isCompletion = true)
 
       val allDoneAfterThis = category.items.all { other ->
-        if (other.id == item.id) {
-          true
-        } else {
-          (dailyProgress.value.remainingByItem[other.id] ?: other.count) <= 0
-        }
+        (updatedMap[other.id] ?: other.count) <= 0
       }
 
       if (currentSettings.autoAdvance) {
@@ -184,7 +303,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   fun nextDhikr() {
     autoAdvanceJob?.cancel()
     val catId = _activeCategoryId.value ?: return
-    val category = categories.firstOrNull { it.id == catId } ?: return
+    val category = _categories.value.firstOrNull { it.id == catId } ?: return
     if (_currentDhikrIndex.value < category.items.lastIndex) {
       _currentDhikrIndex.value += 1
     } else {
@@ -195,7 +314,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   fun jumpToDhikr(index: Int) {
     autoAdvanceJob?.cancel()
     val catId = _activeCategoryId.value ?: return
-    val category = categories.firstOrNull { it.id == catId } ?: return
+    val category = _categories.value.firstOrNull { it.id == catId } ?: return
     if (category.items.isNotEmpty()) {
       _showCategoryCompleted.value = false
       _currentDhikrIndex.value = index.coerceIn(0, category.items.lastIndex)
@@ -205,34 +324,51 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   fun resetCurrentDhikr() {
     autoAdvanceJob?.cancel()
     val catId = _activeCategoryId.value ?: return
-    val category = categories.firstOrNull { it.id == catId } ?: return
+    val category = _categories.value.firstOrNull { it.id == catId } ?: return
     val item = category.items.getOrNull(_currentDhikrIndex.value) ?: return
     _showCategoryCompleted.value = false
-    viewModelScope.launch {
-      repository.setItemRemaining(item.id, item.count)
+
+    val today = repository.currentDateKey()
+    val cur = if (_dailyProgress.value.date == today) _dailyProgress.value else DailyAdhkarProgress(date = today)
+    val updatedMap = cur.remainingByItem.toMutableMap().apply {
+      put(item.id, item.count)
     }
+    _dailyProgress.value = cur.copy(remainingByItem = updatedMap)
+    scheduleSaveProgress()
   }
 
   fun restartCategoryFromBeginning() {
     autoAdvanceJob?.cancel()
     val catId = _activeCategoryId.value ?: return
-    val category = categories.firstOrNull { it.id == catId } ?: return
+    val category = _categories.value.firstOrNull { it.id == catId } ?: return
     _showCategoryCompleted.value = false
     _currentDhikrIndex.value = 0
-    viewModelScope.launch {
-      category.items.forEach { item ->
-        repository.setItemRemaining(item.id, item.count)
-      }
-    }
+
+    val today = repository.currentDateKey()
+    val cur = if (_dailyProgress.value.date == today) _dailyProgress.value else DailyAdhkarProgress(date = today)
+    val updatedMap = cur.remainingByItem.toMutableMap()
+    category.items.forEach { item -> updatedMap[item.id] = item.count }
+    _dailyProgress.value = cur.copy(remainingByItem = updatedMap)
+    scheduleSaveProgress()
   }
 
   // Tasbeeh actions
   fun tapTasbeeh() {
-    val currentSettings = settings.value
-    val currentTasbeeh = tasbeehState.value
-    val newSession = currentTasbeeh.sessionCount + 1
-    val target = currentTasbeeh.target
-    val hitTarget = target > 0 && newSession == target
+    val currentSettings = _settings.value
+    val today = repository.currentDateKey()
+    val prev = _tasbeehState.value
+    val baseToday = if (prev.lastDate == today) prev.todayTotal else 0
+    val nextSession = prev.sessionCount + 1
+    val target = prev.target
+    val hitTarget = target > 0 && nextSession == target
+
+    _tasbeehState.value = prev.copy(
+      sessionCount = nextSession,
+      todayTotal = baseToday + 1,
+      lifetimeTotal = prev.lifetimeTotal + 1L,
+      lastDate = today,
+    )
+    scheduleSaveTasbeeh()
 
     if (hitTarget) {
       feedback.vibrateComplete(currentSettings.hapticEnabled, currentSettings.hapticStrength)
@@ -241,40 +377,26 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       feedback.vibrateTap(currentSettings.hapticEnabled, currentSettings.hapticStrength)
       feedback.playBeep(currentSettings.soundEnabled, isCompletion = false)
     }
-
-    viewModelScope.launch {
-      repository.updateTasbeeh { state ->
-        state.copy(
-          sessionCount = state.sessionCount + 1,
-          todayTotal = state.todayTotal + 1,
-          lifetimeTotal = state.lifetimeTotal + 1L,
-        )
-      }
-    }
   }
 
   fun selectTasbeehPreset(presetId: String) {
-    viewModelScope.launch {
-      repository.updateTasbeeh { it.copy(selectedPresetId = presetId, sessionCount = 0) }
-    }
+    _tasbeehState.value = _tasbeehState.value.copy(selectedPresetId = presetId, sessionCount = 0)
+    scheduleSaveTasbeeh()
   }
 
   fun updateTasbeehCustomText(text: String) {
-    viewModelScope.launch {
-      repository.updateTasbeeh { it.copy(customText = text) }
-    }
+    _tasbeehState.value = _tasbeehState.value.copy(customText = text)
+    scheduleSaveTasbeeh()
   }
 
   fun selectTasbeehTarget(target: Int) {
-    viewModelScope.launch {
-      repository.updateTasbeeh { it.copy(target = target.coerceAtLeast(0)) }
-    }
+    _tasbeehState.value = _tasbeehState.value.copy(target = target.coerceAtLeast(0))
+    scheduleSaveTasbeeh()
   }
 
   fun resetTasbeehSession() {
-    viewModelScope.launch {
-      repository.updateTasbeeh { it.copy(sessionCount = 0) }
-    }
+    _tasbeehState.value = _tasbeehState.value.copy(sessionCount = 0)
+    scheduleSaveTasbeeh()
   }
 
   fun getActiveTasbeehLabel(state: TasbeehState): String {
@@ -287,76 +409,108 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   // Settings actions
-  fun setThemeId(themeId: AppThemeId) {
-    viewModelScope.launch { repository.updateSettings { it.copy(themeId = themeId) } }
+  private inline fun updateSettingsState(transform: (AppSettings) -> AppSettings) {
+    _settings.value = transform(_settings.value)
+    scheduleSaveSettings()
   }
 
-  fun setThemeMode(mode: ThemeMode) {
-    viewModelScope.launch { repository.updateSettings { it.copy(themeMode = mode) } }
-  }
+  fun setThemeId(themeId: AppThemeId) = updateSettingsState { it.copy(themeId = themeId) }
 
-  fun setFontSize(sizeSp: Float) {
-    viewModelScope.launch {
-      repository.updateSettings { it.copy(dhikrFontSizeSp = sizeSp.coerceIn(20f, 48f)) }
-    }
-  }
+  fun setThemeMode(mode: ThemeMode) = updateSettingsState { it.copy(themeMode = mode) }
 
-  fun setFontChoice(choice: DhikrFontChoice) {
-    viewModelScope.launch { repository.updateSettings { it.copy(dhikrFontChoice = choice) } }
-  }
+  fun setFontSize(sizeSp: Float) =
+    updateSettingsState { it.copy(dhikrFontSizeSp = sizeSp.coerceIn(20f, 48f)) }
 
-  fun setHapticEnabled(enabled: Boolean) {
-    viewModelScope.launch { repository.updateSettings { it.copy(hapticEnabled = enabled) } }
-  }
+  fun setFontChoice(choice: DhikrFontChoice) = updateSettingsState { it.copy(dhikrFontChoice = choice) }
+
+  fun setHapticEnabled(enabled: Boolean) = updateSettingsState { it.copy(hapticEnabled = enabled) }
 
   fun setHapticStrength(strength: HapticStrength) {
-    viewModelScope.launch {
-      repository.updateSettings { it.copy(hapticStrength = strength) }
-    }
+    updateSettingsState { it.copy(hapticStrength = strength) }
     feedback.vibrateTap(true, strength)
   }
 
   fun setSoundEnabled(enabled: Boolean) {
-    viewModelScope.launch { repository.updateSettings { it.copy(soundEnabled = enabled) } }
+    updateSettingsState { it.copy(soundEnabled = enabled) }
     if (enabled) feedback.playBeep(true, isCompletion = false)
   }
 
-  fun setAutoAdvance(enabled: Boolean) {
-    viewModelScope.launch { repository.updateSettings { it.copy(autoAdvance = enabled) } }
-  }
+  fun setAutoAdvance(enabled: Boolean) = updateSettingsState { it.copy(autoAdvance = enabled) }
 
-  fun setShowNote(enabled: Boolean) {
-    viewModelScope.launch { repository.updateSettings { it.copy(showNote = enabled) } }
-  }
+  fun setShowNote(enabled: Boolean) = updateSettingsState { it.copy(showNote = enabled) }
 
-  fun setShowHijriDate(enabled: Boolean) {
-    viewModelScope.launch { repository.updateSettings { it.copy(showHijriDate = enabled) } }
-  }
+  fun setShowHijriDate(enabled: Boolean) = updateSettingsState { it.copy(showHijriDate = enabled) }
 
   fun resetTodayAdhkarProgress(onDone: () -> Unit) {
+    saveProgressJob?.cancel()
+    hasDirtyProgress = false
+    val today = repository.currentDateKey()
+    _dailyProgress.value = DailyAdhkarProgress(date = today)
     viewModelScope.launch {
-      repository.resetTodayProgress()
+      withContext(Dispatchers.IO) {
+        repository.resetTodayProgress()
+      }
       onDone()
     }
   }
 
   fun resetLifetimeTasbeeh(onDone: () -> Unit) {
+    saveTasbeehJob?.cancel()
+    hasDirtyTasbeeh = false
+    val today = repository.currentDateKey()
+    _tasbeehState.value = _tasbeehState.value.copy(
+      sessionCount = 0,
+      todayTotal = 0,
+      lifetimeTotal = 0L,
+      lastDate = today,
+    )
     viewModelScope.launch {
-      repository.resetLifetimeTasbeeh()
+      withContext(Dispatchers.IO) {
+        repository.resetLifetimeTasbeeh()
+      }
       onDone()
     }
   }
 
   fun exportBackupJson(onResult: (String) -> Unit) {
     viewModelScope.launch {
-      val json = repository.exportBackupJson()
+      val json = withContext(Dispatchers.IO) {
+        if (hasDirtySettings) {
+          hasDirtySettings = false
+          repository.saveSettings(_settings.value)
+        }
+        if (hasDirtyProgress) {
+          hasDirtyProgress = false
+          repository.saveProgress(_dailyProgress.value)
+        }
+        if (hasDirtyTasbeeh) {
+          hasDirtyTasbeeh = false
+          repository.saveTasbeehState(_tasbeehState.value)
+        }
+        repository.exportBackupJson()
+      }
       onResult(json)
     }
   }
 
   fun importBackupJson(rawJson: String, onResult: (Result<Unit>) -> Unit) {
     viewModelScope.launch {
-      val res = repository.importBackupJson(rawJson)
+      val res = withContext(Dispatchers.IO) {
+        repository.importBackupJson(rawJson)
+      }
+      if (res.isSuccess) {
+        saveSettingsJob?.cancel()
+        saveProgressJob?.cancel()
+        saveTasbeehJob?.cancel()
+        hasDirtySettings = false
+        hasDirtyProgress = false
+        hasDirtyTasbeeh = false
+        withContext(Dispatchers.IO) {
+          _settings.value = repository.settingsFlow.first()
+          _dailyProgress.value = repository.progressFlow.first()
+          _tasbeehState.value = repository.tasbeehFlow.first()
+        }
+      }
       onResult(res)
     }
   }
