@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.RadioButtonChecked
 import androidx.compose.material.icons.outlined.Schedule
@@ -78,9 +80,11 @@ import com.example.notifications.AzkarNotificationManager
 import com.example.ui.screens.BatteryGuideScreen
 import com.example.ui.screens.DhikrScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.MushafScreen
 import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.PrayerTimesScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SurahReaderScreen
 import com.example.ui.screens.TasbeehScreen
 import com.example.ui.theme.AzkariTheme
 import com.example.util.LocationHelper
@@ -102,6 +106,12 @@ private data class NavDestination(
 
 private val NavDestinations = listOf(
   NavDestination(AppTab.HOME, "الرئيسية", Icons.Rounded.Home, Icons.Outlined.Home),
+  NavDestination(
+    AppTab.MUSHAF,
+    "المصحف",
+    Icons.AutoMirrored.Rounded.MenuBook,
+    Icons.AutoMirrored.Outlined.MenuBook,
+  ),
   NavDestination(AppTab.PRAYER_TIMES, "المواقيت", Icons.Rounded.Schedule, Icons.Outlined.Schedule),
   NavDestination(
     AppTab.TASBEEH,
@@ -139,6 +149,16 @@ class MainActivity : ComponentActivity() {
       val activeCategoryId by viewModel.activeCategoryId.collectAsStateWithLifecycle()
       val currentDhikrIndex by viewModel.currentDhikrIndex.collectAsStateWithLifecycle()
       val showCompleted by viewModel.showCategoryCompleted.collectAsStateWithLifecycle()
+      val surahSummaries by viewModel.surahSummaries.collectAsStateWithLifecycle()
+      val activeSurahContent by viewModel.activeSurahContent.collectAsStateWithLifecycle()
+      val activeTafsirMap by viewModel.activeTafsirMap.collectAsStateWithLifecycle()
+      val activeTafsirSlug by viewModel.activeTafsirSlug.collectAsStateWithLifecycle()
+      val isSurahLoading by viewModel.isSurahLoading.collectAsStateWithLifecycle()
+      val isTafsirLoading by viewModel.isTafsirLoading.collectAsStateWithLifecycle()
+      val selectedAyahId by viewModel.selectedAyahId.collectAsStateWithLifecycle()
+      val pendingScrollToAyahId by viewModel.pendingScrollToAyahId.collectAsStateWithLifecycle()
+      val mushafReadingPosition by viewModel.mushafReadingPosition.collectAsStateWithLifecycle()
+      val mushafBookmarks by viewModel.mushafBookmarks.collectAsStateWithLifecycle()
 
       val snackbarHostState = remember { SnackbarHostState() }
       val scope = rememberCoroutineScope()
@@ -495,6 +515,29 @@ class MainActivity : ComponentActivity() {
             onRestartCategory = viewModel::restartCategoryFromBeginning,
             onBack = viewModel::closeCategory,
           )
+        } else if (activeSurahContent != null || isSurahLoading) {
+          SurahReaderScreen(
+            surahContent = activeSurahContent,
+            isSurahLoading = isSurahLoading,
+            tafsirMap = activeTafsirMap,
+            activeTafsirSlug = activeTafsirSlug,
+            isTafsirLoading = isTafsirLoading,
+            selectedAyahId = selectedAyahId,
+            pendingScrollToAyahId = pendingScrollToAyahId,
+            bookmarks = mushafBookmarks,
+            settings = settings,
+            onSelectAyah = viewModel::selectAyahForTafsir,
+            onDismissTafsir = viewModel::dismissAyahTafsir,
+            onSelectTafsirSource = viewModel::selectTafsirSource,
+            onToggleBookmark = { verse ->
+              activeSurahContent?.summary?.let { summary ->
+                viewModel.toggleMushafBookmark(summary, verse)
+              }
+            },
+            onUpdateReadingPosition = viewModel::updateMushafReadingPosition,
+            onClearPendingScroll = viewModel::clearPendingScrollToAyah,
+            onBack = viewModel::closeSurah,
+          )
         } else {
           BackHandler(enabled = currentTab != AppTab.HOME) {
             snackbarHostState.currentSnackbarData?.dismiss()
@@ -539,6 +582,15 @@ class MainActivity : ComponentActivity() {
                 onOpenCategory = viewModel::openCategory,
                 onOpenDhikr = viewModel::openCategoryAtItem,
                 onOpenTasbeeh = { viewModel.selectTab(AppTab.TASBEEH) },
+                modifier = modifier,
+              )
+
+              AppTab.MUSHAF -> MushafScreen(
+                surahs = surahSummaries,
+                readingPosition = mushafReadingPosition,
+                bookmarks = mushafBookmarks,
+                onOpenSurah = viewModel::openSurah,
+                onRemoveBookmark = viewModel::removeMushafBookmark,
                 modifier = modifier,
               )
 

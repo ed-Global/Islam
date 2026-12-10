@@ -1,0 +1,719 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.model.AppSettings
+import com.example.model.MushafBookmark
+import com.example.model.QuranVerse
+import com.example.model.SurahContent
+import com.example.model.TafsirSources
+import com.example.model.toArabicIndicDigits
+import com.example.ui.components.ArabesqueHeaderBackground
+import com.example.ui.theme.AmiriFontFamily
+import com.example.ui.theme.AmiriQuranFontFamily
+import com.example.ui.theme.LocalAzkarColors
+import kotlinx.coroutines.flow.distinctUntilChanged
+
+private const val AYAH_TAG = "AYAH"
+private const val VERSES_PER_CHUNK = 14
+private const val PROGRESSIVE_BATCH_SIZE = 42
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun SurahReaderScreen(
+  surahContent: SurahContent?,
+  isSurahLoading: Boolean,
+  tafsirMap: Map<Int, String>,
+  activeTafsirSlug: String,
+  isTafsirLoading: Boolean,
+  selectedAyahId: Int?,
+  pendingScrollToAyahId: Int?,
+  bookmarks: List<MushafBookmark>,
+  settings: AppSettings,
+  onSelectAyah: (Int) -> Unit,
+  onDismissTafsir: () -> Unit,
+  onSelectTafsirSource: (String) -> Unit,
+  onToggleBookmark: (QuranVerse) -> Unit,
+  onUpdateReadingPosition: (surahId: Int, surahNameAr: String, ayahId: Int) -> Unit,
+  onClearPendingScroll: () -> Unit,
+  onBack: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  BackHandler(enabled = selectedAyahId == null, onBack = onBack)
+
+  val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+  val context = LocalContext.current
+  @Suppress("DEPRECATION")
+  val clipboardManager = LocalClipboardManager.current
+  val listState = rememberLazyListState()
+
+  val totalVerses = surahContent?.verses?.size ?: 0
+  var loadedVerseCount by remember(surahContent?.summary?.id) {
+    val startMin = if (pendingScrollToAyahId != null) {
+      (pendingScrollToAyahId + VERSES_PER_CHUNK).coerceAtLeast(PROGRESSIVE_BATCH_SIZE)
+    } else {
+      PROGRESSIVE_BATCH_SIZE
+    }
+    mutableIntStateOf(startMin.coerceAtMost(totalVerses.coerceAtLeast(PROGRESSIVE_BATCH_SIZE)))
+  }
+
+  LaunchedEffect(pendingScrollToAyahId, totalVerses) {
+    if (pendingScrollToAyahId != null && totalVerses > 0 && pendingScrollToAyahId > loadedVerseCount) {
+      loadedVerseCount = (pendingScrollToAyahId + VERSES_PER_CHUNK).coerceAtMost(totalVerses)
+    }
+  }
+
+  val visibleVerses = remember(surahContent, loadedVerseCount) {
+    val all = surahContent?.verses ?: emptyList()
+    all.take(loadedVerseCount.coerceAtMost(all.size))
+  }
+  val verseChunks = remember(visibleVerses) {
+    visibleVerses.chunked(VERSES_PER_CHUNK)
+  }
+
+  // Scroll to bookmarked/resumed ayah once loaded
+  LaunchedEffect(surahContent?.summary?.id, pendingScrollToAyahId, verseChunks.size) {
+    val targetAyah = pendingScrollToAyahId ?: return@LaunchedEffect
+    if (surahContent == null || verseChunks.isEmpty()) return@LaunchedEffect
+    val chunkIndex = verseChunks.indexOfFirst { chunk -> chunk.any { it.id == targetAyah } }
+    if (chunkIndex >= 0) {
+      val itemOffset = if (surahContent.basmalahText != null) 1 else 0
+      listState.scrollToItem(chunkIndex + itemOffset)
+      onClearPendingScroll()
+    }
+  }
+
+  // Progressive chunk expansion & automatic reading-position persistence as user scrolls
+  LaunchedEffect(listState, surahContent?.summary?.id, verseChunks.size, totalVerses) {
+    if (surahContent == null) return@LaunchedEffect
+    val basmalahOffset = if (surahContent.basmalahText != null) 1 else 0
+    snapshotFlow {
+      val firstVisible = listState.firstVisibleItemIndex
+      val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+      firstVisible to lastVisible
+    }
+      .distinctUntilChanged()
+      .collect { (firstVisible, lastVisible) ->
+        if (lastVisible >= verseChunks.lastIndex + basmalahOffset - 1 && loadedVerseCount < totalVerses) {
+          loadedVerseCount = (loadedVerseCount + PROGRESSIVE_BATCH_SIZE).coerceAtMost(totalVerses)
+        }
+        val chunkIdx = (firstVisible - basmalahOffset).coerceIn(0, (verseChunks.size - 1).coerceAtLeast(0))
+        val topVerseId = verseChunks.getOrNull(chunkIdx)?.firstOrNull()?.id
+        if (topVerseId != null) {
+          onUpdateReadingPosition(surahContent.summary.id, surahContent.summary.nameAr, topVerseId)
+        }
+      }
+  }
+
+  val bookmarkedAyahIds = remember(bookmarks, surahContent?.summary?.id) {
+    val surahId = surahContent?.summary?.id ?: return@remember emptySet()
+    bookmarks.filter { it.surahId == surahId }.map { it.ayahId }.toSet()
+  }
+
+  Surface(
+    color = MaterialTheme.colorScheme.background,
+    modifier = modifier.fillMaxSize(),
+  ) {
+    BoxWithConstraints(
+      modifier = Modifier.fillMaxSize(),
+      contentAlignment = Alignment.TopCenter,
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .widthIn(max = 820.dp),
+      ) {
+        // Surah top header
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)),
+        ) {
+          ArabesqueHeaderBackground(modifier = Modifier.matchParentSize())
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(
+                top = statusBarTop + 10.dp,
+                bottom = 14.dp,
+                start = 12.dp,
+                end = 18.dp,
+              ),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            IconButton(
+              onClick = onBack,
+              modifier = Modifier
+                .size(48.dp)
+                .testTag("reader_back_button"),
+            ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = "العودة لقائمة السور",
+                tint = Color.White,
+              )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = surahContent?.summary?.let { "سورة ${it.nameAr}" } ?: "جاري التحميل...",
+                fontFamily = AmiriFontFamily,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+              )
+              if (surahContent != null) {
+                Text(
+                  text = "${surahContent.summary.type.labelAr} • ${toArabicIndicDigits(surahContent.summary.totalVerses)} آية • اضغط على آية للتفسير",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = Color.White.copy(alpha = 0.88f),
+                )
+              }
+            }
+          }
+        }
+
+        if (isSurahLoading && surahContent == null) {
+          Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+          ) {
+            CircularProgressIndicator()
+          }
+        } else if (surahContent != null) {
+          LazyColumn(
+            state = listState,
+            modifier = Modifier
+              .fillMaxSize()
+              .navigationBarsPadding(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            val basmalah = surahContent.basmalahText
+            if (basmalah != null) {
+              item(key = "basmalah_header") {
+                Card(
+                  shape = RoundedCornerShape(18.dp),
+                  colors = CardDefaults.cardColors(
+                    containerColor = LocalAzkarColors.current.softPrimaryContainer,
+                  ),
+                  border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                  ),
+                  elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                ) {
+                  Text(
+                    text = basmalah,
+                    fontFamily = AmiriQuranFontFamily,
+                    fontSize = (settings.dhikrFontSizeSp + 2f).coerceIn(22f, 44f).sp,
+                    lineHeight = ((settings.dhikrFontSizeSp + 2f) * 1.9f).sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(horizontal = 16.dp, vertical = 14.dp)
+                      .testTag("surah_basmalah_text"),
+                  )
+                }
+              }
+            }
+
+            itemsIndexed(
+              items = verseChunks,
+              key = { idx, chunk -> "chunk_${surahContent.summary.id}_${chunk.firstOrNull()?.id ?: idx}" },
+            ) { _, chunk ->
+              QuranChunkParagraph(
+                verses = chunk,
+                selectedAyahId = selectedAyahId,
+                bookmarkedAyahIds = bookmarkedAyahIds,
+                fontSizeSp = settings.dhikrFontSizeSp,
+                onTapAyah = onSelectAyah,
+              )
+            }
+
+            if (loadedVerseCount < totalVerses) {
+              item(key = "loading_more_verses") {
+                Box(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 16.dp),
+                  contentAlignment = Alignment.Center,
+                ) {
+                  OutlinedButton(
+                    onClick = {
+                      loadedVerseCount = (loadedVerseCount + PROGRESSIVE_BATCH_SIZE).coerceAtMost(totalVerses)
+                    },
+                    modifier = Modifier.height(48.dp),
+                  ) {
+                    Text(
+                      "تحميل المزيد (${toArabicIndicDigits(loadedVerseCount)} من ${toArabicIndicDigits(totalVerses)})",
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Tafsir Bottom Sheet when an ayah is selected
+      val activeVerse = if (selectedAyahId != null && surahContent != null) {
+        surahContent.verses.firstOrNull { it.id == selectedAyahId }
+      } else {
+        null
+      }
+
+      if (activeVerse != null && surahContent != null) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        var actionStatus by remember(activeVerse.id) { mutableStateOf<String?>(null) }
+        val isBookmarked = bookmarkedAyahIds.contains(activeVerse.id)
+        val tafsirText = tafsirMap[activeVerse.id]
+        val activeSource = TafsirSources.entries.firstOrNull { it.slug == activeTafsirSlug }
+          ?: TafsirSources.defaultSource
+
+        ModalBottomSheet(
+          onDismissRequest = onDismissTafsir,
+          sheetState = sheetState,
+          containerColor = MaterialTheme.colorScheme.surface,
+          modifier = Modifier.testTag("tafsir_bottom_sheet"),
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .verticalScroll(rememberScrollState())
+              .padding(horizontal = 20.dp)
+              .padding(bottom = 24.dp),
+          ) {
+            // Sheet Header + Previous/Next Ayah navigation
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "سورة ${surahContent.summary.nameAr} • الآية ${toArabicIndicDigits(activeVerse.id)}",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = MaterialTheme.colorScheme.primary,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+              IconButton(
+                onClick = {
+                  if (activeVerse.id > 1) onSelectAyah(activeVerse.id - 1)
+                },
+                enabled = activeVerse.id > 1,
+                modifier = Modifier
+                  .size(48.dp)
+                  .testTag("tafsir_prev_ayah"),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                  contentDescription = "الآية السابقة",
+                )
+              }
+              IconButton(
+                onClick = {
+                  if (activeVerse.id < surahContent.summary.totalVerses) {
+                    onSelectAyah(activeVerse.id + 1)
+                  }
+                },
+                enabled = activeVerse.id < surahContent.summary.totalVerses,
+                modifier = Modifier
+                  .size(48.dp)
+                  .testTag("tafsir_next_ayah"),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                  contentDescription = "الآية التالية",
+                )
+              }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Selected Ayah text
+            Surface(
+              shape = RoundedCornerShape(16.dp),
+              color = LocalAzkarColors.current.softPrimaryContainer,
+              border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+              ),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Text(
+                text = "${activeVerse.text} ﴿${toArabicIndicDigits(activeVerse.id)}﴾",
+                fontFamily = AmiriQuranFontFamily,
+                fontSize = settings.dhikrFontSizeSp.coerceIn(20f, 38f).sp,
+                lineHeight = (settings.dhikrFontSizeSp.coerceIn(20f, 38f) * 1.9f).sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(14.dp),
+              )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Tafsir Source Selector (tabs appear when multiple tafsir sources exist)
+            if (TafsirSources.entries.size > 1) {
+              val selectedTabIndex = TafsirSources.entries
+                .indexOfFirst { it.slug == activeTafsirSlug }
+                .coerceAtLeast(0)
+              TabRow(selectedTabIndex = selectedTabIndex) {
+                TafsirSources.entries.forEach { source ->
+                  Tab(
+                    selected = source.slug == activeTafsirSlug,
+                    onClick = { onSelectTafsirSource(source.slug) },
+                    text = { Text(source.nameAr) },
+                  )
+                }
+              }
+              Spacer(modifier = Modifier.height(12.dp))
+            } else {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                FilterChip(
+                  selected = true,
+                  onClick = {},
+                  label = { Text(activeSource.nameAr) },
+                  colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                  ),
+                )
+              }
+              Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            // Tafsir Body (follows user font size setting)
+            val tafsirFontSize = (settings.dhikrFontSizeSp * 0.72f).coerceIn(15f, 30f)
+            if (isTafsirLoading) {
+              Box(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(vertical = 20.dp),
+                contentAlignment = Alignment.Center,
+              ) {
+                CircularProgressIndicator(modifier = Modifier.size(28.dp))
+              }
+            } else if (!tafsirText.isNullOrBlank()) {
+              Text(
+                text = tafsirText,
+                style = MaterialTheme.typography.bodyLarge.copy(
+                  fontSize = tafsirFontSize.sp,
+                  lineHeight = (tafsirFontSize * 1.65f).sp,
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("tafsir_body_text"),
+              )
+            } else {
+              Text(
+                text = "تعذر العثور على نص التفسير لهذه الآية.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = LocalAzkarColors.current.mutedText,
+              )
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+            HorizontalDivider(color = LocalAzkarColors.current.cardBorder)
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Actions: Copy Ayah, Copy Tafsir, Bookmark, Share
+            FlowRow(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              OutlinedButton(
+                onClick = {
+                  clipboardManager.setText(
+                    AnnotatedString(
+                      "${activeVerse.text} ﴿${toArabicIndicDigits(activeVerse.id)}﴾ [سورة ${surahContent.summary.nameAr}]",
+                    ),
+                  )
+                  actionStatus = "تم نسخ الآية الكريمة"
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                  .height(48.dp)
+                  .testTag("copy_ayah_button"),
+              ) {
+                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("نسخ الآية")
+              }
+
+              OutlinedButton(
+                onClick = {
+                  if (!tafsirText.isNullOrBlank()) {
+                    clipboardManager.setText(
+                      AnnotatedString(
+                        "${activeSource.nameAr} — سورة ${surahContent.summary.nameAr} (${activeVerse.id}):\n$tafsirText",
+                      ),
+                    )
+                    actionStatus = "تم نسخ التفسير"
+                  }
+                },
+                enabled = !tafsirText.isNullOrBlank(),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                  .height(48.dp)
+                  .testTag("copy_tafsir_button"),
+              ) {
+                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("نسخ التفسير")
+              }
+
+              FilledTonalButton(
+                onClick = {
+                  onToggleBookmark(activeVerse)
+                  actionStatus = if (isBookmarked) "تمت إزالة العلامة" else "تم حفظ العلامة"
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                  .height(48.dp)
+                  .testTag("bookmark_ayah_button"),
+              ) {
+                Icon(
+                  imageVector = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (isBookmarked) "إزالة العلامة" else "إضافة علامة")
+              }
+
+              OutlinedButton(
+                onClick = {
+                  val shareText = buildString {
+                    append("${activeVerse.text} ﴿${toArabicIndicDigits(activeVerse.id)}﴾\n")
+                    append("— سورة ${surahContent.summary.nameAr}\n")
+                    if (!tafsirText.isNullOrBlank()) {
+                      append("\n${activeSource.nameAr}:\n$tafsirText")
+                    }
+                  }
+                  val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, shareText)
+                  }
+                  try {
+                    context.startActivity(Intent.createChooser(shareIntent, "مشاركة الآية والتفسير"))
+                  } catch (_: Exception) {
+                  }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                  .height(48.dp)
+                  .testTag("share_ayah_button"),
+              ) {
+                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("مشاركة")
+              }
+            }
+
+            actionStatus?.let { msg ->
+              Spacer(modifier = Modifier.height(10.dp))
+              Text(
+                text = msg,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(8.dp))
+                  .background(LocalAzkarColors.current.softPrimaryContainer)
+                  .padding(horizontal = 12.dp, vertical = 8.dp),
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun QuranChunkParagraph(
+  verses: List<QuranVerse>,
+  selectedAyahId: Int?,
+  bookmarkedAyahIds: Set<Int>,
+  fontSizeSp: Float,
+  onTapAyah: (Int) -> Unit,
+) {
+  val primary = MaterialTheme.colorScheme.primary
+  val accent = LocalAzkarColors.current.accent
+  val highlightBg = primary.copy(alpha = 0.22f)
+  val bookmarkBg = accent.copy(alpha = 0.14f)
+  val onSurface = MaterialTheme.colorScheme.onSurface
+
+  val annotated = remember(verses, selectedAyahId, bookmarkedAyahIds, primary, accent, onSurface) {
+    buildAnnotatedString {
+      verses.forEachIndexed { idx, verse ->
+        val isSelected = verse.id == selectedAyahId
+        val isBookmarked = bookmarkedAyahIds.contains(verse.id)
+        val spanStart = length
+
+        pushStringAnnotation(tag = AYAH_TAG, annotation = verse.id.toString())
+        val verseStyle = when {
+          isSelected -> SpanStyle(color = primary, background = highlightBg)
+          isBookmarked -> SpanStyle(color = onSurface, background = bookmarkBg)
+          else -> SpanStyle(color = onSurface)
+        }
+        withStyle(verseStyle) {
+          append(verse.text)
+          append(" ")
+        }
+        withStyle(
+          SpanStyle(
+            color = if (isSelected) primary else accent,
+            background = when {
+              isSelected -> highlightBg
+              isBookmarked -> bookmarkBg
+              else -> Color.Unspecified
+            },
+          ),
+        ) {
+          append("﴿${toArabicIndicDigits(verse.id)}﴾")
+        }
+        pop()
+
+        if (idx < verses.lastIndex) {
+          append("  ")
+        }
+        val spanEnd = length
+        if (spanEnd < spanStart) {
+          // no-op guard
+        }
+      }
+    }
+  }
+
+  var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+
+  Card(
+    shape = RoundedCornerShape(18.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Text(
+      text = annotated,
+      style = TextStyle(
+        fontFamily = AmiriQuranFontFamily,
+        fontSize = fontSizeSp.sp,
+        lineHeight = (fontSizeSp * 2.05f).sp,
+        textAlign = TextAlign.Start,
+      ),
+      onTextLayout = { layoutResult = it },
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 14.dp)
+        .pointerInput(annotated) {
+          detectTapGestures { offset ->
+            val layout = layoutResult ?: return@detectTapGestures
+            val position = layout.getOffsetForPosition(offset)
+            val tappedId = annotated
+              .getStringAnnotations(tag = AYAH_TAG, start = position, end = position)
+              .firstOrNull()
+              ?.item
+              ?.toIntOrNull()
+            if (tappedId != null) {
+              onTapAyah(tappedId)
+            }
+          }
+        },
+    )
+  }
+}

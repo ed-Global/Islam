@@ -972,7 +972,14 @@ fun SettingsScreen(
           Spacer(modifier = Modifier.height(8.dp))
           InfoLine(label = "المطور", value = "مصطفى محمد إسماعيل")
           Spacer(modifier = Modifier.height(8.dp))
-          InfoLine(label = "المصدر", value = "حصن المسلم - سعيد بن علي بن وهف القحطاني")
+          InfoLine(label = "مصدر الأذكار", value = "حصن المسلم - سعيد بن علي بن وهف القحطاني")
+          Spacer(modifier = Modifier.height(8.dp))
+          InfoLine(label = "نص المصحف", value = "حزمة quran-json")
+          Spacer(modifier = Modifier.height(8.dp))
+          InfoLine(
+            label = "التفسير الميسر",
+            value = "مجمع الملك فهد لطباعة المصحف الشريف عبر مشروع tafsir_api",
+          )
           Spacer(modifier = Modifier.height(10.dp))
           Surface(
             shape = RoundedCornerShape(12.dp),
@@ -980,7 +987,7 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth(),
           ) {
             Text(
-              text = "يرجى مراجعة النصوص من مصدر موثوق",
+              text = "يرجى مراجعة النصوص من مصحف مطبوع موثوق",
               style = MaterialTheme.typography.bodySmall,
               color = LocalAzkarColors.current.mutedText,
               textAlign = TextAlign.Center,

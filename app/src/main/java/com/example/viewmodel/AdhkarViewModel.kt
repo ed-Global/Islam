@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AdhkarRepository
+import com.example.data.MushafRepository
 import com.example.model.AdhkarCategory
 import com.example.model.AppSettings
 import com.example.model.AppTab
@@ -15,6 +16,8 @@ import com.example.model.DhikrFontChoice
 import com.example.model.DhikrItem
 import com.example.model.GpsUiStatus
 import com.example.model.HapticStrength
+import com.example.model.MushafBookmark
+import com.example.model.MushafReadingPosition
 import com.example.model.NotificationSettings
 import com.example.model.NotificationType
 import com.example.model.PrayerCalculationMethod
@@ -22,6 +25,10 @@ import com.example.model.PrayerCountry
 import com.example.model.PrayerMadhab
 import com.example.model.PrayerSchedule
 import com.example.model.PrayerSettings
+import com.example.model.QuranVerse
+import com.example.model.SurahContent
+import com.example.model.SurahSummary
+import com.example.model.TafsirSources
 import com.example.model.TasbeehState
 import com.example.model.ThemeMode
 import com.example.model.findNearestCity
@@ -72,6 +79,7 @@ fun normalizeArabicForSearch(input: String): String {
 class AdhkarViewModel(application: Application) : AndroidViewModel(application) {
 
   private val repository = AdhkarRepository(application)
+  private val mushafRepository = MushafRepository(application)
   private val feedback = FeedbackHelper(application)
 
   private val _categories = MutableStateFlow<List<AdhkarCategory>>(emptyList())
@@ -125,12 +133,45 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val _showCategoryCompleted = MutableStateFlow(false)
   val showCategoryCompleted: StateFlow<Boolean> = _showCategoryCompleted.asStateFlow()
 
+  // Mushaf states
+  private val _surahSummaries = MutableStateFlow<List<SurahSummary>>(emptyList())
+  val surahSummaries: StateFlow<List<SurahSummary>> = _surahSummaries.asStateFlow()
+
+  private val _activeSurahContent = MutableStateFlow<SurahContent?>(null)
+  val activeSurahContent: StateFlow<SurahContent?> = _activeSurahContent.asStateFlow()
+
+  private val _activeTafsirMap = MutableStateFlow<Map<Int, String>>(emptyMap())
+  val activeTafsirMap: StateFlow<Map<Int, String>> = _activeTafsirMap.asStateFlow()
+
+  private val _activeTafsirSlug = MutableStateFlow(TafsirSources.defaultSource.slug)
+  val activeTafsirSlug: StateFlow<String> = _activeTafsirSlug.asStateFlow()
+
+  private val _isSurahLoading = MutableStateFlow(false)
+  val isSurahLoading: StateFlow<Boolean> = _isSurahLoading.asStateFlow()
+
+  private val _isTafsirLoading = MutableStateFlow(false)
+  val isTafsirLoading: StateFlow<Boolean> = _isTafsirLoading.asStateFlow()
+
+  private val _selectedAyahId = MutableStateFlow<Int?>(null)
+  val selectedAyahId: StateFlow<Int?> = _selectedAyahId.asStateFlow()
+
+  private val _pendingScrollToAyahId = MutableStateFlow<Int?>(null)
+  val pendingScrollToAyahId: StateFlow<Int?> = _pendingScrollToAyahId.asStateFlow()
+
+  private val _mushafReadingPosition = MutableStateFlow<MushafReadingPosition?>(null)
+  val mushafReadingPosition: StateFlow<MushafReadingPosition?> = _mushafReadingPosition.asStateFlow()
+
+  private val _mushafBookmarks = MutableStateFlow<List<MushafBookmark>>(emptyList())
+  val mushafBookmarks: StateFlow<List<MushafBookmark>> = _mushafBookmarks.asStateFlow()
+
   private var autoAdvanceJob: Job? = null
   private var saveSettingsJob: Job? = null
   private var saveProgressJob: Job? = null
   private var saveTasbeehJob: Job? = null
   private var savePrayerSettingsJob: Job? = null
   private var saveNotificationSettingsJob: Job? = null
+  private var saveReadingPosJob: Job? = null
+  private var openSurahJob: Job? = null
   private var rescheduleJob: Job? = null
   private var gpsRefreshJob: Job? = null
 
@@ -139,6 +180,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private var hasDirtyTasbeeh = false
   private var hasDirtyPrayerSettings = false
   private var hasDirtyNotificationSettings = false
+  private var hasDirtyReadingPosition = false
 
   init {
     viewModelScope.launch {
@@ -180,6 +222,15 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       _prayerSettingsLoaded.value = true
       _notificationSettingsLoaded.value = true
       rescheduleNotifications()
+    }
+
+    viewModelScope.launch(Dispatchers.IO) {
+      val initialReadingPos = mushafRepository.readingPositionFlow.first()
+      val initialBookmarks = mushafRepository.bookmarksFlow.first()
+      val surahs = mushafRepository.loadSurahSummaries()
+      _mushafReadingPosition.value = initialReadingPos
+      _mushafBookmarks.value = initialBookmarks
+      _surahSummaries.value = surahs
     }
   }
 
@@ -232,25 +283,29 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     val flushTasbeeh = hasDirtyTasbeeh
     val flushPrayer = hasDirtyPrayerSettings
     val flushNotif = hasDirtyNotificationSettings
-    if (!flushSettings && !flushProgress && !flushTasbeeh && !flushPrayer && !flushNotif) return
+    val flushReadingPos = hasDirtyReadingPosition
+    if (!flushSettings && !flushProgress && !flushTasbeeh && !flushPrayer && !flushNotif && !flushReadingPos) return
 
     saveSettingsJob?.cancel()
     saveProgressJob?.cancel()
     saveTasbeehJob?.cancel()
     savePrayerSettingsJob?.cancel()
     saveNotificationSettingsJob?.cancel()
+    saveReadingPosJob?.cancel()
 
     val settingsSnapshot = _settings.value
     val progressSnapshot = _dailyProgress.value
     val tasbeehSnapshot = _tasbeehState.value
     val prayerSnapshot = _prayerSettings.value
     val notifSnapshot = _notificationSettings.value
+    val readingPosSnapshot = _mushafReadingPosition.value
 
     hasDirtySettings = false
     hasDirtyProgress = false
     hasDirtyTasbeeh = false
     hasDirtyPrayerSettings = false
     hasDirtyNotificationSettings = false
+    hasDirtyReadingPosition = false
 
     viewModelScope.launch(Dispatchers.IO + NonCancellable) {
       if (flushSettings) repository.saveSettings(settingsSnapshot)
@@ -258,6 +313,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       if (flushTasbeeh) repository.saveTasbeehState(tasbeehSnapshot)
       if (flushPrayer) repository.savePrayerSettings(prayerSnapshot)
       if (flushNotif) repository.saveNotificationSettings(notifSnapshot)
+      if (flushReadingPos && readingPosSnapshot != null) {
+        mushafRepository.saveReadingPosition(readingPosSnapshot)
+      }
     }
   }
 
@@ -357,7 +415,126 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     autoAdvanceJob?.cancel()
     _activeCategoryId.value = null
     _showCategoryCompleted.value = false
+    closeSurah()
     _currentTab.value = tab
+  }
+
+  // Mushaf actions
+  fun openSurah(surahId: Int, initialAyahId: Int? = null) {
+    openSurahJob?.cancel()
+    _isSurahLoading.value = true
+    _isTafsirLoading.value = true
+    _selectedAyahId.value = null
+    _pendingScrollToAyahId.value = initialAyahId
+    val slug = _activeTafsirSlug.value
+
+    openSurahJob = viewModelScope.launch {
+      val content = mushafRepository.loadSurahContent(surahId)
+      _activeSurahContent.value = content
+      _isSurahLoading.value = false
+
+      if (content != null) {
+        val targetAyah = (initialAyahId ?: 1).coerceIn(1, content.summary.totalVerses)
+        updateMushafReadingPosition(
+          surahId = content.summary.id,
+          surahNameAr = content.summary.nameAr,
+          ayahId = targetAyah,
+        )
+        val tafsir = try {
+          mushafRepository.loadSurahTafsir(slug, surahId)
+        } catch (_: Exception) {
+          emptyMap()
+        }
+        _activeTafsirMap.value = tafsir
+      } else {
+        _activeTafsirMap.value = emptyMap()
+      }
+      _isTafsirLoading.value = false
+    }
+  }
+
+  fun closeSurah() {
+    openSurahJob?.cancel()
+    _selectedAyahId.value = null
+    _pendingScrollToAyahId.value = null
+    _activeSurahContent.value = null
+    _activeTafsirMap.value = emptyMap()
+  }
+
+  fun selectAyahForTafsir(ayahId: Int) {
+    _selectedAyahId.value = ayahId
+    val surah = _activeSurahContent.value?.summary ?: return
+    updateMushafReadingPosition(surah.id, surah.nameAr, ayahId)
+  }
+
+  fun dismissAyahTafsir() {
+    _selectedAyahId.value = null
+  }
+
+  fun clearPendingScrollToAyah() {
+    _pendingScrollToAyahId.value = null
+  }
+
+  fun selectTafsirSource(slug: String) {
+    if (_activeTafsirSlug.value == slug) return
+    _activeTafsirSlug.value = slug
+    val surahId = _activeSurahContent.value?.summary?.id ?: return
+    _isTafsirLoading.value = true
+    viewModelScope.launch {
+      val tafsir = try {
+        mushafRepository.loadSurahTafsir(slug, surahId)
+      } catch (_: Exception) {
+        emptyMap()
+      }
+      _activeTafsirMap.value = tafsir
+      _isTafsirLoading.value = false
+    }
+  }
+
+  fun updateMushafReadingPosition(surahId: Int, surahNameAr: String, ayahId: Int) {
+    val updated = MushafReadingPosition(
+      surahId = surahId,
+      surahNameAr = surahNameAr,
+      ayahId = ayahId.coerceAtLeast(1),
+      updatedAtMillis = System.currentTimeMillis(),
+    )
+    _mushafReadingPosition.value = updated
+    hasDirtyReadingPosition = true
+    saveReadingPosJob?.cancel()
+    saveReadingPosJob = viewModelScope.launch(Dispatchers.IO) {
+      delay(300L)
+      hasDirtyReadingPosition = false
+      mushafRepository.saveReadingPosition(updated)
+    }
+  }
+
+  fun toggleMushafBookmark(summary: SurahSummary, verse: QuranVerse) {
+    val current = _mushafBookmarks.value
+    val exists = current.any { it.surahId == summary.id && it.ayahId == verse.id }
+    val updated = if (exists) {
+      current.filterNot { it.surahId == summary.id && it.ayahId == verse.id }
+    } else {
+      val newEntry = MushafBookmark(
+        surahId = summary.id,
+        surahNameAr = summary.nameAr,
+        ayahId = verse.id,
+        versePreview = verse.text,
+        savedAtMillis = System.currentTimeMillis(),
+      )
+      listOf(newEntry) + current
+    }
+    _mushafBookmarks.value = updated
+    viewModelScope.launch(Dispatchers.IO) {
+      mushafRepository.saveBookmarks(updated)
+    }
+  }
+
+  fun removeMushafBookmark(surahId: Int, ayahId: Int) {
+    val updated = _mushafBookmarks.value.filterNot { it.surahId == surahId && it.ayahId == ayahId }
+    _mushafBookmarks.value = updated
+    viewModelScope.launch(Dispatchers.IO) {
+      mushafRepository.saveBookmarks(updated)
+    }
   }
 
   fun openCategory(categoryId: String) {

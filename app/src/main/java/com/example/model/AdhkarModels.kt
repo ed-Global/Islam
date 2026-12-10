@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 
 enum class AppTab {
   HOME,
+  MUSHAF,
   PRAYER_TIMES,
   TASBEEH,
   SETTINGS,
