@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.model.MushafPageTarget
 import com.example.model.QuranVerse
 import com.example.model.SurahRevelationType
 import com.example.model.SurahSummary
@@ -8,9 +9,78 @@ data class ParsedQuranCatalog(
   val summaries: List<SurahSummary>,
   val versesBySurahId: Map<Int, List<QuranVerse>>,
   val basmalahText: String,
+  val firstVerseByPage: Map<Int, MushafPageTarget> = emptyMap(),
 )
 
 object MushafDataParser {
+
+  fun parsePagesJson(rawJson: String): Map<String, Int> {
+    val cursor = JsonCursor(rawJson)
+    cursor.expect('{')
+    val result = LinkedHashMap<String, Int>(6250)
+    cursor.skipWhitespace()
+    if (!cursor.tryConsume('}')) {
+      while (true) {
+        val key = cursor.readString()
+        cursor.expect(':')
+        val page = cursor.readNumber().toInt()
+        result[key] = page
+        cursor.skipWhitespace()
+        if (cursor.tryConsume(',')) continue
+        cursor.expect('}')
+        break
+      }
+    }
+    return result
+  }
+
+  fun attachPages(
+    catalog: ParsedQuranCatalog,
+    pagesByKey: Map<String, Int>,
+  ): ParsedQuranCatalog {
+    val enrichedVerses = HashMap<Int, List<QuranVerse>>(catalog.versesBySurahId.size)
+    val enrichedSummaries = ArrayList<SurahSummary>(catalog.summaries.size)
+    val pageTargets = LinkedHashMap<Int, MushafPageTarget>(604)
+
+    for (summary in catalog.summaries) {
+      val originalVerses = catalog.versesBySurahId[summary.id].orEmpty()
+      val updatedVerses = ArrayList<QuranVerse>(originalVerses.size)
+      var minPage = Int.MAX_VALUE
+      var maxPage = 0
+
+      for (verse in originalVerses) {
+        val page = pagesByKey["${summary.id}:${verse.id}"] ?: 0
+        if (page > 0) {
+          if (page < minPage) minPage = page
+          if (page > maxPage) maxPage = page
+          if (!pageTargets.containsKey(page)) {
+            pageTargets[page] = MushafPageTarget(
+              surahId = summary.id,
+              surahNameAr = summary.nameAr,
+              ayahId = verse.id,
+              pageNumber = page,
+            )
+          }
+        }
+        updatedVerses.add(verse.copy(page = page))
+      }
+
+      enrichedVerses[summary.id] = updatedVerses
+      enrichedSummaries.add(
+        summary.copy(
+          startPage = if (minPage == Int.MAX_VALUE) 0 else minPage,
+          endPage = maxPage,
+        ),
+      )
+    }
+
+    return ParsedQuranCatalog(
+      summaries = enrichedSummaries,
+      versesBySurahId = enrichedVerses,
+      basmalahText = catalog.basmalahText,
+      firstVerseByPage = pageTargets,
+    )
+  }
 
   fun parseQuranJson(rawJson: String): ParsedQuranCatalog {
     val cursor = JsonCursor(rawJson)

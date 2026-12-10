@@ -63,6 +63,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -99,6 +100,12 @@ private const val AYAH_TAG = "AYAH"
 private const val VERSES_PER_CHUNK = 14
 private const val PROGRESSIVE_BATCH_SIZE = 42
 
+private data class PageVerseChunk(
+  val page: Int,
+  val verses: List<QuranVerse>,
+  val isPageStart: Boolean,
+)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SurahReaderScreen(
@@ -117,6 +124,7 @@ fun SurahReaderScreen(
   onToggleBookmark: (QuranVerse) -> Unit,
   onUpdateReadingPosition: (surahId: Int, surahNameAr: String, ayahId: Int) -> Unit,
   onClearPendingScroll: () -> Unit,
+  onOpenPage: (Int) -> Unit,
   onBack: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -127,6 +135,7 @@ fun SurahReaderScreen(
   @Suppress("DEPRECATION")
   val clipboardManager = LocalClipboardManager.current
   val listState = rememberLazyListState()
+  var showJumpPageDialog by rememberSaveable { mutableStateOf(false) }
 
   val totalVerses = surahContent?.verses?.size ?: 0
   var loadedVerseCount by remember(surahContent?.summary?.id) {
@@ -148,24 +157,71 @@ fun SurahReaderScreen(
     val all = surahContent?.verses ?: emptyList()
     all.take(loadedVerseCount.coerceAtMost(all.size))
   }
-  val verseChunks = remember(visibleVerses) {
-    visibleVerses.chunked(VERSES_PER_CHUNK)
+  val pageChunks = remember(visibleVerses) {
+    buildList {
+      if (visibleVerses.isEmpty()) return@buildList
+      var currentPage = visibleVerses.first().page
+      val currentGroup = ArrayList<QuranVerse>()
+      fun flushGroup() {
+        if (currentGroup.isEmpty()) return
+        currentGroup.chunked(VERSES_PER_CHUNK).forEachIndexed { idx, subChunk ->
+          add(
+            PageVerseChunk(
+              page = currentPage,
+              verses = subChunk,
+              isPageStart = idx == 0 && currentPage > 0,
+            ),
+          )
+        }
+        currentGroup.clear()
+      }
+      for (verse in visibleVerses) {
+        if (verse.page != currentPage && currentGroup.isNotEmpty()) {
+          flushGroup()
+          currentPage = verse.page
+        }
+        currentGroup.add(verse)
+      }
+      flushGroup()
+    }
+  }
+
+  var currentVisiblePage by remember(surahContent?.summary?.id) {
+    val initialPage = if (pendingScrollToAyahId != null) {
+      surahContent?.verses?.firstOrNull { it.id == pendingScrollToAyahId }?.page
+    } else {
+      surahContent?.verses?.firstOrNull()?.page
+    } ?: surahContent?.summary?.startPage ?: 0
+    mutableIntStateOf(initialPage)
+  }
+
+  if (showJumpPageDialog) {
+    JumpToPageDialog(
+      initialPage = currentVisiblePage.takeIf { it > 0 },
+      onDismiss = { showJumpPageDialog = false },
+      onConfirm = { page ->
+        showJumpPageDialog = false
+        onOpenPage(page)
+      },
+    )
   }
 
   // Scroll to bookmarked/resumed ayah once loaded
-  LaunchedEffect(surahContent?.summary?.id, pendingScrollToAyahId, verseChunks.size) {
+  LaunchedEffect(surahContent?.summary?.id, pendingScrollToAyahId, pageChunks.size) {
     val targetAyah = pendingScrollToAyahId ?: return@LaunchedEffect
-    if (surahContent == null || verseChunks.isEmpty()) return@LaunchedEffect
-    val chunkIndex = verseChunks.indexOfFirst { chunk -> chunk.any { it.id == targetAyah } }
+    if (surahContent == null || pageChunks.isEmpty()) return@LaunchedEffect
+    val chunkIndex = pageChunks.indexOfFirst { chunk -> chunk.verses.any { it.id == targetAyah } }
     if (chunkIndex >= 0) {
       val itemOffset = if (surahContent.basmalahText != null) 1 else 0
       listState.scrollToItem(chunkIndex + itemOffset)
+      val targetPage = pageChunks[chunkIndex].page
+      if (targetPage > 0) currentVisiblePage = targetPage
       onClearPendingScroll()
     }
   }
 
-  // Progressive chunk expansion & automatic reading-position persistence as user scrolls
-  LaunchedEffect(listState, surahContent?.summary?.id, verseChunks.size, totalVerses) {
+  // Progressive chunk expansion & automatic reading-position/page tracking as user scrolls
+  LaunchedEffect(listState, surahContent?.summary?.id, pageChunks.size, totalVerses) {
     if (surahContent == null) return@LaunchedEffect
     val basmalahOffset = if (surahContent.basmalahText != null) 1 else 0
     snapshotFlow {
@@ -175,11 +231,15 @@ fun SurahReaderScreen(
     }
       .distinctUntilChanged()
       .collect { (firstVisible, lastVisible) ->
-        if (lastVisible >= verseChunks.lastIndex + basmalahOffset - 1 && loadedVerseCount < totalVerses) {
+        if (lastVisible >= pageChunks.lastIndex + basmalahOffset - 1 && loadedVerseCount < totalVerses) {
           loadedVerseCount = (loadedVerseCount + PROGRESSIVE_BATCH_SIZE).coerceAtMost(totalVerses)
         }
-        val chunkIdx = (firstVisible - basmalahOffset).coerceIn(0, (verseChunks.size - 1).coerceAtLeast(0))
-        val topVerseId = verseChunks.getOrNull(chunkIdx)?.firstOrNull()?.id
+        val chunkIdx = (firstVisible - basmalahOffset).coerceIn(0, (pageChunks.size - 1).coerceAtLeast(0))
+        val topChunk = pageChunks.getOrNull(chunkIdx)
+        val topVerseId = topChunk?.verses?.firstOrNull()?.id
+        if (topChunk != null && topChunk.page > 0) {
+          currentVisiblePage = topChunk.page
+        }
         if (topVerseId != null) {
           onUpdateReadingPosition(surahContent.summary.id, surahContent.summary.nameAr, topVerseId)
         }
@@ -218,7 +278,7 @@ fun SurahReaderScreen(
                 top = statusBarTop + 10.dp,
                 bottom = 14.dp,
                 start = 12.dp,
-                end = 18.dp,
+                end = 14.dp,
               ),
             verticalAlignment = Alignment.CenterVertically,
           ) {
@@ -249,6 +309,30 @@ fun SurahReaderScreen(
                   style = MaterialTheme.typography.bodySmall,
                   color = Color.White.copy(alpha = 0.88f),
                 )
+              }
+            }
+            if (currentVisiblePage > 0) {
+              Spacer(modifier = Modifier.width(8.dp))
+              Surface(
+                onClick = { showJumpPageDialog = true },
+                shape = RoundedCornerShape(14.dp),
+                color = Color.White.copy(alpha = 0.18f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
+                modifier = Modifier
+                  .height(48.dp)
+                  .testTag("reader_page_chip"),
+              ) {
+                Box(
+                  contentAlignment = Alignment.Center,
+                  modifier = Modifier.padding(horizontal = 12.dp),
+                ) {
+                  Text(
+                    text = "ص ${toArabicIndicDigits(currentVisiblePage)} / ٦٠٤",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
               }
             }
           }
@@ -304,16 +388,56 @@ fun SurahReaderScreen(
             }
 
             itemsIndexed(
-              items = verseChunks,
-              key = { idx, chunk -> "chunk_${surahContent.summary.id}_${chunk.firstOrNull()?.id ?: idx}" },
+              items = pageChunks,
+              key = { idx, chunk ->
+                "chunk_${surahContent.summary.id}_p${chunk.page}_${chunk.verses.firstOrNull()?.id ?: idx}"
+              },
             ) { _, chunk ->
-              QuranChunkParagraph(
-                verses = chunk,
-                selectedAyahId = selectedAyahId,
-                bookmarkedAyahIds = bookmarkedAyahIds,
-                fontSizeSp = settings.dhikrFontSizeSp,
-                onTapAyah = onSelectAyah,
-              )
+              Column(modifier = Modifier.fillMaxWidth()) {
+                if (chunk.isPageStart) {
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    HorizontalDivider(
+                      modifier = Modifier.weight(1f),
+                      color = LocalAzkarColors.current.cardBorder,
+                    )
+                    Surface(
+                      shape = RoundedCornerShape(12.dp),
+                      color = LocalAzkarColors.current.softPrimaryContainer,
+                      border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                      ),
+                      modifier = Modifier.padding(horizontal = 10.dp),
+                    ) {
+                      Text(
+                        text = "صفحة ${toArabicIndicDigits(chunk.page)}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                          .padding(horizontal = 10.dp, vertical = 3.dp)
+                          .testTag("mushaf_page_marker_${chunk.page}"),
+                      )
+                    }
+                    HorizontalDivider(
+                      modifier = Modifier.weight(1f),
+                      color = LocalAzkarColors.current.cardBorder,
+                    )
+                  }
+                }
+                QuranChunkParagraph(
+                  verses = chunk.verses,
+                  selectedAyahId = selectedAyahId,
+                  bookmarkedAyahIds = bookmarkedAyahIds,
+                  fontSizeSp = settings.dhikrFontSizeSp,
+                  onTapAyah = onSelectAyah,
+                )
+              }
             }
 
             if (loadedVerseCount < totalVerses) {
@@ -375,8 +499,13 @@ fun SurahReaderScreen(
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Column(modifier = Modifier.weight(1f)) {
+                val pageSuffix = if (activeVerse.page > 0) {
+                  " • صفحة ${toArabicIndicDigits(activeVerse.page)}"
+                } else {
+                  ""
+                }
                 Text(
-                  text = "سورة ${surahContent.summary.nameAr} • الآية ${toArabicIndicDigits(activeVerse.id)}",
+                  text = "سورة ${surahContent.summary.nameAr} • الآية ${toArabicIndicDigits(activeVerse.id)}$pageSuffix",
                   style = MaterialTheme.typography.titleMedium,
                   color = MaterialTheme.colorScheme.primary,
                   fontWeight = FontWeight.Bold,

@@ -4,9 +4,11 @@ import com.example.data.MushafDataParser
 import com.example.model.SurahRevelationType
 import com.example.model.TafsirSources
 import com.example.model.toArabicIndicDigits
+import com.example.ui.screens.parseMushafPageInput
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -66,7 +68,52 @@ class MushafDataTest {
   }
 
   @Test
-  fun mergedBlankTafsirFallsBackToPreviousAyahAndIndicDigitsWork() {
+  fun bundledPagesJsonMapsAll6236VersesAcross604MadinahPagesMonotonically() {
+    val dataDir = resolveAssetsDir()
+    val quranFile = File(dataDir, "quran.json")
+    val pagesFile = File(dataDir, "pages.json")
+    assertTrue("pages.json must exist", pagesFile.exists())
+
+    val rawCatalog = MushafDataParser.parseQuranJson(quranFile.readText(Charsets.UTF_8))
+    val pagesMap = MushafDataParser.parsePagesJson(pagesFile.readText(Charsets.UTF_8))
+    assertEquals(6236, pagesMap.size)
+
+    // Spot checks against standard Madinah Mushaf (604 pages)
+    assertEquals(1, pagesMap["1:1"])
+    assertEquals(2, pagesMap["2:1"])
+    assertEquals(42, pagesMap["2:255"])
+    assertEquals(293, pagesMap["18:1"])
+    assertEquals(440, pagesMap["36:1"])
+    assertEquals(562, pagesMap["67:1"])
+    assertEquals(604, pagesMap["114:6"])
+
+    var prevPage = 1
+    val seenPages = HashSet<Int>(604)
+    for (surah in rawCatalog.summaries) {
+      val verses = rawCatalog.versesBySurahId[surah.id].orEmpty()
+      for (verse in verses) {
+        val key = "${surah.id}:${verse.id}"
+        val page = pagesMap[key] ?: error("Missing page mapping for $key")
+        assertTrue("Page out of range for $key: $page", page in 1..604)
+        assertTrue("Non-monotonic page at $key: $page < $prevPage", page >= prevPage)
+        prevPage = page
+        seenPages.add(page)
+      }
+    }
+    assertEquals(604, seenPages.size)
+
+    val enriched = MushafDataParser.attachPages(rawCatalog, pagesMap)
+    assertEquals(1, enriched.summaries.first().startPage)
+    assertEquals(2, enriched.summaries[1].startPage)
+    assertEquals(49, enriched.summaries[1].endPage)
+    assertEquals(604, enriched.firstVerseByPage.size)
+    assertEquals(1, enriched.firstVerseByPage[1]?.surahId)
+    assertEquals(2, enriched.firstVerseByPage[2]?.surahId)
+    assertEquals(42, enriched.versesBySurahId[2]?.first { it.id == 255 }?.page)
+  }
+
+  @Test
+  fun mergedBlankTafsirFallsBackToPreviousAyahAndPageInputParsesIndicAndAsciiDigits() {
     val synthetic = """
       [
         {"surah": 1, "ayah": 1, "text": "تفسير الآيتين معاً"},
@@ -80,5 +127,11 @@ class MushafDataTest {
 
     assertEquals("١", toArabicIndicDigits(1))
     assertEquals("٢٨٦", toArabicIndicDigits(286))
+    assertEquals(1, parseMushafPageInput("1"))
+    assertEquals(293, parseMushafPageInput("٢٩٣"))
+    assertEquals(604, parseMushafPageInput(" ٦٠٤ "))
+    assertNull(parseMushafPageInput("0"))
+    assertNull(parseMushafPageInput("605"))
+    assertNull(parseMushafPageInput("abc"))
   }
 }

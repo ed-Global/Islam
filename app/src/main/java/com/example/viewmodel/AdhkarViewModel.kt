@@ -453,6 +453,16 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
+  fun openPage(pageNumber: Int) {
+    val clamped = pageNumber.coerceIn(1, 604)
+    viewModelScope.launch {
+      val target = mushafRepository.findPageTarget(clamped)
+      if (target != null) {
+        openSurah(target.surahId, target.ayahId)
+      }
+    }
+  }
+
   fun closeSurah() {
     openSurahJob?.cancel()
     _selectedAyahId.value = null

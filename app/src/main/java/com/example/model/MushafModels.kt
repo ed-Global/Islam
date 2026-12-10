@@ -39,12 +39,23 @@ data class SurahSummary(
   val transliteration: String,
   val type: SurahRevelationType,
   val totalVerses: Int,
+  val startPage: Int = 0,
+  val endPage: Int = 0,
 )
 
 @Immutable
 data class QuranVerse(
   val id: Int,
   val text: String,
+  val page: Int = 0,
+)
+
+@Immutable
+data class MushafPageTarget(
+  val surahId: Int,
+  val surahNameAr: String,
+  val ayahId: Int,
+  val pageNumber: Int,
 )
 
 @Immutable

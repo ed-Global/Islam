@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.MushafBookmark
+import com.example.model.MushafPageTarget
 import com.example.model.MushafReadingPosition
 import com.example.model.SurahContent
 import com.example.model.SurahSummary
@@ -38,16 +39,29 @@ class MushafRepository(private val context: Context) {
 
   private suspend fun ensureCatalogLoaded(): ParsedQuranCatalog = cacheMutex.withLock {
     cachedCatalog?.let { return it }
-    val raw = context.assets.open("data/quran.json").bufferedReader(Charsets.UTF_8).use {
+    val rawQuran = context.assets.open("data/quran.json").bufferedReader(Charsets.UTF_8).use {
       it.readText()
     }
-    val parsed = MushafDataParser.parseQuranJson(raw)
-    cachedCatalog = parsed
-    parsed
+    val parsedQuran = MushafDataParser.parseQuranJson(rawQuran)
+    val pagesMap = try {
+      val rawPages = context.assets.open("data/pages.json").bufferedReader(Charsets.UTF_8).use {
+        it.readText()
+      }
+      MushafDataParser.parsePagesJson(rawPages)
+    } catch (_: Exception) {
+      emptyMap()
+    }
+    val enriched = MushafDataParser.attachPages(parsedQuran, pagesMap)
+    cachedCatalog = enriched
+    enriched
   }
 
   suspend fun loadSurahSummaries(): List<SurahSummary> = withContext(Dispatchers.IO) {
     ensureCatalogLoaded().summaries
+  }
+
+  suspend fun findPageTarget(pageNumber: Int): MushafPageTarget? = withContext(Dispatchers.IO) {
+    ensureCatalogLoaded().firstVerseByPage[pageNumber]
   }
 
   suspend fun loadSurahContent(surahId: Int): SurahContent? = withContext(Dispatchers.IO) {

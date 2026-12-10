@@ -980,6 +980,11 @@ fun SettingsScreen(
             label = "التفسير الميسر",
             value = "مجمع الملك فهد لطباعة المصحف الشريف عبر مشروع tafsir_api",
           )
+          Spacer(modifier = Modifier.height(8.dp))
+          InfoLine(
+            label = "ترقيم الصفحات",
+            value = "مصحف المدينة (٦٠٤ صفحة) عبر alquran.cloud",
+          )
           Spacer(modifier = Modifier.height(10.dp))
           Surface(
             shape = RoundedCornerShape(12.dp),

@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
@@ -31,9 +33,12 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -43,6 +48,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,6 +62,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,12 +83,25 @@ fun MushafScreen(
   readingPosition: MushafReadingPosition?,
   bookmarks: List<MushafBookmark>,
   onOpenSurah: (surahId: Int, initialAyahId: Int?) -> Unit,
+  onOpenPage: (Int) -> Unit,
   onRemoveBookmark: (surahId: Int, ayahId: Int) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   var selectedSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Surahs, 1 = Bookmarks
   var searchQuery by rememberSaveable { mutableStateOf("") }
+  var showJumpPageDialog by rememberSaveable { mutableStateOf(false) }
+
+  if (showJumpPageDialog) {
+    JumpToPageDialog(
+      initialPage = null,
+      onDismiss = { showJumpPageDialog = false },
+      onConfirm = { page ->
+        showJumpPageDialog = false
+        onOpenPage(page)
+      },
+    )
+  }
 
   val filteredSurahs = remember(surahs, searchQuery) {
     val q = normalizeArabicForSearch(searchQuery)
@@ -260,36 +281,57 @@ fun MushafScreen(
         }
 
         item(key = "mushaf_search") {
-          OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("ابحث عن اسم السورة أو رقمها...") },
-            leadingIcon = {
-              Icon(Icons.Rounded.Search, contentDescription = null)
-            },
-            trailingIcon = {
-              if (searchQuery.isNotEmpty()) {
-                IconButton(
-                  onClick = { searchQuery = "" },
-                  modifier = Modifier.size(48.dp),
-                ) {
-                  Icon(Icons.Rounded.Close, contentDescription = "مسح البحث")
-                }
-              }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-              focusedContainerColor = MaterialTheme.colorScheme.surface,
-              unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-              focusedBorderColor = MaterialTheme.colorScheme.primary,
-              unfocusedBorderColor = LocalAzkarColors.current.cardBorder,
-            ),
+          Row(
             modifier = Modifier
               .fillMaxWidth()
-              .padding(horizontal = 16.dp)
-              .testTag("mushaf_search_input"),
-          )
+              .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            OutlinedTextField(
+              value = searchQuery,
+              onValueChange = { searchQuery = it },
+              placeholder = { Text("ابحث عن اسم السورة أو رقمها...") },
+              leadingIcon = {
+                Icon(Icons.Rounded.Search, contentDescription = null)
+              },
+              trailingIcon = {
+                if (searchQuery.isNotEmpty()) {
+                  IconButton(
+                    onClick = { searchQuery = "" },
+                    modifier = Modifier.size(48.dp),
+                  ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "مسح البحث")
+                  }
+                }
+              },
+              singleLine = true,
+              shape = RoundedCornerShape(16.dp),
+              colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = LocalAzkarColors.current.cardBorder,
+              ),
+              modifier = Modifier
+                .weight(1f)
+                .testTag("mushaf_search_input"),
+            )
+
+            FilledTonalButton(
+              onClick = { showJumpPageDialog = true },
+              shape = RoundedCornerShape(16.dp),
+              contentPadding = PaddingValues(horizontal = 14.dp),
+              modifier = Modifier
+                .height(54.dp)
+                .testTag("mushaf_jump_page_button"),
+            ) {
+              Text(
+                text = "صفحة",
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
+          }
         }
 
         if (surahs.isEmpty()) {
@@ -480,6 +522,22 @@ private fun SurahRowCard(
         )
       }
 
+      if (surah.startPage > 0) {
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = LocalAzkarColors.current.softPrimaryContainer,
+        ) {
+          Text(
+            text = "ص ${toArabicIndicDigits(surah.startPage)}",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+          )
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+      }
+
       Icon(
         imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
         contentDescription = "فتح سورة ${surah.nameAr}",
@@ -487,4 +545,92 @@ private fun SurahRowCard(
       )
     }
   }
+}
+
+internal fun parseMushafPageInput(raw: String): Int? {
+  val trimmed = raw.trim()
+  if (trimmed.isEmpty()) return null
+  val normalized = buildString(trimmed.length) {
+    for (ch in trimmed) {
+      when (ch) {
+        in '0'..'9' -> append(ch)
+        in '٠'..'٩' -> append(('0'.code + (ch - '٠')).toChar())
+        in '۰'..'۹' -> append(('0'.code + (ch - '۰')).toChar())
+        else -> return null
+      }
+    }
+  }
+  val page = normalized.toIntOrNull() ?: return null
+  return page.takeIf { it in 1..604 }
+}
+
+@Composable
+internal fun JumpToPageDialog(
+  initialPage: Int?,
+  onDismiss: () -> Unit,
+  onConfirm: (Int) -> Unit,
+) {
+  var pageInput by rememberSaveable { mutableStateOf(initialPage?.toString() ?: "") }
+  var showError by rememberSaveable { mutableStateOf(false) }
+
+  val submit = {
+    val parsed = parseMushafPageInput(pageInput)
+    if (parsed != null) {
+      onConfirm(parsed)
+    } else {
+      showError = true
+    }
+  }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("الانتقال إلى صفحة") },
+    text = {
+      Column {
+        Text(
+          text = "أدخل رقم الصفحة في مصحف المدينة (من ١ إلى ٦٠٤)",
+          style = MaterialTheme.typography.bodySmall,
+          color = LocalAzkarColors.current.mutedText,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        OutlinedTextField(
+          value = pageInput,
+          onValueChange = {
+            pageInput = it
+            showError = false
+          },
+          singleLine = true,
+          isError = showError,
+          placeholder = { Text("مثال: ٢٩٣") },
+          supportingText = if (showError) {
+            { Text("يرجى إدخال رقم بين ١ و ٦٠٤") }
+          } else {
+            null
+          },
+          keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Number,
+            imeAction = ImeAction.Go,
+          ),
+          keyboardActions = KeyboardActions(onGo = { submit() }),
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("jump_page_input"),
+        )
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = submit,
+        modifier = Modifier.testTag("jump_page_confirm_button"),
+      ) {
+        Text("انتقال")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) {
+        Text("إلغاء")
+      }
+    },
+  )
 }

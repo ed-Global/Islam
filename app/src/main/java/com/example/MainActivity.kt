@@ -536,6 +536,7 @@ class MainActivity : ComponentActivity() {
             },
             onUpdateReadingPosition = viewModel::updateMushafReadingPosition,
             onClearPendingScroll = viewModel::clearPendingScrollToAyah,
+            onOpenPage = viewModel::openPage,
             onBack = viewModel::closeSurah,
           )
         } else {
@@ -590,6 +591,7 @@ class MainActivity : ComponentActivity() {
                 readingPosition = mushafReadingPosition,
                 bookmarks = mushafBookmarks,
                 onOpenSurah = viewModel::openSurah,
+                onOpenPage = viewModel::openPage,
                 onRemoveBookmark = viewModel::removeMushafBookmark,
                 modifier = modifier,
               )
