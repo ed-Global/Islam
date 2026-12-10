@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.RadioButton
+import com.example.BuildConfig
 import com.example.model.AppSettings
 import com.example.model.AppThemeId
 import com.example.model.DhikrFontChoice
@@ -883,7 +884,9 @@ fun SettingsScreen(
           icon = Icons.Rounded.Info,
           modifier = sectionModifier,
         ) {
-          InfoLine(label = "الإصدار", value = "1.0.0")
+          InfoLine(label = "الإصدار", value = BuildConfig.VERSION_NAME)
+          Spacer(modifier = Modifier.height(8.dp))
+          InfoLine(label = "المطور", value = "مصطفى محمد إسماعيل")
           Spacer(modifier = Modifier.height(8.dp))
           InfoLine(label = "المصدر", value = "حصن المسلم - سعيد بن علي بن وهف القحطاني")
           Spacer(modifier = Modifier.height(10.dp))
