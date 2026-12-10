@@ -10,19 +10,27 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -61,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -109,7 +118,7 @@ fun DhikrScreen(
   val context = LocalContext.current
   @Suppress("DEPRECATION")
   val clipboardManager = LocalClipboardManager.current
-  var showIndexSheet by remember { mutableStateOf(false) }
+  var showIndexSheet by rememberSaveable { mutableStateOf(false) }
 
   val totalItems = category.items.size
   val completedItems = category.items.count { item ->
@@ -148,7 +157,7 @@ fun DhikrScreen(
         LazyColumn(
           modifier = Modifier
             .fillMaxWidth()
-            .height(360.dp),
+            .heightIn(max = 380.dp),
         ) {
           itemsIndexed(category.items, key = { _, it -> it.id }) { index, entry ->
             val rem = dailyProgress.remainingByItem[entry.id] ?: entry.count
@@ -231,18 +240,23 @@ fun DhikrScreen(
     snackbarHost = { SnackbarHost(snackbarHostState) },
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
   ) { innerPadding ->
-    Box(
+    BoxWithConstraints(
       modifier = Modifier
         .fillMaxSize()
         .padding(innerPadding),
       contentAlignment = Alignment.TopCenter,
     ) {
+      val isWidePane = maxWidth >= 740.dp
+      val isCompactHeight = maxHeight < 560.dp
+      val contentMaxWidth = if (isWidePane) 1080.dp else 680.dp
+
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .widthIn(max = 640.dp)
+          .widthIn(max = contentMaxWidth)
           .statusBarsPadding()
-          .navigationBarsPadding(),
+          .navigationBarsPadding()
+          .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
       ) {
         // Top Bar
         Row(
@@ -265,13 +279,17 @@ fun DhikrScreen(
           }
 
           Column(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+              .weight(1f)
+              .padding(horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
             Text(
               text = category.title,
               style = MaterialTheme.typography.titleMedium,
               color = MaterialTheme.colorScheme.onBackground,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
 
@@ -328,7 +346,9 @@ fun DhikrScreen(
               colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
               border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
               elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxWidth(),
             ) {
               Column(
                 modifier = Modifier
@@ -390,21 +410,19 @@ fun DhikrScreen(
             }
           }
         } else {
-          val item = category.items[currentIndex.coerceIn(0, category.items.lastIndex)]
-          val remaining = dailyProgress.remainingByItem[item.id] ?: item.count
-          val isItemDone = remaining <= 0
+          val safeIndex = currentIndex.coerceIn(0, category.items.lastIndex)
+          val item = category.items[safeIndex]
 
           AnimatedContent(
-            targetState = item.id,
+            targetState = item,
+            contentKey = { it.id },
             label = "dhikr_card_transition",
             modifier = Modifier.weight(1f),
-          ) { _ ->
-            Column(
-              modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 18.dp),
-              horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
+          ) { animatedItem ->
+            val remaining = dailyProgress.remainingByItem[animatedItem.id] ?: animatedItem.count
+            val isItemDone = remaining <= 0
+
+            val readingCard: @Composable (Modifier) -> Unit = { cardModifier ->
               Card(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -417,9 +435,7 @@ fun DhikrScreen(
                   },
                 ),
                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .weight(1f)
+                modifier = cardModifier
                   .clip(MaterialTheme.shapes.large)
                   .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -432,7 +448,7 @@ fun DhikrScreen(
                   modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 22.dp, vertical = 24.dp),
+                    .padding(horizontal = 24.dp, vertical = 24.dp),
                   horizontalAlignment = Alignment.CenterHorizontally,
                   verticalArrangement = Arrangement.Center,
                 ) {
@@ -441,7 +457,7 @@ fun DhikrScreen(
                     color = LocalAzkarColors.current.softPrimaryContainer,
                   ) {
                     Text(
-                      text = "التكرار المطلوب: ${item.count}",
+                      text = "التكرار المطلوب: ${animatedItem.count}",
                       style = MaterialTheme.typography.labelMedium,
                       color = MaterialTheme.colorScheme.primary,
                       modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -451,7 +467,7 @@ fun DhikrScreen(
                   Spacer(modifier = Modifier.height(20.dp))
 
                   Text(
-                    text = item.text,
+                    text = animatedItem.text,
                     fontFamily = dhikrFontFamily,
                     fontSize = settings.dhikrFontSizeSp.sp,
                     lineHeight = (settings.dhikrFontSizeSp * 1.65f).sp,
@@ -460,7 +476,7 @@ fun DhikrScreen(
                     textAlign = TextAlign.Center,
                   )
 
-                  if (settings.showNote && !item.note.isNullOrBlank()) {
+                  if (settings.showNote && !animatedItem.note.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(20.dp))
                     Surface(
                       shape = RoundedCornerShape(14.dp),
@@ -468,7 +484,7 @@ fun DhikrScreen(
                       modifier = Modifier.fillMaxWidth(),
                     ) {
                       Text(
-                        text = item.note,
+                        text = animatedItem.note,
                         style = MaterialTheme.typography.bodySmall,
                         color = LocalAzkarColors.current.mutedText,
                         textAlign = TextAlign.Center,
@@ -478,126 +494,245 @@ fun DhikrScreen(
                   }
                 }
               }
+            }
 
-              Spacer(modifier = Modifier.height(18.dp))
+            val utilityButtons: @Composable () -> Unit = {
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalIconButton(
+                  onClick = onResetDhikr,
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("dhikr_reset_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = "إعادة عداد هذا الذكر",
+                  )
+                }
 
-              CircularProgressCounterButton(
-                remaining = remaining,
-                total = item.count,
-                isCompleted = isItemDone,
-                label = if (item.count > 1) "من ${item.count}" else "متبقي",
-                onClick = onTapCount,
-                size = 124.dp,
-                testTag = "dhikr_counter_button",
-              )
+                FilledTonalIconButton(
+                  onClick = {
+                    try {
+                      clipboardManager.setText(AnnotatedString(animatedItem.text))
+                      scope.launch {
+                        snackbarHostState.showSnackbar("تم نسخ الذكر")
+                      }
+                    } catch (_: Exception) {
+                      scope.launch {
+                        snackbarHostState.showSnackbar("تعذر النسخ")
+                      }
+                    }
+                  },
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("dhikr_copy_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = "نسخ الذكر",
+                  )
+                }
 
-              Spacer(modifier = Modifier.height(16.dp))
+                FilledTonalIconButton(
+                  onClick = {
+                    try {
+                      val shareText = buildString {
+                        append(animatedItem.text)
+                        if (!animatedItem.note.isNullOrBlank()) {
+                          append("\n\n— ")
+                          append(animatedItem.note)
+                        }
+                      }
+                      val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, shareText)
+                      }
+                      context.startActivity(Intent.createChooser(intent, "مشاركة الذكر"))
+                    } catch (_: Exception) {
+                      scope.launch {
+                        snackbarHostState.showSnackbar("تعذر فتح المشاركة")
+                      }
+                    }
+                  },
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("dhikr_share_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Share,
+                    contentDescription = "مشاركة الذكر",
+                  )
+                }
+              }
+            }
 
-              // Bottom action controls: Previous, Reset, Copy, Next
+            if (isWidePane) {
               Row(
                 modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(bottom = 14.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                  .fillMaxSize()
+                  .padding(horizontal = 20.dp)
+                  .padding(bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
               ) {
-                OutlinedButton(
-                  onClick = onPrevious,
-                  enabled = currentIndex > 0,
+                readingCard(
+                  Modifier
+                    .weight(1.35f)
+                    .fillMaxHeight(),
+                )
+
+                Card(
+                  shape = MaterialTheme.shapes.large,
+                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                  border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+                  elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
                   modifier = Modifier
-                    .height(48.dp)
-                    .testTag("dhikr_prev_button"),
-                  shape = RoundedCornerShape(14.dp),
+                    .weight(0.85f)
+                    .fillMaxHeight(),
                 ) {
-                  Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                    contentDescription = "السابق",
-                  )
-                  Spacer(modifier = Modifier.width(4.dp))
-                  Text("السابق")
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                  FilledTonalIconButton(
-                    onClick = onResetDhikr,
+                  Column(
                     modifier = Modifier
-                      .size(48.dp)
-                      .testTag("dhikr_reset_button"),
+                      .fillMaxSize()
+                      .verticalScroll(rememberScrollState())
+                      .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween,
                   ) {
-                    Icon(
-                      imageVector = Icons.Rounded.Refresh,
-                      contentDescription = "إعادة عداد هذا الذكر",
-                    )
-                  }
+                    Spacer(modifier = Modifier.height(4.dp))
 
-                  FilledTonalIconButton(
-                    onClick = {
-                      try {
-                        clipboardManager.setText(AnnotatedString(item.text))
-                        scope.launch {
-                          snackbarHostState.showSnackbar("تم نسخ الذكر")
+                    CircularProgressCounterButton(
+                      remaining = remaining,
+                      total = animatedItem.count,
+                      isCompleted = isItemDone,
+                      label = if (animatedItem.count > 1) "من ${animatedItem.count}" else "متبقي",
+                      onClick = onTapCount,
+                      size = if (isCompactHeight) 124.dp else 156.dp,
+                      testTag = "dhikr_counter_button",
+                    )
+
+                    Column(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalAlignment = Alignment.CenterHorizontally,
+                      verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                      utilityButtons()
+
+                      Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                      ) {
+                        OutlinedButton(
+                          onClick = onPrevious,
+                          enabled = safeIndex > 0,
+                          modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("dhikr_prev_button"),
+                          shape = RoundedCornerShape(14.dp),
+                          contentPadding = PaddingValues(horizontal = 10.dp),
+                        ) {
+                          Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                            contentDescription = "السابق",
+                          )
+                          Spacer(modifier = Modifier.width(4.dp))
+                          Text("السابق", maxLines = 1)
                         }
-                      } catch (_: Exception) {
-                        scope.launch {
-                          snackbarHostState.showSnackbar("تعذر النسخ")
+
+                        Button(
+                          onClick = onNext,
+                          modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("dhikr_next_button"),
+                          shape = RoundedCornerShape(14.dp),
+                          contentPadding = PaddingValues(horizontal = 10.dp),
+                        ) {
+                          Text(
+                            text = if (safeIndex == totalItems - 1) "إنهاء" else "التالي",
+                            maxLines = 1,
+                          )
+                          Spacer(modifier = Modifier.width(4.dp))
+                          Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "التالي",
+                          )
                         }
                       }
-                    },
-                    modifier = Modifier
-                      .size(48.dp)
-                      .testTag("dhikr_copy_button"),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Rounded.ContentCopy,
-                      contentDescription = "نسخ الذكر",
-                    )
-                  }
-
-                  FilledTonalIconButton(
-                    onClick = {
-                      try {
-                        val shareText = buildString {
-                          append(item.text)
-                          if (!item.note.isNullOrBlank()) {
-                            append("\n\n— ")
-                            append(item.note)
-                          }
-                        }
-                        val intent = Intent(Intent.ACTION_SEND).apply {
-                          type = "text/plain"
-                          putExtra(Intent.EXTRA_TEXT, shareText)
-                        }
-                        context.startActivity(Intent.createChooser(intent, "مشاركة الذكر"))
-                      } catch (_: Exception) {
-                        scope.launch {
-                          snackbarHostState.showSnackbar("تعذر فتح المشاركة")
-                        }
-                      }
-                    },
-                    modifier = Modifier
-                      .size(48.dp)
-                      .testTag("dhikr_share_button"),
-                  ) {
-                    Icon(
-                      imageVector = Icons.Rounded.Share,
-                      contentDescription = "مشاركة الذكر",
-                    )
+                    }
                   }
                 }
+              }
+            } else {
+              Column(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .padding(horizontal = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+              ) {
+                readingCard(
+                  Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                )
 
-                Button(
-                  onClick = onNext,
+                Spacer(modifier = Modifier.height(if (isCompactHeight) 10.dp else 18.dp))
+
+                CircularProgressCounterButton(
+                  remaining = remaining,
+                  total = animatedItem.count,
+                  isCompleted = isItemDone,
+                  label = if (animatedItem.count > 1) "من ${animatedItem.count}" else "متبقي",
+                  onClick = onTapCount,
+                  size = if (isCompactHeight) 96.dp else 124.dp,
+                  testTag = "dhikr_counter_button",
+                )
+
+                Spacer(modifier = Modifier.height(if (isCompactHeight) 10.dp else 16.dp))
+
+                Row(
                   modifier = Modifier
-                    .height(48.dp)
-                    .testTag("dhikr_next_button"),
-                  shape = RoundedCornerShape(14.dp),
+                    .fillMaxWidth()
+                    .padding(bottom = 14.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
                 ) {
-                  Text(if (currentIndex == totalItems - 1) "إنهاء" else "التالي")
-                  Spacer(modifier = Modifier.width(4.dp))
-                  Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    contentDescription = "التالي",
-                  )
+                  OutlinedButton(
+                    onClick = onPrevious,
+                    enabled = safeIndex > 0,
+                    modifier = Modifier
+                      .height(48.dp)
+                      .testTag("dhikr_prev_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                  ) {
+                    Icon(
+                      imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                      contentDescription = "السابق",
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text("السابق", maxLines = 1)
+                  }
+
+                  utilityButtons()
+
+                  Button(
+                    onClick = onNext,
+                    modifier = Modifier
+                      .height(48.dp)
+                      .testTag("dhikr_next_button"),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                  ) {
+                    Text(
+                      text = if (safeIndex == totalItems - 1) "إنهاء" else "التالي",
+                      maxLines = 1,
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Icon(
+                      imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                      contentDescription = "التالي",
+                    )
+                  }
                 }
               }
             }

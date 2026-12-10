@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -57,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +69,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppSettings
@@ -104,9 +107,9 @@ fun SettingsScreen(
   @Suppress("DEPRECATION")
   val clipboardManager = LocalClipboardManager.current
 
-  var confirmResetToday by remember { mutableStateOf(false) }
-  var confirmResetLifetime by remember { mutableStateOf(false) }
-  var backupInput by remember { mutableStateOf("") }
+  var confirmResetToday by rememberSaveable { mutableStateOf(false) }
+  var confirmResetLifetime by rememberSaveable { mutableStateOf(false) }
+  var backupInput by rememberSaveable { mutableStateOf("") }
   var statusMessage by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
 
   if (confirmResetToday) {
@@ -152,14 +155,17 @@ fun SettingsScreen(
     )
   }
 
-  Box(
+  BoxWithConstraints(
     modifier = modifier.fillMaxSize(),
     contentAlignment = Alignment.TopCenter,
   ) {
+    val isTwoColumn = maxWidth >= 780.dp
+    val contentMaxWidth = if (isTwoColumn) 1040.dp else 680.dp
+
     Column(
       modifier = Modifier
         .fillMaxSize()
-        .widthIn(max = 640.dp)
+        .widthIn(max = contentMaxWidth)
         .verticalScroll(rememberScrollState())
         .padding(bottom = 28.dp),
     ) {
@@ -196,11 +202,12 @@ fun SettingsScreen(
 
       Spacer(modifier = Modifier.height(16.dp))
 
-      // Section 1: Appearance
-      SettingsSectionCard(
-        title = "المظهر",
-        icon = Icons.Rounded.Palette,
-      ) {
+      val appearanceSection: @Composable (Modifier) -> Unit = { sectionModifier ->
+        SettingsSectionCard(
+          title = "المظهر",
+          icon = Icons.Rounded.Palette,
+          modifier = sectionModifier,
+        ) {
         Text(
           text = "لون السمة",
           style = MaterialTheme.typography.labelLarge,
@@ -289,7 +296,7 @@ fun SettingsScreen(
               selected = settings.themeMode == mode,
               onClick = { onSelectMode(mode) },
               enabled = !settings.themeId.isAlwaysDark,
-              label = { Text(mode.labelAr) },
+              label = { Text(mode.labelAr, maxLines = 1, overflow = TextOverflow.Ellipsis) },
               colors = FilterChipDefaults.filterChipColors(
                 selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                 selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -316,7 +323,7 @@ fun SettingsScreen(
             color = MaterialTheme.colorScheme.onSurface,
           )
           Text(
-            text = "${settings.dhikrFontSizeSp.roundToInt()} px",
+            text = "${settings.dhikrFontSizeSp.roundToInt()} sp",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
           )
@@ -366,7 +373,7 @@ fun SettingsScreen(
             FilterChip(
               selected = settings.dhikrFontChoice == choice,
               onClick = { onFontChoiceChange(choice) },
-              label = { Text(choice.labelAr) },
+              label = { Text(choice.labelAr, maxLines = 1, overflow = TextOverflow.Ellipsis) },
               colors = FilterChipDefaults.filterChipColors(
                 selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                 selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -377,34 +384,34 @@ fun SettingsScreen(
             )
           }
         }
+        }
       }
 
-      Spacer(modifier = Modifier.height(14.dp))
+      val behaviorSection: @Composable (Modifier) -> Unit = { sectionModifier ->
+        SettingsSectionCard(
+          title = "السلوك",
+          icon = Icons.Rounded.Tune,
+          modifier = sectionModifier,
+        ) {
+          SettingsSwitchRow(
+            title = "الاهتزاز عند الضغط",
+            subtitle = "تنبيه لمسي خفيف مع كل تسبيحة وذكر",
+            checked = settings.hapticEnabled,
+            onCheckedChange = onHapticEnabledChange,
+            testTag = "switch_haptic",
+          )
 
-      // Section 2: Behavior
-      SettingsSectionCard(
-        title = "السلوك",
-        icon = Icons.Rounded.Tune,
-      ) {
-        SettingsSwitchRow(
-          title = "الاهتزاز عند الضغط",
-          subtitle = "تنبيه لمسي خفيف مع كل تسبيحة وذكر",
-          checked = settings.hapticEnabled,
-          onCheckedChange = onHapticEnabledChange,
-          testTag = "switch_haptic",
-        )
-
-        if (settings.hapticEnabled) {
-          Spacer(modifier = Modifier.height(6.dp))
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            HapticStrength.entries.forEach { strength ->
-              FilterChip(
-                selected = settings.hapticStrength == strength,
-                onClick = { onHapticStrengthChange(strength) },
-                label = { Text(strength.labelAr) },
+          if (settings.hapticEnabled) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              HapticStrength.entries.forEach { strength ->
+                FilterChip(
+                  selected = settings.hapticStrength == strength,
+                  onClick = { onHapticStrengthChange(strength) },
+                  label = { Text(strength.labelAr, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 colors = FilterChipDefaults.filterChipColors(
                   selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                   selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -461,22 +468,22 @@ fun SettingsScreen(
           modifier = Modifier.padding(vertical = 10.dp),
         )
 
-        SettingsSwitchRow(
-          title = "إظهار التاريخ الهجري",
-          subtitle = "عرض التاريخ الهجري مع الميلادي في الرئيسية",
-          checked = settings.showHijriDate,
-          onCheckedChange = onShowHijriDateChange,
-          testTag = "switch_show_hijri",
-        )
+          SettingsSwitchRow(
+            title = "إظهار التاريخ الهجري",
+            subtitle = "عرض التاريخ الهجري مع الميلادي في الرئيسية",
+            checked = settings.showHijriDate,
+            onCheckedChange = onShowHijriDateChange,
+            testTag = "switch_show_hijri",
+          )
+        }
       }
 
-      Spacer(modifier = Modifier.height(14.dp))
-
-      // Section 3: Data
-      SettingsSectionCard(
-        title = "البيانات والنسخ الاحتياطي",
-        icon = Icons.Rounded.Storage,
-      ) {
+      val dataSection: @Composable (Modifier) -> Unit = { sectionModifier ->
+        SettingsSectionCard(
+          title = "البيانات والنسخ الاحتياطي",
+          icon = Icons.Rounded.Storage,
+          modifier = sectionModifier,
+        ) {
         OutlinedButton(
           onClick = { confirmResetToday = true },
           modifier = Modifier
@@ -626,33 +633,71 @@ fun SettingsScreen(
             )
           }
         }
+        }
       }
 
-      Spacer(modifier = Modifier.height(14.dp))
-
-      // Section 4: About
-      SettingsSectionCard(
-        title = "حول التطبيق",
-        icon = Icons.Rounded.Info,
-      ) {
-        InfoLine(label = "الإصدار", value = "1.0.0")
-        Spacer(modifier = Modifier.height(8.dp))
-        InfoLine(label = "المصدر", value = "حصن المسلم - سعيد بن علي بن وهف القحطاني")
-        Spacer(modifier = Modifier.height(10.dp))
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-          modifier = Modifier.fillMaxWidth(),
+      val aboutSection: @Composable (Modifier) -> Unit = { sectionModifier ->
+        SettingsSectionCard(
+          title = "حول التطبيق",
+          icon = Icons.Rounded.Info,
+          modifier = sectionModifier,
         ) {
-          Text(
-            text = "يرجى مراجعة النصوص من مصدر موثوق",
-            style = MaterialTheme.typography.bodySmall,
-            color = LocalAzkarColors.current.mutedText,
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-              .fillMaxWidth()
-              .padding(12.dp),
-          )
+          InfoLine(label = "الإصدار", value = "1.0.0")
+          Spacer(modifier = Modifier.height(8.dp))
+          InfoLine(label = "المصدر", value = "حصن المسلم - سعيد بن علي بن وهف القحطاني")
+          Spacer(modifier = Modifier.height(10.dp))
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = "يرجى مراجعة النصوص من مصدر موثوق",
+              style = MaterialTheme.typography.bodySmall,
+              color = LocalAzkarColors.current.mutedText,
+              textAlign = TextAlign.Center,
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            )
+          }
+        }
+      }
+
+      if (isTwoColumn) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+          horizontalArrangement = Arrangement.spacedBy(14.dp),
+          verticalAlignment = Alignment.Top,
+        ) {
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+          ) {
+            appearanceSection(Modifier.fillMaxWidth())
+            aboutSection(Modifier.fillMaxWidth())
+          }
+          Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+          ) {
+            behaviorSection(Modifier.fillMaxWidth())
+            dataSection(Modifier.fillMaxWidth())
+          }
+        }
+      } else {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+          verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+          appearanceSection(Modifier.fillMaxWidth())
+          behaviorSection(Modifier.fillMaxWidth())
+          dataSection(Modifier.fillMaxWidth())
+          aboutSection(Modifier.fillMaxWidth())
         }
       }
     }
@@ -663,15 +708,14 @@ fun SettingsScreen(
 private fun SettingsSectionCard(
   title: String,
   icon: ImageVector,
+  modifier: Modifier = Modifier,
   content: @Composable () -> Unit,
 ) {
   Card(
     shape = MaterialTheme.shapes.large,
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
-    modifier = Modifier
-      .fillMaxWidth()
-      .padding(horizontal = 16.dp),
+    modifier = modifier.fillMaxWidth(),
   ) {
     Column(modifier = Modifier.padding(16.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically) {

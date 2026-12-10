@@ -6,9 +6,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.RadioButtonChecked
@@ -24,6 +32,7 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -110,6 +119,7 @@ class MainActivity : ComponentActivity() {
                 tasbeehState = tasbeehState,
                 settings = settings,
                 onOpenCategory = viewModel::openCategory,
+                onOpenDhikr = viewModel::openCategoryAtItem,
                 onOpenTasbeeh = { viewModel.selectTab(AppTab.TASBEEH) },
                 modifier = modifier,
               )
@@ -173,6 +183,7 @@ private fun AzkariMainShell(
           NavigationRail(
             containerColor = MaterialTheme.colorScheme.surface,
           ) {
+            Spacer(modifier = Modifier.height(16.dp))
             NavDestinations.forEach { dest ->
               val selected = currentTab == dest.tab
               NavigationRailItem(
@@ -187,9 +198,20 @@ private fun AzkariMainShell(
                 label = { Text(dest.label) },
                 modifier = Modifier.testTag("nav_${dest.tab.name.lowercase()}"),
               )
+              Spacer(modifier = Modifier.height(8.dp))
             }
           }
-          content(Modifier.weight(1f).fillMaxSize())
+          VerticalDivider(
+            modifier = Modifier.fillMaxHeight(),
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+          )
+          content(
+            Modifier
+              .weight(1f)
+              .fillMaxSize()
+              .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+              .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End)),
+          )
         }
       }
     } else {

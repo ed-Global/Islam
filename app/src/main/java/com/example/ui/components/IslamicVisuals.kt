@@ -15,11 +15,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.DoorFront
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Healing
+import androidx.compose.material.icons.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Mosque
 import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.Stars
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.VolunteerActivism
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Icon
@@ -238,6 +249,17 @@ fun categoryIcon(categoryId: String): ImageVector {
     "sleep" -> Icons.Rounded.Bedtime
     "wake_up" -> Icons.Rounded.WbTwilight
     "istighfar" -> Icons.Rounded.Favorite
+    "home_exit" -> Icons.Rounded.DoorFront
+    "mosque_adhan" -> Icons.Rounded.VolumeUp
+    "food_clothes" -> Icons.Rounded.Restaurant
+    "relief_healing" -> Icons.Rounded.Healing
+    "travel_nature" -> Icons.Rounded.Cloud
+    "hadith_duas" -> Icons.Rounded.MenuBook
+    "prayer_duas" -> Icons.Rounded.VolunteerActivism
+    "quran_duas" -> Icons.Rounded.AutoStories
+    "social_manners" -> Icons.Rounded.Groups
+    "hadith_virtues" -> Icons.Rounded.Stars
+    "hajj_fasting" -> Icons.Rounded.Explore
     else -> Icons.Rounded.AutoAwesome
   }
 }

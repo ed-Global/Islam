@@ -104,6 +104,15 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
+  fun openCategoryAtItem(categoryId: String, itemIndex: Int) {
+    autoAdvanceJob?.cancel()
+    val category = categories.firstOrNull { it.id == categoryId } ?: return
+    if (category.items.isEmpty()) return
+    _activeCategoryId.value = categoryId
+    _currentDhikrIndex.value = itemIndex.coerceIn(0, category.items.lastIndex)
+    _showCategoryCompleted.value = false
+  }
+
   fun closeCategory() {
     autoAdvanceJob?.cancel()
     _activeCategoryId.value = null

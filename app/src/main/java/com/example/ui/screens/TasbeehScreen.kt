@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -55,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,10 +100,10 @@ fun TasbeehScreen(
   modifier: Modifier = Modifier,
 ) {
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-  var showResetDialog by remember { mutableStateOf(false) }
-  var showCustomTargetDialog by remember { mutableStateOf(false) }
-  var showOptionsSheet by remember { mutableStateOf(false) }
-  var customTargetInput by remember { mutableStateOf("100") }
+  var showResetDialog by rememberSaveable { mutableStateOf(false) }
+  var showCustomTargetDialog by rememberSaveable { mutableStateOf(false) }
+  var showOptionsSheet by rememberSaveable { mutableStateOf(false) }
+  var customTargetInput by rememberSaveable { mutableStateOf("100") }
 
   val targetOptions = listOf(33, 100, 500, 1000, 0)
   val isPresetTarget = tasbeehState.target in targetOptions
@@ -305,59 +308,16 @@ fun TasbeehScreen(
     }
   }
 
-  Box(
+  BoxWithConstraints(
     modifier = modifier.fillMaxSize(),
     contentAlignment = Alignment.TopCenter,
   ) {
-    Column(
-      modifier = Modifier
-        .fillMaxSize()
-        .widthIn(max = 640.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-      // Compact Header
-      Box(
-        modifier = Modifier
-          .fillMaxWidth()
-          .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)),
-      ) {
-        ArabesqueHeaderBackground(modifier = Modifier.matchParentSize())
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-              top = statusBarTop + 14.dp,
-              bottom = 14.dp,
-              start = 20.dp,
-              end = 20.dp,
-            ),
-          horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-          Text(
-            text = "السبحة الإلكترونية",
-            style = MaterialTheme.typography.titleLarge,
-            color = Color.White,
-          )
-          Spacer(modifier = Modifier.height(4.dp))
-          Text(
-            text = activeLabel,
-            fontFamily = dhikrFontFamily,
-            fontSize = 23.sp,
-            color = LocalAzkarColors.current.accent,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
-        }
-      }
+    val isWideOrLandscape = maxWidth >= 680.dp || (maxWidth >= 520.dp && maxHeight < 640.dp)
+    val contentMaxWidth = if (isWideOrLandscape) 1040.dp else 640.dp
 
-      Spacer(modifier = Modifier.height(10.dp))
-
-      // Compact Stats Row
+    val statsRow: @Composable (Modifier) -> Unit = { statsModifier ->
       Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 16.dp),
+        modifier = statsModifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         StatBox(
@@ -376,18 +336,16 @@ fun TasbeehScreen(
           modifier = Modifier.weight(1f),
         )
       }
+    }
 
-      Spacer(modifier = Modifier.height(10.dp))
-
-      // Pull/Tap Strip for Choosing Dhikr & Target (hides cleanly when dismissed)
+    val optionsStrip: @Composable (Modifier) -> Unit = { stripModifier ->
       Card(
         onClick = { showOptionsSheet = true },
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-        modifier = Modifier
+        modifier = stripModifier
           .fillMaxWidth()
-          .padding(horizontal = 16.dp)
           .pointerInput(Unit) {
             detectVerticalDragGestures { _, dragAmount ->
               if (dragAmount > 16f || dragAmount < -16f) {
@@ -431,10 +389,9 @@ fun TasbeehScreen(
           )
         }
       }
+    }
 
-      Spacer(modifier = Modifier.height(10.dp))
-
-      // Spacious Thumb-Zone Tap Pad occupying the lower half of the screen
+    val tapPadCard: @Composable (Modifier, Boolean) -> Unit = { padModifier, alignBottomForThumb ->
       Card(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 20.dp, bottomEnd = 20.dp),
         colors = CardDefaults.cardColors(
@@ -442,11 +399,7 @@ fun TasbeehScreen(
         ),
         border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        modifier = Modifier
-          .fillMaxWidth()
-          .weight(1f)
-          .padding(horizontal = 14.dp)
-          .padding(bottom = 12.dp)
+        modifier = padModifier
           .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 20.dp, bottomEnd = 20.dp))
           .clickable(
             interactionSource = remember { MutableInteractionSource() },
@@ -456,14 +409,15 @@ fun TasbeehScreen(
           )
           .testTag("tasbeeh_thumb_pad"),
       ) {
-        androidx.compose.foundation.layout.BoxWithConstraints(
+        BoxWithConstraints(
           modifier = Modifier
             .fillMaxSize()
             .padding(16.dp),
         ) {
-          val circleSize = if (maxHeight < 290.dp) 148.dp else 196.dp
+          val availableForCircle = minOf(maxHeight - 84.dp, maxWidth - 36.dp)
+          val circleSize = availableForCircle.coerceIn(104.dp, 212.dp)
+          val showHelperText = maxHeight >= 220.dp
 
-          // Reset button tucked safely at top-end of the tap pad
           FilledTonalIconButton(
             onClick = { showResetDialog = true },
             modifier = Modifier
@@ -481,22 +435,25 @@ fun TasbeehScreen(
             Surface(
               shape = RoundedCornerShape(12.dp),
               color = LocalAzkarColors.current.accent.copy(alpha = 0.2f),
-              modifier = Modifier.align(Alignment.TopStart),
+              modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(end = 56.dp),
             ) {
               Text(
                 text = "أتممت الهدف (${tasbeehState.target}) ✓",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
               )
             }
           }
 
-          // Positioned low in the pad right under the thumb for effortless one-handed tapping
           Column(
             modifier = Modifier
-              .align(Alignment.BottomCenter)
-              .padding(bottom = 4.dp),
+              .align(if (alignBottomForThumb) Alignment.BottomCenter else Alignment.Center)
+              .padding(top = if (alignBottomForThumb) 36.dp else 44.dp, bottom = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
             TasbeehTapCircle(
@@ -505,14 +462,104 @@ fun TasbeehScreen(
               circleSize = circleSize,
               onClick = onTap,
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-              text = "اضغط في أي مكان بهذه المساحة للتسبيح",
-              style = MaterialTheme.typography.bodySmall,
-              color = LocalAzkarColors.current.mutedText,
-            )
+            if (showHelperText) {
+              Spacer(modifier = Modifier.height(8.dp))
+              Text(
+                text = "اضغط في أي مكان بهذه المساحة للتسبيح",
+                style = MaterialTheme.typography.bodySmall,
+                color = LocalAzkarColors.current.mutedText,
+                textAlign = TextAlign.Center,
+              )
+            }
           }
         }
+      }
+    }
+
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .widthIn(max = contentMaxWidth),
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      // Compact Header
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)),
+      ) {
+        ArabesqueHeaderBackground(modifier = Modifier.matchParentSize())
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+              top = statusBarTop + 14.dp,
+              bottom = 14.dp,
+              start = 20.dp,
+              end = 20.dp,
+            ),
+          horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+          Text(
+            text = "السبحة الإلكترونية",
+            style = MaterialTheme.typography.titleLarge,
+            color = Color.White,
+          )
+          Spacer(modifier = Modifier.height(4.dp))
+          Text(
+            text = activeLabel,
+            fontFamily = dhikrFontFamily,
+            fontSize = 23.sp,
+            color = LocalAzkarColors.current.accent,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+
+      Spacer(modifier = Modifier.height(12.dp))
+
+      if (isWideOrLandscape) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f)
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 14.dp),
+          horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+          Column(
+            modifier = Modifier
+              .weight(0.45f)
+              .fillMaxHeight()
+              .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            statsRow(Modifier)
+            optionsStrip(Modifier)
+          }
+
+          tapPadCard(
+            Modifier
+              .weight(0.55f)
+              .fillMaxHeight(),
+            false,
+          )
+        }
+      } else {
+        statsRow(Modifier.padding(horizontal = 16.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+        optionsStrip(Modifier.padding(horizontal = 16.dp))
+        Spacer(modifier = Modifier.height(10.dp))
+        tapPadCard(
+          Modifier
+            .fillMaxWidth()
+            .weight(1f)
+            .padding(horizontal = 14.dp)
+            .padding(bottom = 12.dp),
+          true,
+        )
       }
     }
   }
@@ -635,7 +682,7 @@ private fun TasbeehTapCircle(
       ) {
         Text(
           text = count.toString(),
-          fontSize = 44.sp,
+          fontSize = if (circleSize < 140.dp) 32.sp else 44.sp,
           fontWeight = FontWeight.Bold,
           color = primary,
         )

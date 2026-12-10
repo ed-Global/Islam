@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,17 +29,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.RadioButtonChecked
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,11 +60,32 @@ import androidx.compose.ui.unit.dp
 import com.example.model.AdhkarCategory
 import com.example.model.AppSettings
 import com.example.model.DailyAdhkarProgress
+import com.example.model.DhikrItem
 import com.example.model.TasbeehState
 import com.example.ui.components.ArabesqueHeaderBackground
 import com.example.ui.components.categoryIcon
 import com.example.ui.theme.LocalAzkarColors
 import com.example.util.ArabicDateFormatter
+
+private data class SearchableDhikr(
+  val category: AdhkarCategory,
+  val itemIndex: Int,
+  val item: DhikrItem,
+  val normalizedText: String,
+)
+
+private val ArabicDiacriticsRegex = Regex("[\\u064B-\\u065F\\u0670\\u06D6-\\u06ED\\u0640]")
+
+private fun normalizeArabicForSearch(input: String): String {
+  return ArabicDiacriticsRegex.replace(input, "")
+    .replace('أ', 'ا')
+    .replace('إ', 'ا')
+    .replace('آ', 'ا')
+    .replace('ة', 'ه')
+    .replace('ى', 'ي')
+    .lowercase()
+    .trim()
+}
 
 @Composable
 fun HomeScreen(
@@ -64,6 +94,7 @@ fun HomeScreen(
   tasbeehState: TasbeehState,
   settings: AppSettings,
   onOpenCategory: (String) -> Unit,
+  onOpenDhikr: (String, Int) -> Unit,
   onOpenTasbeeh: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -72,7 +103,34 @@ fun HomeScreen(
   val recommendedId = remember(dailyProgress.date) { ArabicDateFormatter.smartRecommendedCategoryId() }
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
+  var searchQuery by rememberSaveable { mutableStateOf("") }
+
   val totalDailyAdhkar = remember(categories) { categories.sumOf { it.items.size } }
+  val searchableItems = remember(categories) {
+    categories.flatMap { cat ->
+      cat.items.mapIndexed { idx, item ->
+        SearchableDhikr(
+          category = cat,
+          itemIndex = idx,
+          item = item,
+          normalizedText = normalizeArabicForSearch("${cat.title} ${item.text} ${item.note.orEmpty()}"),
+        )
+      }
+    }
+  }
+  val normalizedQuery = remember(searchQuery) { normalizeArabicForSearch(searchQuery) }
+  val searchResults = remember(normalizedQuery, searchableItems) {
+    if (normalizedQuery.isEmpty()) {
+      emptyList()
+    } else {
+      searchableItems.filter { it.normalizedText.contains(normalizedQuery) }
+    }
+  }
+
+  val (primaryCategories, extraCategories) = remember(categories) {
+    val primaryIds = setOf("morning", "evening", "after_prayer", "sleep", "wake_up", "istighfar")
+    categories.partition { it.id in primaryIds }
+  }
   val completedDailyAdhkar = categories.sumOf { cat ->
     cat.items.count { item -> (dailyProgress.remainingByItem[item.id] ?: item.count) <= 0 }
   }
@@ -82,14 +140,17 @@ fun HomeScreen(
     label = "home_daily_progress",
   )
 
-  Box(
+  BoxWithConstraints(
     modifier = modifier.fillMaxSize(),
     contentAlignment = Alignment.TopCenter,
   ) {
+    val isTabletGrid = maxWidth >= 680.dp
+    val contentMaxWidth = if (maxWidth >= 900.dp) 1040.dp else 720.dp
+
     LazyColumn(
       modifier = Modifier
         .fillMaxSize()
-        .widthIn(max = 640.dp),
+        .widthIn(max = contentMaxWidth),
       contentPadding = PaddingValues(bottom = 24.dp),
     ) {
       item {
@@ -199,39 +260,333 @@ fun HomeScreen(
       }
 
       item {
-        Spacer(modifier = Modifier.height(16.dp))
-        TasbeehBannerCard(
-          todayTotal = tasbeehState.todayTotal,
-          lifetimeTotal = tasbeehState.lifetimeTotal,
-          onClick = onOpenTasbeeh,
-          modifier = Modifier.padding(horizontal = 16.dp),
-        )
-        Spacer(modifier = Modifier.height(20.dp))
-        Text(
-          text = "الأذكار اليومية",
-          style = MaterialTheme.typography.titleLarge,
-          color = MaterialTheme.colorScheme.onBackground,
-          modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-      }
-
-      items(categories, key = { it.id }) { category ->
-        val completedCount = category.items.count { item ->
-          (dailyProgress.remainingByItem[item.id] ?: item.count) <= 0
-        }
-        val totalCount = category.items.size
-        val isRecommended = category.id == recommendedId
-
-        CategoryCard(
-          category = category,
-          completedCount = completedCount,
-          totalCount = totalCount,
-          isRecommended = isRecommended,
-          onClick = { onOpenCategory(category.id) },
+        Spacer(modifier = Modifier.height(14.dp))
+        OutlinedTextField(
+          value = searchQuery,
+          onValueChange = { searchQuery = it },
           modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp)
+            .testTag("home_search_input"),
+          singleLine = true,
+          shape = RoundedCornerShape(16.dp),
+          placeholder = {
+            Text(
+              text = "ابحث في $totalDailyAdhkar ذكر ودعاء وحديث...",
+              style = MaterialTheme.typography.bodyMedium,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          },
+          leadingIcon = {
+            Icon(
+              imageVector = Icons.Rounded.Search,
+              contentDescription = "بحث",
+              tint = MaterialTheme.colorScheme.primary,
+            )
+          },
+          trailingIcon = {
+            if (searchQuery.isNotEmpty()) {
+              IconButton(
+                onClick = { searchQuery = "" },
+                modifier = Modifier.testTag("home_search_clear"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Close,
+                  contentDescription = "مسح البحث",
+                )
+              }
+            }
+          },
+          colors = OutlinedTextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surface,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+            focusedBorderColor = MaterialTheme.colorScheme.primary,
+            unfocusedBorderColor = LocalAzkarColors.current.cardBorder,
+          ),
+        )
+      }
+
+      if (normalizedQuery.isNotEmpty()) {
+        item {
+          Spacer(modifier = Modifier.height(14.dp))
+          Text(
+            text = "نتائج البحث (${searchResults.size})",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+          )
+        }
+
+        if (searchResults.isEmpty()) {
+          item {
+            Card(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+              shape = MaterialTheme.shapes.medium,
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+              border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+              ) {
+                Text(
+                  text = "لا توجد نتائج مطابقة لبحثك",
+                  style = MaterialTheme.typography.titleMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                  text = "جرّب كلمات أخرى مثل: استغفار، الكرسي، الصباح، الرزق",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = LocalAzkarColors.current.mutedText,
+                )
+              }
+            }
+          }
+        } else if (isTabletGrid) {
+          val chunkedResults = searchResults.chunked(2)
+          items(chunkedResults, key = { pair -> pair.first().item.id }) { pair ->
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 5.dp),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              pair.forEach { result ->
+                val remaining = dailyProgress.remainingByItem[result.item.id] ?: result.item.count
+                SearchResultCard(
+                  result = result,
+                  isDone = remaining <= 0,
+                  onClick = { onOpenDhikr(result.category.id, result.itemIndex) },
+                  modifier = Modifier.weight(1f),
+                )
+              }
+              if (pair.size == 1) {
+                Spacer(modifier = Modifier.weight(1f))
+              }
+            }
+          }
+        } else {
+          items(searchResults, key = { it.item.id }) { result ->
+            val remaining = dailyProgress.remainingByItem[result.item.id] ?: result.item.count
+            val isDone = remaining <= 0
+            SearchResultCard(
+              result = result,
+              isDone = isDone,
+              onClick = { onOpenDhikr(result.category.id, result.itemIndex) },
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 5.dp),
+            )
+          }
+        }
+      } else {
+        item {
+          Spacer(modifier = Modifier.height(14.dp))
+          TasbeehBannerCard(
+            todayTotal = tasbeehState.todayTotal,
+            lifetimeTotal = tasbeehState.lifetimeTotal,
+            onClick = onOpenTasbeeh,
+            modifier = Modifier.padding(horizontal = 16.dp),
+          )
+          Spacer(modifier = Modifier.height(20.dp))
+          Text(
+            text = "الأذكار اليومية الأساسية",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+          )
+          Spacer(modifier = Modifier.height(6.dp))
+        }
+
+        if (isTabletGrid) {
+          val chunkedPrimary = primaryCategories.chunked(2)
+          items(chunkedPrimary, key = { pair -> "row_${pair.first().id}" }) { pair ->
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              pair.forEach { category ->
+                val completedCount = category.items.count { item ->
+                  (dailyProgress.remainingByItem[item.id] ?: item.count) <= 0
+                }
+                CategoryCard(
+                  category = category,
+                  completedCount = completedCount,
+                  totalCount = category.items.size,
+                  isRecommended = category.id == recommendedId,
+                  onClick = { onOpenCategory(category.id) },
+                  modifier = Modifier.weight(1f),
+                )
+              }
+              if (pair.size == 1) {
+                Spacer(modifier = Modifier.weight(1f))
+              }
+            }
+          }
+        } else {
+          items(primaryCategories, key = { it.id }) { category ->
+            val completedCount = category.items.count { item ->
+              (dailyProgress.remainingByItem[item.id] ?: item.count) <= 0
+            }
+            val totalCount = category.items.size
+            val isRecommended = category.id == recommendedId
+
+            CategoryCard(
+              category = category,
+              completedCount = completedCount,
+              totalCount = totalCount,
+              isRecommended = isRecommended,
+              onClick = { onOpenCategory(category.id) },
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            )
+          }
+        }
+
+        if (extraCategories.isNotEmpty()) {
+          item {
+            Spacer(modifier = Modifier.height(18.dp))
+            Text(
+              text = "أذكار وأحاديث وأدعية متنوعة",
+              style = MaterialTheme.typography.titleLarge,
+              color = MaterialTheme.colorScheme.onBackground,
+              modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+          }
+
+          if (isTabletGrid) {
+            val chunkedExtra = extraCategories.chunked(2)
+            items(chunkedExtra, key = { pair -> "row_${pair.first().id}" }) { pair ->
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+              ) {
+                pair.forEach { category ->
+                  val completedCount = category.items.count { item ->
+                    (dailyProgress.remainingByItem[item.id] ?: item.count) <= 0
+                  }
+                  CategoryCard(
+                    category = category,
+                    completedCount = completedCount,
+                    totalCount = category.items.size,
+                    isRecommended = false,
+                    onClick = { onOpenCategory(category.id) },
+                    modifier = Modifier.weight(1f),
+                  )
+                }
+                if (pair.size == 1) {
+                  Spacer(modifier = Modifier.weight(1f))
+                }
+              }
+            }
+          } else {
+            items(extraCategories, key = { it.id }) { category ->
+              val completedCount = category.items.count { item ->
+                (dailyProgress.remainingByItem[item.id] ?: item.count) <= 0
+              }
+              val totalCount = category.items.size
+
+              CategoryCard(
+                category = category,
+                completedCount = completedCount,
+                totalCount = totalCount,
+                isRecommended = false,
+                onClick = { onOpenCategory(category.id) },
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 16.dp, vertical = 6.dp),
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SearchResultCard(
+  result: SearchableDhikr,
+  isDone: Boolean,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val primary = MaterialTheme.colorScheme.primary
+  val accent = LocalAzkarColors.current.accent
+
+  Card(
+    onClick = onClick,
+    modifier = modifier.testTag("search_result_${result.item.id}"),
+    shape = MaterialTheme.shapes.medium,
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(14.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Surface(
+          shape = RoundedCornerShape(8.dp),
+          color = LocalAzkarColors.current.softPrimaryContainer,
+        ) {
+          Text(
+            text = result.category.title,
+            style = MaterialTheme.typography.labelMedium,
+            color = primary,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+          )
+        }
+        Surface(
+          shape = RoundedCornerShape(8.dp),
+          color = if (isDone) accent.copy(alpha = 0.18f) else primary.copy(alpha = 0.1f),
+        ) {
+          Text(
+            text = if (isDone) "تمت القراءة" else "${result.item.count}×",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isDone) accent else primary,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+          )
+        }
+      }
+
+      Spacer(modifier = Modifier.height(8.dp))
+
+      Text(
+        text = result.item.text,
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurface,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+      )
+
+      val itemNote = result.item.note
+      if (!itemNote.isNullOrBlank()) {
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+          text = itemNote,
+          style = MaterialTheme.typography.bodySmall,
+          color = LocalAzkarColors.current.mutedText,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
       }
     }
