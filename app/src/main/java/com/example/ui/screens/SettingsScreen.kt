@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -22,10 +23,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -155,6 +156,8 @@ fun SettingsScreen(
     )
   }
 
+  val listState = rememberLazyListState()
+
   BoxWithConstraints(
     modifier = modifier.fillMaxSize(),
     contentAlignment = Alignment.TopCenter,
@@ -162,47 +165,7 @@ fun SettingsScreen(
     val isTwoColumn = maxWidth >= 780.dp
     val contentMaxWidth = if (isTwoColumn) 1040.dp else 680.dp
 
-    Column(
-      modifier = Modifier
-        .fillMaxSize()
-        .widthIn(max = contentMaxWidth)
-        .verticalScroll(rememberScrollState())
-        .padding(bottom = 28.dp),
-    ) {
-      // Header
-      Box(
-        modifier = Modifier
-          .fillMaxWidth()
-          .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)),
-      ) {
-        ArabesqueHeaderBackground(modifier = Modifier.matchParentSize())
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-              top = statusBarTop + 18.dp,
-              bottom = 20.dp,
-              start = 20.dp,
-              end = 20.dp,
-            ),
-        ) {
-          Text(
-            text = "الإعدادات",
-            style = MaterialTheme.typography.headlineMedium,
-            color = Color.White,
-          )
-          Spacer(modifier = Modifier.height(4.dp))
-          Text(
-            text = "تخصيص المظهر والسلوك والنسخ الاحتياطي",
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.White.copy(alpha = 0.88f),
-          )
-        }
-      }
-
-      Spacer(modifier = Modifier.height(16.dp))
-
-      val appearanceSection: @Composable (Modifier) -> Unit = { sectionModifier ->
+    val appearanceSection: @Composable (Modifier) -> Unit = { sectionModifier ->
         SettingsSectionCard(
           title = "المظهر",
           icon = Icons.Rounded.Palette,
@@ -664,45 +627,88 @@ fun SettingsScreen(
         }
       }
 
-      if (isTwoColumn) {
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-          horizontalArrangement = Arrangement.spacedBy(14.dp),
-          verticalAlignment = Alignment.Top,
-        ) {
-          Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+      LazyColumn(
+        state = listState,
+        modifier = Modifier
+          .fillMaxSize()
+          .widthIn(max = contentMaxWidth),
+        contentPadding = PaddingValues(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        item(key = "settings_header", contentType = "header") {
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)),
           ) {
-            appearanceSection(Modifier.fillMaxWidth())
-            aboutSection(Modifier.fillMaxWidth())
-          }
-          Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-          ) {
-            behaviorSection(Modifier.fillMaxWidth())
-            dataSection(Modifier.fillMaxWidth())
+            ArabesqueHeaderBackground(modifier = Modifier.matchParentSize())
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                  top = statusBarTop + 18.dp,
+                  bottom = 20.dp,
+                  start = 20.dp,
+                  end = 20.dp,
+                ),
+            ) {
+              Text(
+                text = "الإعدادات",
+                style = MaterialTheme.typography.headlineMedium,
+                color = Color.White,
+              )
+              Spacer(modifier = Modifier.height(4.dp))
+              Text(
+                text = "تخصيص المظهر والسلوك والنسخ الاحتياطي",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.88f),
+              )
+            }
           }
         }
-      } else {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-          verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-          appearanceSection(Modifier.fillMaxWidth())
-          behaviorSection(Modifier.fillMaxWidth())
-          dataSection(Modifier.fillMaxWidth())
-          aboutSection(Modifier.fillMaxWidth())
+
+        if (isTwoColumn) {
+          item(key = "settings_row_top", contentType = "settings_row") {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+              horizontalArrangement = Arrangement.spacedBy(14.dp),
+              verticalAlignment = Alignment.Top,
+            ) {
+              appearanceSection(Modifier.weight(1f))
+              behaviorSection(Modifier.weight(1f))
+            }
+          }
+          item(key = "settings_row_bottom", contentType = "settings_row") {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+              horizontalArrangement = Arrangement.spacedBy(14.dp),
+              verticalAlignment = Alignment.Top,
+            ) {
+              aboutSection(Modifier.weight(1f))
+              dataSection(Modifier.weight(1f))
+            }
+          }
+        } else {
+          item(key = "settings_appearance", contentType = "settings_appearance") {
+            appearanceSection(Modifier.padding(horizontal = 16.dp))
+          }
+          item(key = "settings_behavior", contentType = "settings_behavior") {
+            behaviorSection(Modifier.padding(horizontal = 16.dp))
+          }
+          item(key = "settings_data", contentType = "settings_data") {
+            dataSection(Modifier.padding(horizontal = 16.dp))
+          }
+          item(key = "settings_about", contentType = "settings_about") {
+            aboutSection(Modifier.padding(horizontal = 16.dp))
+          }
         }
       }
     }
   }
-}
 
 @Composable
 private fun SettingsSectionCard(
@@ -715,6 +721,7 @@ private fun SettingsSectionCard(
     shape = MaterialTheme.shapes.large,
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     modifier = modifier.fillMaxWidth(),
   ) {
     Column(modifier = Modifier.padding(16.dp)) {

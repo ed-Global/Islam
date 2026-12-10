@@ -164,17 +164,24 @@ object ArabicDateFormatter {
     "ذو الحجة",
   )
 
-  fun formatGregorianArabic(date: Date = Date()): String {
-    return try {
-      val sdf = SimpleDateFormat("EEEE، d MMMM yyyy", Locale("ar"))
-      sdf.format(date)
-    } catch (_: Exception) {
-      SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date)
-    }
-  }
+  @Volatile
+  private var cachedDayKey: String = ""
+  @Volatile
+  private var cachedGregorian: String = ""
+  @Volatile
+  private var cachedHijri: String = ""
 
-  fun formatHijriArabic(date: Date = Date()): String {
-    return try {
+  private fun ensureCache(date: Date) {
+    val key = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date)
+    if (key == cachedDayKey && cachedGregorian.isNotEmpty()) return
+
+    val gregorian = try {
+      SimpleDateFormat("EEEE، d MMMM yyyy", Locale.forLanguageTag("ar")).format(date)
+    } catch (_: Exception) {
+      key
+    }
+
+    val hijri = try {
       val calendar = IslamicCalendar(ULocale("ar-SA@calendar=islamic-umalqura"))
       calendar.time = date
       val day = calendar.get(IslamicCalendar.DAY_OF_MONTH)
@@ -185,6 +192,20 @@ object ArabicDateFormatter {
     } catch (_: Exception) {
       ""
     }
+
+    cachedGregorian = gregorian
+    cachedHijri = hijri
+    cachedDayKey = key
+  }
+
+  fun formatGregorianArabic(date: Date = Date()): String {
+    ensureCache(date)
+    return cachedGregorian
+  }
+
+  fun formatHijriArabic(date: Date = Date()): String {
+    ensureCache(date)
+    return cachedHijri
   }
 
   fun smartRecommendedCategoryId(): String {

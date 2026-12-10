@@ -3,8 +3,13 @@ package com.example.ui.screens
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -159,7 +164,11 @@ fun DhikrScreen(
             .fillMaxWidth()
             .heightIn(max = 380.dp),
         ) {
-          itemsIndexed(category.items, key = { _, it -> it.id }) { index, entry ->
+          itemsIndexed(
+            items = category.items,
+            key = { _, it -> it.id },
+            contentType = { _, _ -> "index_row" },
+          ) { index, entry ->
             val rem = dailyProgress.remainingByItem[entry.id] ?: entry.count
             val isDone = rem <= 0
             val isCurrent = index == currentIndex && !showCompletedView
@@ -345,7 +354,7 @@ fun DhikrScreen(
               shape = MaterialTheme.shapes.extraLarge,
               colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
               border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
-              elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+              elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
               modifier = Modifier
                 .widthIn(max = 520.dp)
                 .fillMaxWidth(),
@@ -412,38 +421,41 @@ fun DhikrScreen(
         } else {
           val safeIndex = currentIndex.coerceIn(0, category.items.lastIndex)
           val item = category.items[safeIndex]
+          val remaining = dailyProgress.remainingByItem[item.id] ?: item.count
+          val isItemDone = remaining <= 0
 
-          AnimatedContent(
-            targetState = item,
-            contentKey = { it.id },
-            label = "dhikr_card_transition",
-            modifier = Modifier.weight(1f),
-          ) { animatedItem ->
-            val remaining = dailyProgress.remainingByItem[animatedItem.id] ?: animatedItem.count
-            val isItemDone = remaining <= 0
-
-            val readingCard: @Composable (Modifier) -> Unit = { cardModifier ->
-              Card(
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(
-                  width = if (isItemDone) 1.5.dp else 1.dp,
-                  color = if (isItemDone) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                  } else {
-                    LocalAzkarColors.current.cardBorder
-                  },
-                ),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                modifier = cardModifier
-                  .clip(MaterialTheme.shapes.large)
-                  .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = androidx.compose.material3.ripple(),
-                    onClick = onTapCount,
-                  )
-                  .testTag("dhikr_card_tap_area"),
-              ) {
+          val readingCard: @Composable (Modifier) -> Unit = { cardModifier ->
+            Card(
+              shape = MaterialTheme.shapes.large,
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+              border = BorderStroke(
+                width = if (isItemDone) 1.5.dp else 1.dp,
+                color = if (isItemDone) {
+                  MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                } else {
+                  LocalAzkarColors.current.cardBorder
+                },
+              ),
+              elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+              modifier = cardModifier
+                .clip(MaterialTheme.shapes.large)
+                .clickable(
+                  interactionSource = remember { MutableInteractionSource() },
+                  indication = androidx.compose.material3.ripple(),
+                  onClick = onTapCount,
+                )
+                .testTag("dhikr_card_tap_area"),
+            ) {
+              AnimatedContent(
+                targetState = item,
+                contentKey = { it.id },
+                transitionSpec = {
+                  (fadeIn(animationSpec = tween(140)) togetherWith fadeOut(animationSpec = tween(110)))
+                    .using(SizeTransform(clip = false))
+                },
+                label = "dhikr_text_transition",
+                modifier = Modifier.fillMaxSize(),
+              ) { animatedItem ->
                 Column(
                   modifier = Modifier
                     .fillMaxSize()
@@ -495,100 +507,102 @@ fun DhikrScreen(
                 }
               }
             }
+          }
 
-            val utilityButtons: @Composable () -> Unit = {
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalIconButton(
-                  onClick = onResetDhikr,
-                  modifier = Modifier
-                    .size(48.dp)
-                    .testTag("dhikr_reset_button"),
-                ) {
-                  Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = "إعادة عداد هذا الذكر",
-                  )
-                }
+          val utilityButtons: @Composable () -> Unit = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              FilledTonalIconButton(
+                onClick = onResetDhikr,
+                modifier = Modifier
+                  .size(48.dp)
+                  .testTag("dhikr_reset_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Refresh,
+                  contentDescription = "إعادة عداد هذا الذكر",
+                )
+              }
 
-                FilledTonalIconButton(
-                  onClick = {
-                    try {
-                      clipboardManager.setText(AnnotatedString(animatedItem.text))
-                      scope.launch {
-                        snackbarHostState.showSnackbar("تم نسخ الذكر")
-                      }
-                    } catch (_: Exception) {
-                      scope.launch {
-                        snackbarHostState.showSnackbar("تعذر النسخ")
+              FilledTonalIconButton(
+                onClick = {
+                  try {
+                    clipboardManager.setText(AnnotatedString(item.text))
+                    scope.launch {
+                      snackbarHostState.showSnackbar("تم نسخ الذكر")
+                    }
+                  } catch (_: Exception) {
+                    scope.launch {
+                      snackbarHostState.showSnackbar("تعذر النسخ")
+                    }
+                  }
+                },
+                modifier = Modifier
+                  .size(48.dp)
+                  .testTag("dhikr_copy_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.ContentCopy,
+                  contentDescription = "نسخ الذكر",
+                )
+              }
+
+              FilledTonalIconButton(
+                onClick = {
+                  try {
+                    val shareText = buildString {
+                      append(item.text)
+                      if (!item.note.isNullOrBlank()) {
+                        append("\n\n— ")
+                        append(item.note)
                       }
                     }
-                  },
-                  modifier = Modifier
-                    .size(48.dp)
-                    .testTag("dhikr_copy_button"),
-                ) {
-                  Icon(
-                    imageVector = Icons.Rounded.ContentCopy,
-                    contentDescription = "نسخ الذكر",
-                  )
-                }
-
-                FilledTonalIconButton(
-                  onClick = {
-                    try {
-                      val shareText = buildString {
-                        append(animatedItem.text)
-                        if (!animatedItem.note.isNullOrBlank()) {
-                          append("\n\n— ")
-                          append(animatedItem.note)
-                        }
-                      }
-                      val intent = Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, shareText)
-                      }
-                      context.startActivity(Intent.createChooser(intent, "مشاركة الذكر"))
-                    } catch (_: Exception) {
-                      scope.launch {
-                        snackbarHostState.showSnackbar("تعذر فتح المشاركة")
-                      }
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                      type = "text/plain"
+                      putExtra(Intent.EXTRA_TEXT, shareText)
                     }
-                  },
-                  modifier = Modifier
-                    .size(48.dp)
-                    .testTag("dhikr_share_button"),
-                ) {
-                  Icon(
-                    imageVector = Icons.Rounded.Share,
-                    contentDescription = "مشاركة الذكر",
-                  )
-                }
+                    context.startActivity(Intent.createChooser(intent, "مشاركة الذكر"))
+                  } catch (_: Exception) {
+                    scope.launch {
+                      snackbarHostState.showSnackbar("تعذر فتح المشاركة")
+                    }
+                  }
+                },
+                modifier = Modifier
+                  .size(48.dp)
+                  .testTag("dhikr_share_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Share,
+                  contentDescription = "مشاركة الذكر",
+                )
               }
             }
+          }
 
-            if (isWidePane) {
-              Row(
+          if (isWidePane) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 16.dp),
+              horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+              readingCard(
+                Modifier
+                  .weight(1.35f)
+                  .fillMaxHeight(),
+              )
+
+              Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 modifier = Modifier
-                  .fillMaxSize()
-                  .padding(horizontal = 20.dp)
-                  .padding(bottom = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                  .weight(0.85f)
+                  .fillMaxHeight(),
               ) {
-                readingCard(
-                  Modifier
-                    .weight(1.35f)
-                    .fillMaxHeight(),
-                )
-
-                Card(
-                  shape = MaterialTheme.shapes.large,
-                  colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                  border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
-                  elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                  modifier = Modifier
-                    .weight(0.85f)
-                    .fillMaxHeight(),
-                ) {
                   Column(
                     modifier = Modifier
                       .fillMaxSize()
@@ -601,9 +615,9 @@ fun DhikrScreen(
 
                     CircularProgressCounterButton(
                       remaining = remaining,
-                      total = animatedItem.count,
+                      total = item.count,
                       isCompleted = isItemDone,
-                      label = if (animatedItem.count > 1) "من ${animatedItem.count}" else "متبقي",
+                      label = if (item.count > 1) "من ${item.count}" else "متبقي",
                       onClick = onTapCount,
                       size = if (isCompactHeight) 124.dp else 156.dp,
                       testTag = "dhikr_counter_button",
@@ -665,7 +679,8 @@ fun DhikrScreen(
             } else {
               Column(
                 modifier = Modifier
-                  .fillMaxSize()
+                  .fillMaxWidth()
+                  .weight(1f)
                   .padding(horizontal = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
               ) {
@@ -679,9 +694,9 @@ fun DhikrScreen(
 
                 CircularProgressCounterButton(
                   remaining = remaining,
-                  total = animatedItem.count,
+                  total = item.count,
                   isCompleted = isItemDone,
-                  label = if (animatedItem.count > 1) "من ${animatedItem.count}" else "متبقي",
+                  label = if (item.count > 1) "من ${item.count}" else "متبقي",
                   onClick = onTapCount,
                   size = if (isCompactHeight) 96.dp else 124.dp,
                   testTag = "dhikr_counter_button",
@@ -741,4 +756,3 @@ fun DhikrScreen(
       }
     }
   }
-}

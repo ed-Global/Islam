@@ -47,10 +47,13 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -71,6 +74,12 @@ fun ArabesqueHeaderBackground(
 
   Box(
     modifier = modifier.drawWithCache {
+      val widthPx = size.width.toInt().coerceAtLeast(1)
+      val heightPx = size.height.toInt().coerceAtLeast(1)
+      val bitmap = ImageBitmap(widthPx, heightPx)
+      val canvas = Canvas(bitmap)
+      val drawScope = CanvasDrawScope()
+
       val gradientBrush = Brush.linearGradient(colors = listOf(primaryDark, primary))
       val step = 68.dp.toPx()
       val radius = step * 0.28f
@@ -80,8 +89,6 @@ fun ArabesqueHeaderBackground(
       val accentDot = accent.copy(alpha = 0.14f)
       val dotRadius = 2.dp.toPx()
 
-      val combinedStarsPath = Path()
-      val dots = mutableListOf<Offset>()
       val unitSquare = Path().apply {
         moveTo(-half, -half)
         lineTo(half, -half)
@@ -97,6 +104,8 @@ fun ArabesqueHeaderBackground(
         addPath(unitSquare)
         addPath(rotatedSquare)
       }
+      val combinedStarsPath = Path()
+      val dots = mutableListOf<Offset>()
 
       var y = 0f
       var row = 0
@@ -111,12 +120,21 @@ fun ArabesqueHeaderBackground(
         row++
       }
 
-      onDrawBehind {
+      drawScope.draw(
+        density = this,
+        layoutDirection = layoutDirection,
+        canvas = canvas,
+        size = Size(widthPx.toFloat(), heightPx.toFloat()),
+      ) {
         drawRect(brush = gradientBrush)
         drawPath(path = combinedStarsPath, color = patternColor, style = stroke)
         for (dot in dots) {
           drawCircle(color = accentDot, radius = dotRadius, center = dot)
         }
+      }
+
+      onDrawBehind {
+        drawImage(bitmap)
       }
     }
   )

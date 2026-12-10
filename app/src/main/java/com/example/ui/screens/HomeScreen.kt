@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -45,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -67,6 +69,8 @@ import com.example.ui.theme.LocalAzkarColors
 import com.example.util.ArabicDateFormatter
 import com.example.viewmodel.SearchableDhikr
 import com.example.viewmodel.normalizeArabicForSearch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun HomeScreen(
@@ -89,11 +93,17 @@ fun HomeScreen(
 
   val totalDailyAdhkar = remember(categories) { categories.sumOf { it.items.size } }
   val normalizedQuery = remember(searchQuery) { normalizeArabicForSearch(searchQuery) }
-  val searchResults = remember(normalizedQuery, searchIndex) {
-    if (normalizedQuery.isEmpty()) {
+  val searchResults by produceState(
+    initialValue = emptyList<SearchableDhikr>(),
+    key1 = normalizedQuery,
+    key2 = searchIndex,
+  ) {
+    value = if (normalizedQuery.isEmpty()) {
       emptyList()
     } else {
-      searchIndex.filter { it.normalizedText.contains(normalizedQuery) }
+      withContext(Dispatchers.Default) {
+        searchIndex.filter { it.normalizedText.contains(normalizedQuery) }
+      }
     }
   }
 
@@ -101,6 +111,9 @@ fun HomeScreen(
     val primaryIds = setOf("morning", "evening", "after_prayer", "sleep", "wake_up", "istighfar")
     categories.partition { it.id in primaryIds }
   }
+  val chunkedPrimary = remember(primaryCategories) { primaryCategories.chunked(2) }
+  val chunkedExtra = remember(extraCategories) { extraCategories.chunked(2) }
+  val chunkedSearch = remember(searchResults) { searchResults.chunked(2) }
   val completedByCategory = remember(categories, dailyProgress) {
     categories.associate { cat ->
       cat.id to cat.items.count { item -> (dailyProgress.remainingByItem[item.id] ?: item.count) <= 0 }
@@ -115,6 +128,8 @@ fun HomeScreen(
     label = "home_daily_progress",
   )
 
+  val listState = rememberLazyListState()
+
   BoxWithConstraints(
     modifier = modifier.fillMaxSize(),
     contentAlignment = Alignment.TopCenter,
@@ -123,12 +138,13 @@ fun HomeScreen(
     val contentMaxWidth = if (maxWidth >= 900.dp) 1040.dp else 720.dp
 
     LazyColumn(
+      state = listState,
       modifier = Modifier
         .fillMaxSize()
         .widthIn(max = contentMaxWidth),
       contentPadding = PaddingValues(bottom = 24.dp),
     ) {
-      item {
+      item(key = "home_header", contentType = "header") {
         Box(
           modifier = Modifier
             .fillMaxWidth()
@@ -234,7 +250,7 @@ fun HomeScreen(
         }
       }
 
-      item {
+      item(key = "home_search_bar", contentType = "search_bar") {
         Spacer(modifier = Modifier.height(14.dp))
         OutlinedTextField(
           value = searchQuery,
@@ -283,7 +299,7 @@ fun HomeScreen(
       }
 
       if (normalizedQuery.isNotEmpty()) {
-        item {
+        item(key = "home_search_header", contentType = "section_title") {
           Spacer(modifier = Modifier.height(14.dp))
           Text(
             text = "نتائج البحث (${searchResults.size})",
@@ -294,7 +310,7 @@ fun HomeScreen(
         }
 
         if (searchResults.isEmpty()) {
-          item {
+          item(key = "home_empty_search", contentType = "empty_search") {
             Card(
               modifier = Modifier
                 .fillMaxWidth()
@@ -324,8 +340,11 @@ fun HomeScreen(
             }
           }
         } else if (isTabletGrid) {
-          val chunkedResults = searchResults.chunked(2)
-          items(chunkedResults, key = { pair -> pair.first().item.id }) { pair ->
+          items(
+            items = chunkedSearch,
+            key = { pair -> "search_row_${pair.first().item.id}" },
+            contentType = { "search_row" },
+          ) { pair ->
             Row(
               modifier = Modifier
                 .fillMaxWidth()
@@ -347,7 +366,11 @@ fun HomeScreen(
             }
           }
         } else {
-          items(searchResults, key = { it.item.id }) { result ->
+          items(
+            items = searchResults,
+            key = { it.item.id },
+            contentType = { "search_item" },
+          ) { result ->
             val remaining = dailyProgress.remainingByItem[result.item.id] ?: result.item.count
             val isDone = remaining <= 0
             SearchResultCard(
@@ -361,7 +384,7 @@ fun HomeScreen(
           }
         }
       } else {
-        item {
+        item(key = "home_tasbeeh_banner", contentType = "tasbeeh_banner") {
           Spacer(modifier = Modifier.height(14.dp))
           TasbeehBannerCard(
             todayTotal = tasbeehState.todayTotal,
@@ -382,8 +405,11 @@ fun HomeScreen(
         }
 
         if (isTabletGrid) {
-          val chunkedPrimary = primaryCategories.chunked(2)
-          items(chunkedPrimary, key = { pair -> "row_${pair.first().id}" }) { pair ->
+          items(
+            items = chunkedPrimary,
+            key = { pair -> "row_${pair.first().id}" },
+            contentType = { "category_row" },
+          ) { pair ->
             Row(
               modifier = Modifier
                 .fillMaxWidth()
@@ -406,7 +432,11 @@ fun HomeScreen(
             }
           }
         } else {
-          items(primaryCategories, key = { it.id }) { category ->
+          items(
+            items = primaryCategories,
+            key = { it.id },
+            contentType = { "category_item" },
+          ) { category ->
             val completedCount = completedByCategory[category.id] ?: 0
             val totalCount = category.items.size
             val isRecommended = category.id == recommendedId
@@ -425,7 +455,7 @@ fun HomeScreen(
         }
 
         if (extraCategories.isNotEmpty()) {
-          item {
+          item(key = "home_extra_title", contentType = "section_title") {
             Spacer(modifier = Modifier.height(18.dp))
             Text(
               text = "أذكار وأحاديث وأدعية متنوعة",
@@ -437,8 +467,11 @@ fun HomeScreen(
           }
 
           if (isTabletGrid) {
-            val chunkedExtra = extraCategories.chunked(2)
-            items(chunkedExtra, key = { pair -> "row_${pair.first().id}" }) { pair ->
+            items(
+              items = chunkedExtra,
+              key = { pair -> "row_${pair.first().id}" },
+              contentType = { "category_row" },
+            ) { pair ->
               Row(
                 modifier = Modifier
                   .fillMaxWidth()
@@ -461,7 +494,11 @@ fun HomeScreen(
               }
             }
           } else {
-            items(extraCategories, key = { it.id }) { category ->
+            items(
+              items = extraCategories,
+              key = { it.id },
+              contentType = { "category_item" },
+            ) { category ->
               val completedCount = completedByCategory[category.id] ?: 0
               val totalCount = category.items.size
 
@@ -499,7 +536,7 @@ private fun SearchResultCard(
     shape = MaterialTheme.shapes.medium,
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
-    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
   ) {
     Column(
       modifier = Modifier
@@ -580,7 +617,7 @@ private fun TasbeehBannerCard(
       containerColor = MaterialTheme.colorScheme.surface,
     ),
     border = BorderStroke(1.dp, primary.copy(alpha = 0.28f)),
-    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
   ) {
     Row(
       modifier = Modifier
@@ -657,11 +694,6 @@ private fun CategoryCard(
   val primary = MaterialTheme.colorScheme.primary
   val accent = LocalAzkarColors.current.accent
   val progressFraction = if (totalCount > 0) completedCount.toFloat() / totalCount.toFloat() else 0f
-  val animatedProgress by animateFloatAsState(
-    targetValue = progressFraction,
-    animationSpec = spring(),
-    label = "cat_progress",
-  )
   val isDone = totalCount > 0 && completedCount == totalCount
 
   Card(
@@ -669,17 +701,13 @@ private fun CategoryCard(
     modifier = modifier.testTag("category_card_${category.id}"),
     shape = MaterialTheme.shapes.medium,
     colors = CardDefaults.cardColors(
-      containerColor = if (isRecommended) {
-        MaterialTheme.colorScheme.surface
-      } else {
-        MaterialTheme.colorScheme.surface
-      },
+      containerColor = MaterialTheme.colorScheme.surface,
     ),
     border = BorderStroke(
       width = if (isRecommended) 1.6.dp else 1.dp,
       color = if (isRecommended) primary.copy(alpha = 0.55f) else LocalAzkarColors.current.cardBorder,
     ),
-    elevation = CardDefaults.cardElevation(defaultElevation = if (isRecommended) 3.dp else 1.dp),
+    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
   ) {
     Column(
       modifier = Modifier
@@ -761,7 +789,7 @@ private fun CategoryCard(
       Spacer(modifier = Modifier.height(12.dp))
 
       LinearProgressIndicator(
-        progress = { animatedProgress },
+        progress = { progressFraction },
         modifier = Modifier
           .fillMaxWidth()
           .height(6.dp)

@@ -398,7 +398,7 @@ fun TasbeehScreen(
           containerColor = MaterialTheme.colorScheme.surface,
         ),
         border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         modifier = padModifier
           .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp, bottomStart = 20.dp, bottomEnd = 20.dp))
           .clickable(
