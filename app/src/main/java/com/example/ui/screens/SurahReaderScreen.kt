@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,9 +61,11 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -73,6 +76,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -82,6 +87,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppSettings
@@ -119,6 +125,8 @@ fun SurahReaderScreen(
   bookmarks: List<MushafBookmark>,
   settings: AppSettings,
   onSelectAyah: (Int) -> Unit,
+  onNavigatePrevAyah: () -> Unit,
+  onNavigateNextAyah: () -> Unit,
   onDismissTafsir: () -> Unit,
   onSelectTafsirSource: (String) -> Unit,
   onToggleBookmark: (QuranVerse) -> Unit,
@@ -221,6 +229,7 @@ fun SurahReaderScreen(
   }
 
   // Progressive chunk expansion & automatic reading-position/page tracking as user scrolls
+  val currentPendingScroll by rememberUpdatedState(pendingScrollToAyahId)
   LaunchedEffect(listState, surahContent?.summary?.id, pageChunks.size, totalVerses) {
     if (surahContent == null) return@LaunchedEffect
     val basmalahOffset = if (surahContent.basmalahText != null) 1 else 0
@@ -234,6 +243,7 @@ fun SurahReaderScreen(
         if (lastVisible >= pageChunks.lastIndex + basmalahOffset - 1 && loadedVerseCount < totalVerses) {
           loadedVerseCount = (loadedVerseCount + PROGRESSIVE_BATCH_SIZE).coerceAtMost(totalVerses)
         }
+        if (currentPendingScroll != null) return@collect
         val chunkIdx = (firstVisible - basmalahOffset).coerceIn(0, (pageChunks.size - 1).coerceAtLeast(0))
         val topChunk = pageChunks.getOrNull(chunkIdx)
         val topVerseId = topChunk?.verses?.firstOrNull()?.id
@@ -474,11 +484,22 @@ fun SurahReaderScreen(
 
       if (activeVerse != null && surahContent != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        var actionStatus by remember(activeVerse.id) { mutableStateOf<String?>(null) }
+        val sheetScrollState = rememberScrollState()
+        val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val swipeThresholdPx = with(LocalDensity.current) { 64.dp.toPx() }
+        var actionStatus by remember(surahContent.summary.id, activeVerse.id) { mutableStateOf<String?>(null) }
+        var totalDragX by remember(surahContent.summary.id, activeVerse.id) { mutableFloatStateOf(0f) }
+
+        val canGoPrev = !(surahContent.summary.id == 1 && activeVerse.id == 1)
+        val canGoNext = !(surahContent.summary.id == 114 && activeVerse.id >= surahContent.summary.totalVerses)
         val isBookmarked = bookmarkedAyahIds.contains(activeVerse.id)
         val tafsirText = tafsirMap[activeVerse.id]
         val activeSource = TafsirSources.entries.firstOrNull { it.slug == activeTafsirSlug }
           ?: TafsirSources.defaultSource
+
+        LaunchedEffect(surahContent.summary.id, activeVerse.id) {
+          sheetScrollState.scrollTo(0)
+        }
 
         ModalBottomSheet(
           onDismissRequest = onDismissTafsir,
@@ -489,11 +510,38 @@ fun SurahReaderScreen(
           Column(
             modifier = Modifier
               .fillMaxWidth()
-              .verticalScroll(rememberScrollState())
+              .pointerInput(surahContent.summary.id, activeVerse.id, canGoPrev, canGoNext, isRtl) {
+                detectHorizontalDragGestures(
+                  onDragStart = { totalDragX = 0f },
+                  onDragCancel = { totalDragX = 0f },
+                  onHorizontalDrag = { _, dragAmount ->
+                    totalDragX += dragAmount
+                  },
+                  onDragEnd = {
+                    val isNextSwipe = if (isRtl) {
+                      totalDragX > swipeThresholdPx
+                    } else {
+                      totalDragX < -swipeThresholdPx
+                    }
+                    val isPrevSwipe = if (isRtl) {
+                      totalDragX < -swipeThresholdPx
+                    } else {
+                      totalDragX > swipeThresholdPx
+                    }
+                    if (isNextSwipe && canGoNext) {
+                      onNavigateNextAyah()
+                    } else if (isPrevSwipe && canGoPrev) {
+                      onNavigatePrevAyah()
+                    }
+                    totalDragX = 0f
+                  },
+                )
+              }
+              .verticalScroll(sheetScrollState)
               .padding(horizontal = 20.dp)
               .padding(bottom = 24.dp),
           ) {
-            // Sheet Header + Previous/Next Ayah navigation
+            // Sheet Header + Previous/Next Ayah navigation (supports cross-surah boundaries)
             Row(
               modifier = Modifier.fillMaxWidth(),
               verticalAlignment = Alignment.CenterVertically,
@@ -512,10 +560,8 @@ fun SurahReaderScreen(
                 )
               }
               IconButton(
-                onClick = {
-                  if (activeVerse.id > 1) onSelectAyah(activeVerse.id - 1)
-                },
-                enabled = activeVerse.id > 1,
+                onClick = onNavigatePrevAyah,
+                enabled = canGoPrev,
                 modifier = Modifier
                   .size(48.dp)
                   .testTag("tafsir_prev_ayah"),
@@ -526,12 +572,8 @@ fun SurahReaderScreen(
                 )
               }
               IconButton(
-                onClick = {
-                  if (activeVerse.id < surahContent.summary.totalVerses) {
-                    onSelectAyah(activeVerse.id + 1)
-                  }
-                },
-                enabled = activeVerse.id < surahContent.summary.totalVerses,
+                onClick = onNavigateNextAyah,
+                enabled = canGoNext,
                 modifier = Modifier
                   .size(48.dp)
                   .testTag("tafsir_next_ayah"),
@@ -565,6 +607,52 @@ fun SurahReaderScreen(
                   .fillMaxWidth()
                   .padding(14.dp),
               )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Prominent 48dp Previous / Next Ayah buttons (supports cross-surah)
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              OutlinedButton(
+                onClick = onNavigatePrevAyah,
+                enabled = canGoPrev,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                modifier = Modifier
+                  .weight(1f)
+                  .height(48.dp)
+                  .testTag("tafsir_prev_ayah_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("الآية السابقة")
+              }
+
+              FilledTonalButton(
+                onClick = onNavigateNextAyah,
+                enabled = canGoNext,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                modifier = Modifier
+                  .weight(1f)
+                  .height(48.dp)
+                  .testTag("tafsir_next_ayah_button"),
+              ) {
+                Text("الآية التالية")
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+              }
             }
 
             Spacer(modifier = Modifier.height(14.dp))

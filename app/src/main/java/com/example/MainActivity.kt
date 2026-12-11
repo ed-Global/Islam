@@ -527,6 +527,8 @@ class MainActivity : ComponentActivity() {
             bookmarks = mushafBookmarks,
             settings = settings,
             onSelectAyah = viewModel::selectAyahForTafsir,
+            onNavigatePrevAyah = viewModel::navigateTafsirPrevious,
+            onNavigateNextAyah = viewModel::navigateTafsirNext,
             onDismissTafsir = viewModel::dismissAyahTafsir,
             onSelectTafsirSource = viewModel::selectTafsirSource,
             onToggleBookmark = { verse ->
@@ -534,7 +536,9 @@ class MainActivity : ComponentActivity() {
                 viewModel.toggleMushafBookmark(summary, verse)
               }
             },
-            onUpdateReadingPosition = viewModel::updateMushafReadingPosition,
+            onUpdateReadingPosition = { surahId, surahNameAr, ayahId ->
+              viewModel.updateMushafReadingPosition(surahId, surahNameAr, ayahId)
+            },
             onClearPendingScroll = viewModel::clearPendingScrollToAyah,
             onOpenPage = viewModel::openPage,
             onBack = viewModel::closeSurah,

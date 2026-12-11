@@ -1,8 +1,11 @@
 package com.example
 
 import com.example.data.MushafDataParser
+import com.example.model.AyahRef
 import com.example.model.SurahRevelationType
 import com.example.model.TafsirSources
+import com.example.model.computeNextAyahRef
+import com.example.model.computePreviousAyahRef
 import com.example.model.toArabicIndicDigits
 import com.example.ui.screens.parseMushafPageInput
 import java.io.File
@@ -133,5 +136,21 @@ class MushafDataTest {
     assertNull(parseMushafPageInput("0"))
     assertNull(parseMushafPageInput("605"))
     assertNull(parseMushafPageInput("abc"))
+  }
+
+  @Test
+  fun crossSurahAyahNavigationStepsAcrossBoundariesCorrectly() {
+    val dataDir = resolveAssetsDir()
+    val catalog = MushafDataParser.parseQuranJson(File(dataDir, "quran.json").readText(Charsets.UTF_8))
+    val summaries = catalog.summaries
+
+    assertNull(computePreviousAyahRef(summaries, 1, 1))
+    assertEquals(AyahRef(1, 2), computeNextAyahRef(summaries, 1, 1))
+    assertEquals(AyahRef(2, 1), computeNextAyahRef(summaries, 1, 7))
+    assertEquals(AyahRef(1, 7), computePreviousAyahRef(summaries, 2, 1))
+    assertEquals(AyahRef(2, 286), computePreviousAyahRef(summaries, 3, 1))
+    assertEquals(AyahRef(3, 1), computeNextAyahRef(summaries, 2, 286))
+    assertNull(computeNextAyahRef(summaries, 114, 6))
+    assertEquals(AyahRef(114, 5), computePreviousAyahRef(summaries, 114, 6))
   }
 }

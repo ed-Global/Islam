@@ -29,6 +29,7 @@ class MushafRepository(private val context: Context) {
     val LAST_SURAH_ID = intPreferencesKey("mushaf_last_surah_id")
     val LAST_SURAH_NAME = stringPreferencesKey("mushaf_last_surah_name")
     val LAST_AYAH_ID = intPreferencesKey("mushaf_last_ayah_id")
+    val LAST_PAGE_NUMBER = intPreferencesKey("mushaf_last_page_number")
     val LAST_UPDATED_AT = longPreferencesKey("mushaf_last_updated_at")
     val BOOKMARKS_JSON = stringPreferencesKey("mushaf_bookmarks_json")
   }
@@ -62,6 +63,13 @@ class MushafRepository(private val context: Context) {
 
   suspend fun findPageTarget(pageNumber: Int): MushafPageTarget? = withContext(Dispatchers.IO) {
     ensureCatalogLoaded().firstVerseByPage[pageNumber]
+  }
+
+  suspend fun findPageForAyah(surahId: Int, ayahId: Int): Int = withContext(Dispatchers.IO) {
+    ensureCatalogLoaded().versesBySurahId[surahId]
+      ?.firstOrNull { it.id == ayahId }
+      ?.page
+      ?: 0
   }
 
   suspend fun loadSurahContent(surahId: Int): SurahContent? = withContext(Dispatchers.IO) {
@@ -102,12 +110,15 @@ class MushafRepository(private val context: Context) {
     context.mushafDataStore.data.map { prefs ->
       val surahId = prefs[Keys.LAST_SURAH_ID] ?: return@map null
       val surahName = prefs[Keys.LAST_SURAH_NAME] ?: return@map null
-      val ayahId = prefs[Keys.LAST_AYAH_ID] ?: 1
+      val ayahId = (prefs[Keys.LAST_AYAH_ID] ?: 1).coerceAtLeast(1)
+      val savedPage = prefs[Keys.LAST_PAGE_NUMBER] ?: 0
+      val resolvedPage = if (savedPage > 0) savedPage else findPageForAyah(surahId, ayahId)
       val updatedAt = prefs[Keys.LAST_UPDATED_AT] ?: 0L
       MushafReadingPosition(
         surahId = surahId,
         surahNameAr = surahName,
-        ayahId = ayahId.coerceAtLeast(1),
+        ayahId = ayahId,
+        pageNumber = resolvedPage,
         updatedAtMillis = updatedAt,
       )
     }.distinctUntilChanged()
@@ -118,10 +129,16 @@ class MushafRepository(private val context: Context) {
     }.distinctUntilChanged()
 
   suspend fun saveReadingPosition(position: MushafReadingPosition) {
+    val pageToSave = if (position.pageNumber > 0) {
+      position.pageNumber
+    } else {
+      findPageForAyah(position.surahId, position.ayahId)
+    }
     context.mushafDataStore.edit { prefs ->
       prefs[Keys.LAST_SURAH_ID] = position.surahId
       prefs[Keys.LAST_SURAH_NAME] = position.surahNameAr
       prefs[Keys.LAST_AYAH_ID] = position.ayahId.coerceAtLeast(1)
+      prefs[Keys.LAST_PAGE_NUMBER] = pageToSave
       prefs[Keys.LAST_UPDATED_AT] = position.updatedAtMillis
     }
   }

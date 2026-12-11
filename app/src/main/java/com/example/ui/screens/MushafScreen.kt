@@ -264,8 +264,13 @@ fun MushafScreen(
                     color = MaterialTheme.colorScheme.primary,
                   )
                   Spacer(modifier = Modifier.height(2.dp))
+                  val continuePageSuffix = if (readingPosition.pageNumber > 0) {
+                    " • صفحة ${toArabicIndicDigits(readingPosition.pageNumber)}"
+                  } else {
+                    ""
+                  }
                   Text(
-                    text = "سورة ${readingPosition.surahNameAr} • الآية ${toArabicIndicDigits(readingPosition.ayahId)}",
+                    text = "سورة ${readingPosition.surahNameAr} • الآية ${toArabicIndicDigits(readingPosition.ayahId)}$continuePageSuffix",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                   )
@@ -281,12 +286,11 @@ fun MushafScreen(
         }
 
         item(key = "mushaf_search") {
-          Row(
+          Column(
             modifier = Modifier
               .fillMaxWidth()
               .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             OutlinedTextField(
               value = searchQuery,
@@ -314,21 +318,30 @@ fun MushafScreen(
                 unfocusedBorderColor = LocalAzkarColors.current.cardBorder,
               ),
               modifier = Modifier
-                .weight(1f)
+                .fillMaxWidth()
                 .testTag("mushaf_search_input"),
             )
 
             FilledTonalButton(
               onClick = { showJumpPageDialog = true },
               shape = RoundedCornerShape(16.dp),
-              contentPadding = PaddingValues(horizontal = 14.dp),
+              contentPadding = PaddingValues(horizontal = 16.dp),
               modifier = Modifier
-                .height(54.dp)
+                .fillMaxWidth()
+                .height(48.dp)
                 .testTag("mushaf_jump_page_button"),
             ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(8.dp))
               Text(
-                text = "صفحة",
+                text = "اذهب إلى صفحة (١ - ٦٠٤)",
                 fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
               )
             }
           }

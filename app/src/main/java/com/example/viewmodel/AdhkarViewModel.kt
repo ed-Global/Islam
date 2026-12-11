@@ -31,6 +31,8 @@ import com.example.model.SurahSummary
 import com.example.model.TafsirSources
 import com.example.model.TasbeehState
 import com.example.model.ThemeMode
+import com.example.model.computeNextAyahRef
+import com.example.model.computePreviousAyahRef
 import com.example.model.findNearestCity
 import com.example.model.findPrayerCity
 import com.example.notifications.AzkarNotificationManager
@@ -435,10 +437,12 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
       if (content != null) {
         val targetAyah = (initialAyahId ?: 1).coerceIn(1, content.summary.totalVerses)
+        val targetPage = content.verses.firstOrNull { it.id == targetAyah }?.page ?: 0
         updateMushafReadingPosition(
           surahId = content.summary.id,
           surahNameAr = content.summary.nameAr,
           ayahId = targetAyah,
+          pageNumber = targetPage,
         )
         val tafsir = try {
           mushafRepository.loadSurahTafsir(slug, surahId)
@@ -473,8 +477,62 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun selectAyahForTafsir(ayahId: Int) {
     _selectedAyahId.value = ayahId
-    val surah = _activeSurahContent.value?.summary ?: return
-    updateMushafReadingPosition(surah.id, surah.nameAr, ayahId)
+    val content = _activeSurahContent.value ?: return
+    val page = content.verses.firstOrNull { it.id == ayahId }?.page ?: 0
+    updateMushafReadingPosition(content.summary.id, content.summary.nameAr, ayahId, page)
+  }
+
+  fun navigateTafsirPrevious() {
+    navigateTafsirStep(isNext = false)
+  }
+
+  fun navigateTafsirNext() {
+    navigateTafsirStep(isNext = true)
+  }
+
+  private fun navigateTafsirStep(isNext: Boolean) {
+    val content = _activeSurahContent.value ?: return
+    val currentAyahId = _selectedAyahId.value ?: return
+    val target = if (isNext) {
+      computeNextAyahRef(_surahSummaries.value, content.summary.id, currentAyahId)
+    } else {
+      computePreviousAyahRef(_surahSummaries.value, content.summary.id, currentAyahId)
+    } ?: return
+
+    if (target.surahId == content.summary.id) {
+      _selectedAyahId.value = target.ayahId
+      _pendingScrollToAyahId.value = target.ayahId
+      val page = content.verses.firstOrNull { it.id == target.ayahId }?.page ?: 0
+      updateMushafReadingPosition(content.summary.id, content.summary.nameAr, target.ayahId, page)
+      return
+    }
+
+    openSurahJob?.cancel()
+    _isTafsirLoading.value = true
+    val slug = _activeTafsirSlug.value
+    openSurahJob = viewModelScope.launch {
+      val nextContent = mushafRepository.loadSurahContent(target.surahId)
+      if (nextContent != null) {
+        val nextTafsir = try {
+          mushafRepository.loadSurahTafsir(slug, target.surahId)
+        } catch (_: Exception) {
+          emptyMap()
+        }
+        val targetAyah = target.ayahId.coerceIn(1, nextContent.summary.totalVerses)
+        val targetPage = nextContent.verses.firstOrNull { it.id == targetAyah }?.page ?: 0
+        _activeSurahContent.value = nextContent
+        _activeTafsirMap.value = nextTafsir
+        _pendingScrollToAyahId.value = targetAyah
+        _selectedAyahId.value = targetAyah
+        updateMushafReadingPosition(
+          surahId = nextContent.summary.id,
+          surahNameAr = nextContent.summary.nameAr,
+          ayahId = targetAyah,
+          pageNumber = targetPage,
+        )
+      }
+      _isTafsirLoading.value = false
+    }
   }
 
   fun dismissAyahTafsir() {
@@ -501,11 +559,27 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun updateMushafReadingPosition(surahId: Int, surahNameAr: String, ayahId: Int) {
+  fun updateMushafReadingPosition(
+    surahId: Int,
+    surahNameAr: String,
+    ayahId: Int,
+    pageNumber: Int = 0,
+  ) {
+    val resolvedPage = if (pageNumber > 0) {
+      pageNumber
+    } else {
+      _activeSurahContent.value
+        ?.takeIf { it.summary.id == surahId }
+        ?.verses
+        ?.firstOrNull { it.id == ayahId }
+        ?.page
+        ?: 0
+    }
     val updated = MushafReadingPosition(
       surahId = surahId,
       surahNameAr = surahNameAr,
       ayahId = ayahId.coerceAtLeast(1),
+      pageNumber = resolvedPage,
       updatedAtMillis = System.currentTimeMillis(),
     )
     _mushafReadingPosition.value = updated

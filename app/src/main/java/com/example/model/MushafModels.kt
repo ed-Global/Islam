@@ -86,8 +86,38 @@ data class MushafReadingPosition(
   val surahId: Int,
   val surahNameAr: String,
   val ayahId: Int,
+  val pageNumber: Int = 0,
   val updatedAtMillis: Long,
 )
+
+@Immutable
+data class AyahRef(
+  val surahId: Int,
+  val ayahId: Int,
+)
+
+fun computePreviousAyahRef(
+  summaries: List<SurahSummary>,
+  surahId: Int,
+  ayahId: Int,
+): AyahRef? {
+  if (ayahId > 1) return AyahRef(surahId, ayahId - 1)
+  if (surahId <= 1) return null
+  val prevSurah = summaries.firstOrNull { it.id == surahId - 1 } ?: return null
+  return AyahRef(prevSurah.id, prevSurah.totalVerses.coerceAtLeast(1))
+}
+
+fun computeNextAyahRef(
+  summaries: List<SurahSummary>,
+  surahId: Int,
+  ayahId: Int,
+): AyahRef? {
+  val currentSurah = summaries.firstOrNull { it.id == surahId } ?: return null
+  if (ayahId < currentSurah.totalVerses) return AyahRef(surahId, ayahId + 1)
+  if (surahId >= 114) return null
+  val nextSurah = summaries.firstOrNull { it.id == surahId + 1 } ?: return null
+  return AyahRef(nextSurah.id, 1)
+}
 
 fun toArabicIndicDigits(number: Int): String {
   val raw = number.toString()
