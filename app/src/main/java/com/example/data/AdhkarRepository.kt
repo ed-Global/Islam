@@ -84,6 +84,8 @@ class AdhkarRepository(private val context: Context) {
     val NOTIF_FRIDAY = booleanPreferencesKey("notif_friday")
     val NOTIF_FASTING = booleanPreferencesKey("notif_fasting")
     val NOTIF_PROMPTED_PERMS = booleanPreferencesKey("notif_prompted_perms")
+
+    val LAST_SEEN_VERSION_NAME = stringPreferencesKey("last_seen_version_name")
   }
 
   fun currentDateKey(): String {
@@ -224,6 +226,11 @@ class AdhkarRepository(private val context: Context) {
       )
     }.distinctUntilChanged()
 
+  val lastSeenVersionNameFlow: Flow<String?> =
+    context.azkarDataStore.data.map { prefs ->
+      prefs[Keys.LAST_SEEN_VERSION_NAME]
+    }.distinctUntilChanged()
+
   suspend fun saveSettings(updated: AppSettings) {
     context.azkarDataStore.edit { prefs ->
       prefs[Keys.THEME_ID] = updated.themeId.id
@@ -306,6 +313,12 @@ class AdhkarRepository(private val context: Context) {
       prefs[Keys.NOTIF_FRIDAY] = updated.fridayKahfEnabled
       prefs[Keys.NOTIF_FASTING] = updated.fastingEnabled
       prefs[Keys.NOTIF_PROMPTED_PERMS] = updated.hasPromptedNotificationPermissions
+    }
+  }
+
+  suspend fun saveLastSeenVersionName(versionName: String) {
+    context.azkarDataStore.edit { prefs ->
+      prefs[Keys.LAST_SEEN_VERSION_NAME] = versionName
     }
   }
 

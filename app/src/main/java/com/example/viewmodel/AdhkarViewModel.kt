@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.AdhkarRepository
 import com.example.data.MushafRepository
 import com.example.model.AdhkarCategory
@@ -76,6 +77,10 @@ fun normalizeArabicForSearch(input: String): String {
     .replace('ى', 'ي')
     .lowercase()
     .trim()
+}
+
+fun shouldShowWhatsNewForVersion(lastSeenVersion: String?, currentVersion: String): Boolean {
+  return currentVersion.isNotBlank() && lastSeenVersion != currentVersion
 }
 
 class AdhkarViewModel(application: Application) : AndroidViewModel(application) {
@@ -166,6 +171,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val _mushafBookmarks = MutableStateFlow<List<MushafBookmark>>(emptyList())
   val mushafBookmarks: StateFlow<List<MushafBookmark>> = _mushafBookmarks.asStateFlow()
 
+  private val _showWhatsNew = MutableStateFlow(false)
+  val showWhatsNew: StateFlow<Boolean> = _showWhatsNew.asStateFlow()
+
   private var autoAdvanceJob: Job? = null
   private var saveSettingsJob: Job? = null
   private var saveProgressJob: Job? = null
@@ -211,6 +219,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       val initialTasbeeh = repository.tasbeehFlow.first()
       val initialPrayerSettings = repository.prayerSettingsFlow.first()
       val initialNotifSettings = repository.notificationSettingsFlow.first()
+      val lastSeenVersion = repository.lastSeenVersionNameFlow.first()
       if (!hasDirtySettings) _settings.value = initialSettings
       if (!hasDirtyProgress) _dailyProgress.value = initialProgress
       if (!hasDirtyTasbeeh) _tasbeehState.value = initialTasbeeh
@@ -220,6 +229,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       }
       if (!hasDirtyNotificationSettings) {
         _notificationSettings.value = initialNotifSettings
+      }
+      if (shouldShowWhatsNewForVersion(lastSeenVersion, BuildConfig.VERSION_NAME)) {
+        _showWhatsNew.value = true
       }
       _prayerSettingsLoaded.value = true
       _notificationSettingsLoaded.value = true
@@ -411,6 +423,18 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun sendTestNotification(): Boolean {
     return AzkarNotificationManager.sendTestNotification(getApplication())
+  }
+
+  fun openWhatsNew() {
+    _showWhatsNew.value = true
+  }
+
+  fun dismissWhatsNew() {
+    _showWhatsNew.value = false
+    val currentVersion = BuildConfig.VERSION_NAME
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      repository.saveLastSeenVersionName(currentVersion)
+    }
   }
 
   fun selectTab(tab: AppTab) {

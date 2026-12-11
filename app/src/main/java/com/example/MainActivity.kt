@@ -86,6 +86,7 @@ import com.example.ui.screens.PrayerTimesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SurahReaderScreen
 import com.example.ui.screens.TasbeehScreen
+import com.example.ui.screens.WhatsNewDialog
 import com.example.ui.theme.AzkariTheme
 import com.example.util.LocationHelper
 import com.example.viewmodel.AdhkarViewModel
@@ -159,6 +160,7 @@ class MainActivity : ComponentActivity() {
       val pendingScrollToAyahId by viewModel.pendingScrollToAyahId.collectAsStateWithLifecycle()
       val mushafReadingPosition by viewModel.mushafReadingPosition.collectAsStateWithLifecycle()
       val mushafBookmarks by viewModel.mushafBookmarks.collectAsStateWithLifecycle()
+      val showWhatsNew by viewModel.showWhatsNew.collectAsStateWithLifecycle()
 
       val snackbarHostState = remember { SnackbarHostState() }
       val scope = rememberCoroutineScope()
@@ -496,6 +498,26 @@ class MainActivity : ComponentActivity() {
           }
         }
 
+        val needsPostNotifForWhatsNew =
+          Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission
+        val needsExactAlarmForWhatsNew =
+          Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !canExactAlarms
+        val isLocationOnboardingActive =
+          prayerSettingsLoaded && !prayerSettings.hasPromptedLocationPermission
+        val isNotifOnboardingActive =
+          prayerSettingsLoaded &&
+            notificationSettingsLoaded &&
+            prayerSettings.hasPromptedLocationPermission &&
+            !notificationSettings.hasPromptedNotificationPermissions &&
+            ((notifOnboardingStep == 0 && needsPostNotifForWhatsNew) ||
+              ((notifOnboardingStep == 2 || !needsPostNotifForWhatsNew) &&
+                notifOnboardingStep != 1 &&
+                needsExactAlarmForWhatsNew))
+
+        if (showWhatsNew && !isLocationOnboardingActive && !isNotifOnboardingActive) {
+          WhatsNewDialog(onDismiss = viewModel::dismissWhatsNew)
+        }
+
         val activeCategory = activeCategoryId?.let { id ->
           categories.firstOrNull { it.id == id }
         }
@@ -634,6 +656,7 @@ class MainActivity : ComponentActivity() {
                   hasNotificationPermission = hasNotifPermission,
                   canScheduleExactAlarms = canExactAlarms,
                   onOpenNotifications = { settingsSubScreen = SettingsSubScreen.NOTIFICATIONS },
+                  onOpenWhatsNew = viewModel::openWhatsNew,
                   onSelectTheme = viewModel::setThemeId,
                   onSelectMode = viewModel::setThemeMode,
                   onFontSizeChange = viewModel::setFontSize,

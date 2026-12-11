@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +31,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -40,6 +44,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -47,6 +52,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -71,8 +77,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -81,6 +89,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.RadioButton
 import com.example.BuildConfig
+import com.example.model.AppLinks
 import com.example.model.AppSettings
 import com.example.model.AppThemeId
 import com.example.model.DhikrFontChoice
@@ -107,6 +116,7 @@ fun SettingsScreen(
   hasNotificationPermission: Boolean,
   canScheduleExactAlarms: Boolean,
   onOpenNotifications: () -> Unit,
+  onOpenWhatsNew: () -> Unit,
   onSelectTheme: (AppThemeId) -> Unit,
   onSelectMode: (ThemeMode) -> Unit,
   onFontSizeChange: (Float) -> Unit,
@@ -128,6 +138,7 @@ fun SettingsScreen(
   modifier: Modifier = Modifier,
 ) {
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+  val context = LocalContext.current
   @Suppress("DEPRECATION")
   val clipboardManager = LocalClipboardManager.current
 
@@ -137,6 +148,8 @@ fun SettingsScreen(
   var showMethodDialog by rememberSaveable { mutableStateOf(false) }
   var backupInput by rememberSaveable { mutableStateOf("") }
   var statusMessage by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+  var telegramOpenFailed by remember { mutableStateOf(false) }
+  var telegramCopied by remember { mutableStateOf(false) }
 
   if (showCountryDialog) {
     AlertDialog(
@@ -1000,6 +1013,142 @@ fun SettingsScreen(
                 .fillMaxWidth()
                 .padding(12.dp),
             )
+          }
+
+          Spacer(modifier = Modifier.height(12.dp))
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            OutlinedButton(
+              onClick = onOpenWhatsNew,
+              shape = RoundedCornerShape(14.dp),
+              contentPadding = PaddingValues(horizontal = 12.dp),
+              modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .testTag("about_whats_new_button"),
+            ) {
+              Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("ما الجديد", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+
+            FilledTonalButton(
+              onClick = {
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                  type = "text/plain"
+                  putExtra(Intent.EXTRA_TEXT, AppLinks.buildShareAppText())
+                }
+                try {
+                  context.startActivity(Intent.createChooser(shareIntent, "مشاركة تطبيق أذكاري"))
+                } catch (_: Exception) {
+                }
+              },
+              shape = RoundedCornerShape(14.dp),
+              contentPadding = PaddingValues(horizontal = 12.dp),
+              modifier = Modifier
+                .weight(1f)
+                .height(48.dp)
+                .testTag("about_share_app_button"),
+            ) {
+              Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(modifier = Modifier.width(6.dp))
+              Text("شارك التطبيق", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+          }
+
+          Spacer(modifier = Modifier.height(14.dp))
+          HorizontalDivider(color = LocalAzkarColors.current.cardBorder)
+          Spacer(modifier = Modifier.height(14.dp))
+
+          Text(
+            text = "تواصل مع المطوّر",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Spacer(modifier = Modifier.height(8.dp))
+
+          Button(
+            onClick = {
+              val telegramIntent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse(AppLinks.DEVELOPER_TELEGRAM_URL),
+              )
+              try {
+                context.startActivity(telegramIntent)
+                telegramOpenFailed = false
+              } catch (_: Exception) {
+                telegramOpenFailed = true
+                telegramCopied = false
+              }
+            },
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(48.dp)
+              .testTag("about_telegram_button"),
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Rounded.Send,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("راسلني على تليجرام")
+          }
+
+          Spacer(modifier = Modifier.height(8.dp))
+          Text(
+            text = "للإبلاغ عن خطأ في آية أو تفسير أو لاقتراح ميزة جديدة",
+            style = MaterialTheme.typography.bodySmall,
+            color = LocalAzkarColors.current.mutedText,
+          )
+
+          if (telegramOpenFailed) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.errorContainer,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Text(
+                  text = if (telegramCopied) {
+                    "تم نسخ رابط تليجرام إلى الحافظة."
+                  } else {
+                    "تعذر فتح تطبيق تليجرام أو المتصفح على هذا الجهاز."
+                  },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+                OutlinedButton(
+                  onClick = {
+                    try {
+                      clipboardManager.setText(AnnotatedString(AppLinks.DEVELOPER_TELEGRAM_URL))
+                      telegramCopied = true
+                    } catch (_: Exception) {
+                    }
+                  },
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("about_copy_telegram_button"),
+                ) {
+                  Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text("نسخ الرابط")
+                }
+              }
+            }
           }
         }
       }
