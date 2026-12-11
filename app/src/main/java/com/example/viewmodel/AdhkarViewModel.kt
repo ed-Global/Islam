@@ -21,6 +21,7 @@ import com.example.model.MushafBookmark
 import com.example.model.MushafReadingPosition
 import com.example.model.NotificationSettings
 import com.example.model.NotificationType
+import com.example.model.OnboardingFlags
 import com.example.model.PrayerCalculationMethod
 import com.example.model.PrayerCountry
 import com.example.model.PrayerMadhab
@@ -82,6 +83,8 @@ fun normalizeArabicForSearch(input: String): String {
 fun shouldShowWhatsNewForVersion(lastSeenVersion: String?, currentVersion: String): Boolean {
   return currentVersion.isNotBlank() && lastSeenVersion != currentVersion
 }
+
+fun shouldShowWelcomeOnboarding(hasShownWelcome: Boolean): Boolean = !hasShownWelcome
 
 class AdhkarViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -174,6 +177,12 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val _showWhatsNew = MutableStateFlow(false)
   val showWhatsNew: StateFlow<Boolean> = _showWhatsNew.asStateFlow()
 
+  private val _onboardingFlags = MutableStateFlow(OnboardingFlags())
+  val onboardingFlags: StateFlow<OnboardingFlags> = _onboardingFlags.asStateFlow()
+
+  private val _onboardingFlagsLoaded = MutableStateFlow(false)
+  val onboardingFlagsLoaded: StateFlow<Boolean> = _onboardingFlagsLoaded.asStateFlow()
+
   private var autoAdvanceJob: Job? = null
   private var saveSettingsJob: Job? = null
   private var saveProgressJob: Job? = null
@@ -220,6 +229,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       val initialPrayerSettings = repository.prayerSettingsFlow.first()
       val initialNotifSettings = repository.notificationSettingsFlow.first()
       val lastSeenVersion = repository.lastSeenVersionNameFlow.first()
+      val initialOnboarding = repository.onboardingFlagsFlow.first()
       if (!hasDirtySettings) _settings.value = initialSettings
       if (!hasDirtyProgress) _dailyProgress.value = initialProgress
       if (!hasDirtyTasbeeh) _tasbeehState.value = initialTasbeeh
@@ -230,9 +240,11 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       if (!hasDirtyNotificationSettings) {
         _notificationSettings.value = initialNotifSettings
       }
+      _onboardingFlags.value = initialOnboarding
       if (shouldShowWhatsNewForVersion(lastSeenVersion, BuildConfig.VERSION_NAME)) {
         _showWhatsNew.value = true
       }
+      _onboardingFlagsLoaded.value = true
       _prayerSettingsLoaded.value = true
       _notificationSettingsLoaded.value = true
       rescheduleNotifications()
@@ -434,6 +446,38 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     val currentVersion = BuildConfig.VERSION_NAME
     viewModelScope.launch(Dispatchers.IO + NonCancellable) {
       repository.saveLastSeenVersionName(currentVersion)
+    }
+  }
+
+  fun markWelcomeOnboardingShown() {
+    if (_onboardingFlags.value.hasShownWelcome) return
+    _onboardingFlags.value = _onboardingFlags.value.copy(hasShownWelcome = true)
+    if (!_prayerSettings.value.hasPromptedLocationPermission) {
+      _prayerSettings.value = _prayerSettings.value.copy(hasPromptedLocationPermission = true)
+    }
+    if (!_notificationSettings.value.hasPromptedNotificationPermissions) {
+      _notificationSettings.value = _notificationSettings.value.copy(
+        hasPromptedNotificationPermissions = true,
+      )
+    }
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      repository.markWelcomeOnboardingShown()
+    }
+  }
+
+  fun markAskedOsNotifPerm() {
+    if (_onboardingFlags.value.askedOsNotifPerm) return
+    _onboardingFlags.value = _onboardingFlags.value.copy(askedOsNotifPerm = true)
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      repository.markAskedOsNotifPerm()
+    }
+  }
+
+  fun markAskedOsLocationPerm() {
+    if (_onboardingFlags.value.askedOsLocationPerm) return
+    _onboardingFlags.value = _onboardingFlags.value.copy(askedOsLocationPerm = true)
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      repository.markAskedOsLocationPerm()
     }
   }
 

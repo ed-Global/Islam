@@ -30,14 +30,12 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,20 +74,7 @@ fun BatteryGuideScreen(
     try {
       context.startActivity(appDetailsIntent)
     } catch (_: Exception) {
-      try {
-        context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-      } catch (_: Exception) {
-        launchError = "تعذر فتح إعدادات البطارية تلقائياً، افتح إعدادات الهاتف ثم التطبيقات ← أذكاري ← البطارية."
-      }
-    }
-  }
-
-  val openSystemBatteryList: () -> Unit = {
-    launchError = null
-    try {
-      context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-    } catch (_: Exception) {
-      openAppBatterySettings()
+      launchError = "تعذر فتح معلومات التطبيق تلقائياً، افتح إعدادات الهاتف ← التطبيقات ← أذكاري ← البطارية ← غير مقيّد."
     }
   }
 
@@ -137,7 +122,7 @@ fun BatteryGuideScreen(
               Spacer(modifier = Modifier.width(4.dp))
               Column(modifier = Modifier.weight(1f)) {
                 Text(
-                  text = "ضمان وصول الإشعارات في وقتها",
+                  text = "لضمان وصول الإشعارات",
                   style = MaterialTheme.typography.titleLarge,
                   color = Color.White,
                 )
@@ -244,8 +229,8 @@ fun BatteryGuideScreen(
 
             GuideStepItem(
               stepNumber = 1,
-              title = "افتح إعدادات التطبيق",
-              detail = "اضغط على زر \"فتح إعدادات البطارية للتطبيق\" بالأسفل للانتقال مباشرة إلى صفحة معلومات التطبيق.",
+              title = "افتح معلومات التطبيق",
+              detail = "اضغط على زر \"فتح معلومات التطبيق\" بالأسفل للانتقال مباشرة إلى صفحة معلومات التطبيق.",
             )
             GuideStepItem(
               stepNumber = 2,
@@ -292,28 +277,9 @@ fun BatteryGuideScreen(
               )
               Spacer(modifier = Modifier.width(8.dp))
               Text(
-                text = "فتح إعدادات البطارية للتطبيق",
+                text = "فتح معلومات التطبيق",
                 fontWeight = FontWeight.SemiBold,
               )
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            OutlinedButton(
-              onClick = openSystemBatteryList,
-              shape = RoundedCornerShape(14.dp),
-              modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("open_system_battery_list_button"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Settings,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-              )
-              Spacer(modifier = Modifier.width(8.dp))
-              Text("قائمة تحسين البطارية في النظام")
             }
 
             launchError?.let { msg ->

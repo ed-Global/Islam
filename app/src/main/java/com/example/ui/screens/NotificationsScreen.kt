@@ -163,8 +163,8 @@ fun NotificationsScreen(
           PermissionAlertBanner(
             icon = Icons.Rounded.NotificationsOff,
             title = "إذن الإشعارات غير مفعّل",
-            description = "لمنح التطبيق القدرة على تنبيهك بمواعيد الصلاة والأذكار في وقتها، يرجى السماح بإرسال الإشعارات.",
-            actionLabel = "إعادة المحاولة وتفعيل الإشعارات",
+            description = "لتصلك أذكار الصباح والمساء وتنبيهات الصلاة في وقتها.",
+            actionLabel = "تفعيل",
             onAction = onRequestNotificationPermission,
             testTag = "retry_notification_permission_button",
             modifier = Modifier.padding(horizontal = 16.dp),
@@ -172,13 +172,13 @@ fun NotificationsScreen(
         }
       }
 
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !canScheduleExactAlarms) {
+      if (Build.VERSION.SDK_INT in Build.VERSION_CODES.S..Build.VERSION_CODES.S_V2 && !canScheduleExactAlarms) {
         item(key = "exact_alarm_warning") {
           PermissionAlertBanner(
             icon = Icons.Rounded.Alarm,
             title = "إذن المنبهات الدقيقة غير مفعّل",
             description = "بدونه قد يؤخر النظام وصول تنبيهات الأذان والأذكار عدة دقائق. فعّل إذن التنبيهات الدقيقة لضبط المواعيد بالثانية.",
-            actionLabel = "تفعيل المنبهات الدقيقة",
+            actionLabel = "تفعيل",
             onAction = onRequestExactAlarmPermission,
             testTag = "retry_exact_alarm_permission_button",
             modifier = Modifier.padding(horizontal = 16.dp),

@@ -17,6 +17,7 @@ import com.example.model.DhikrFontChoice
 import com.example.model.DhikrItem
 import com.example.model.HapticStrength
 import com.example.model.NotificationSettings
+import com.example.model.OnboardingFlags
 import com.example.model.PrayerCalculationMethod
 import com.example.model.PrayerCountry
 import com.example.model.PrayerMadhab
@@ -86,6 +87,9 @@ class AdhkarRepository(private val context: Context) {
     val NOTIF_PROMPTED_PERMS = booleanPreferencesKey("notif_prompted_perms")
 
     val LAST_SEEN_VERSION_NAME = stringPreferencesKey("last_seen_version_name")
+    val HAS_SHOWN_WELCOME_ONBOARDING = booleanPreferencesKey("has_shown_welcome_onboarding")
+    val ASKED_OS_NOTIF_PERM = booleanPreferencesKey("asked_os_notif_perm")
+    val ASKED_OS_LOCATION_PERM = booleanPreferencesKey("asked_os_location_perm")
   }
 
   fun currentDateKey(): String {
@@ -231,6 +235,17 @@ class AdhkarRepository(private val context: Context) {
       prefs[Keys.LAST_SEEN_VERSION_NAME]
     }.distinctUntilChanged()
 
+  val onboardingFlagsFlow: Flow<OnboardingFlags> =
+    context.azkarDataStore.data.map { prefs ->
+      val legacyCompleted = (prefs[Keys.PRAYER_PROMPTED_LOCATION] == true) &&
+        (prefs[Keys.NOTIF_PROMPTED_PERMS] == true)
+      OnboardingFlags(
+        hasShownWelcome = prefs[Keys.HAS_SHOWN_WELCOME_ONBOARDING] ?: legacyCompleted,
+        askedOsNotifPerm = prefs[Keys.ASKED_OS_NOTIF_PERM] ?: false,
+        askedOsLocationPerm = prefs[Keys.ASKED_OS_LOCATION_PERM] ?: false,
+      )
+    }.distinctUntilChanged()
+
   suspend fun saveSettings(updated: AppSettings) {
     context.azkarDataStore.edit { prefs ->
       prefs[Keys.THEME_ID] = updated.themeId.id
@@ -319,6 +334,26 @@ class AdhkarRepository(private val context: Context) {
   suspend fun saveLastSeenVersionName(versionName: String) {
     context.azkarDataStore.edit { prefs ->
       prefs[Keys.LAST_SEEN_VERSION_NAME] = versionName
+    }
+  }
+
+  suspend fun markWelcomeOnboardingShown() {
+    context.azkarDataStore.edit { prefs ->
+      prefs[Keys.HAS_SHOWN_WELCOME_ONBOARDING] = true
+      prefs[Keys.PRAYER_PROMPTED_LOCATION] = true
+      prefs[Keys.NOTIF_PROMPTED_PERMS] = true
+    }
+  }
+
+  suspend fun markAskedOsNotifPerm() {
+    context.azkarDataStore.edit { prefs ->
+      prefs[Keys.ASKED_OS_NOTIF_PERM] = true
+    }
+  }
+
+  suspend fun markAskedOsLocationPerm() {
+    context.azkarDataStore.edit { prefs ->
+      prefs[Keys.ASKED_OS_LOCATION_PERM] = true
     }
   }
 

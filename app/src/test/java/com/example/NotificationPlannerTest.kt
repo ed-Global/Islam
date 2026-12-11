@@ -11,6 +11,7 @@ import com.example.util.NotificationPlanner
 import com.example.util.UmmAlQuraCalendarHelper
 import java.util.Calendar
 import java.util.TimeZone
+import com.example.notifications.NotificationScheduler
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -211,5 +212,47 @@ class NotificationPlannerTest {
     assertTrue(specs.all { it.type == NotificationType.ADHAN || it.type == NotificationType.EVENING_ADHKAR })
     assertEquals(35, specs.count { it.type == NotificationType.ADHAN })
     assertEquals(7, specs.count { it.type == NotificationType.EVENING_ADHKAR })
+  }
+
+  @Test
+  fun schedulingUsesExactWhenPermittedAndFallsBackWithoutCrashWhenUnavailable() {
+    val targetMillis = 1_800_000_000_000L
+
+    // Case 1: exact alarm permitted -> calls scheduleExact only
+    var exactCalled = 0
+    var fallbackCalled = 0
+    val exactResult = NotificationScheduler.scheduleAlarmWithExactCheck(
+      triggerAtMillis = targetMillis,
+      canScheduleExact = { true },
+      scheduleExact = { exactCalled++ },
+      scheduleFallback = { fallbackCalled++ },
+    )
+    assertTrue(exactResult)
+    assertEquals(1, exactCalled)
+    assertEquals(0, fallbackCalled)
+
+    // Case 2: exact alarm unavailable -> calls scheduleFallback without exception
+    exactCalled = 0
+    fallbackCalled = 0
+    val fallbackResult = NotificationScheduler.scheduleAlarmWithExactCheck(
+      triggerAtMillis = targetMillis,
+      canScheduleExact = { false },
+      scheduleExact = { exactCalled++ },
+      scheduleFallback = { fallbackCalled++ },
+    )
+    assertFalse(fallbackResult)
+    assertEquals(0, exactCalled)
+    assertEquals(1, fallbackCalled)
+
+    // Case 3: SecurityException thrown on exact attempt -> falls back cleanly without crash
+    fallbackCalled = 0
+    val securityFallbackResult = NotificationScheduler.scheduleAlarmWithExactCheck(
+      triggerAtMillis = targetMillis,
+      canScheduleExact = { true },
+      scheduleExact = { throw SecurityException("Exact alarm revoked") },
+      scheduleFallback = { fallbackCalled++ },
+    )
+    assertFalse(securityFallbackResult)
+    assertEquals(1, fallbackCalled)
   }
 }

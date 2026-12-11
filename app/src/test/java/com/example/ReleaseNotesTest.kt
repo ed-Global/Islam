@@ -1,7 +1,9 @@
 package com.example
 
 import com.example.model.AppLinks
+import com.example.model.OnboardingFlags
 import com.example.model.WhatsNewReleases
+import com.example.viewmodel.shouldShowWelcomeOnboarding
 import com.example.viewmodel.shouldShowWhatsNewForVersion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,5 +31,26 @@ class ReleaseNotesTest {
     assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.1", currentVersion = "2.1.2"))
     assertFalse(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.2", currentVersion = "2.1.2"))
     assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.2", currentVersion = "2.2.0"))
+  }
+
+  @Test
+  fun welcomeOnboardingShowsOnlyOnceEverEvenWhenPermissionsDenied() {
+    val firstLaunchFlags = OnboardingFlags()
+    assertFalse(firstLaunchFlags.hasShownWelcome)
+    assertTrue(shouldShowWelcomeOnboarding(firstLaunchFlags.hasShownWelcome))
+
+    val afterWelcomeDismissedOrDenied = firstLaunchFlags.copy(
+      hasShownWelcome = true,
+      askedOsNotifPerm = false,
+      askedOsLocationPerm = false,
+    )
+    assertFalse(shouldShowWelcomeOnboarding(afterWelcomeDismissedOrDenied.hasShownWelcome))
+
+    val afterWelcomeAccepted = firstLaunchFlags.copy(
+      hasShownWelcome = true,
+      askedOsNotifPerm = true,
+      askedOsLocationPerm = true,
+    )
+    assertFalse(shouldShowWelcomeOnboarding(afterWelcomeAccepted.hasShownWelcome))
   }
 }

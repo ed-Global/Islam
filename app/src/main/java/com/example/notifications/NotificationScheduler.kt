@@ -4,7 +4,6 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import androidx.core.app.AlarmManagerCompat
 import com.example.model.NotificationSettings
 import com.example.model.PrayerSettings
 import com.example.model.ScheduledNotificationSpec
@@ -38,9 +37,8 @@ object NotificationScheduler {
       nowMillis = nowMillis,
     )
 
-    val canExact = AzkarNotificationManager.canScheduleExactAlarms(context)
     for (spec in specs) {
-      scheduleSingle(context, alarmManager, spec, canExact)
+      scheduleSingle(context, alarmManager, spec)
     }
   }
 
@@ -61,7 +59,6 @@ object NotificationScheduler {
     context: Context,
     alarmManager: AlarmManager,
     spec: ScheduledNotificationSpec,
-    useExact: Boolean,
   ) {
     val intent = Intent(context, AzkarAlarmReceiver::class.java).apply {
       putExtra(EXTRA_TYPE_ID, spec.type.id)
@@ -81,36 +78,50 @@ object NotificationScheduler {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    try {
-      if (useExact) {
-        AlarmManagerCompat.setExactAndAllowWhileIdle(
-          alarmManager,
+    scheduleAlarmWithExactCheck(
+      triggerAtMillis = spec.triggerAtMillis,
+      canScheduleExact = { AzkarNotificationManager.canScheduleExactAlarms(context) },
+      scheduleExact = { triggerAt ->
+        alarmManager.setExactAndAllowWhileIdle(
           AlarmManager.RTC_WAKEUP,
-          spec.triggerAtMillis,
+          triggerAt,
           pendingIntent,
         )
+      },
+      scheduleFallback = { triggerAt ->
+        alarmManager.setAndAllowWhileIdle(
+          AlarmManager.RTC_WAKEUP,
+          triggerAt,
+          pendingIntent,
+        )
+      },
+    )
+  }
+
+  internal fun scheduleAlarmWithExactCheck(
+    triggerAtMillis: Long,
+    canScheduleExact: () -> Boolean,
+    scheduleExact: (Long) -> Unit,
+    scheduleFallback: (Long) -> Unit,
+  ): Boolean {
+    return try {
+      if (canScheduleExact()) {
+        scheduleExact(triggerAtMillis)
+        true
       } else {
-        AlarmManagerCompat.setAndAllowWhileIdle(
-          alarmManager,
-          AlarmManager.RTC_WAKEUP,
-          spec.triggerAtMillis,
-          pendingIntent,
-        )
+        scheduleFallback(triggerAtMillis)
+        false
       }
     } catch (_: SecurityException) {
-      // Fallback to inexact idle-allowed alarm if exact permission revoked concurrently
       try {
-        AlarmManagerCompat.setAndAllowWhileIdle(
-          alarmManager,
-          AlarmManager.RTC_WAKEUP,
-          spec.triggerAtMillis,
-          pendingIntent,
-        )
+        scheduleFallback(triggerAtMillis)
       } catch (_: Exception) {
         // Never crash if alarm slots are unavailable
       }
+      false
     } catch (_: Exception) {
       // Guard against OEM alarm restrictions
+      false
     }
   }
 }

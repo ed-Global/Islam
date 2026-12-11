@@ -138,3 +138,10 @@ data class ScheduledNotificationSpec(
   val targetTab: String,
   val targetCategoryId: String?,
 )
+
+@Immutable
+data class OnboardingFlags(
+  val hasShownWelcome: Boolean = false,
+  val askedOsNotifPerm: Boolean = false,
+  val askedOsLocationPerm: Boolean = false,
+)

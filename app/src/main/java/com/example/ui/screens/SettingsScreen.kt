@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -114,8 +115,10 @@ fun SettingsScreen(
   prayerSettings: PrayerSettings,
   notificationSettings: NotificationSettings,
   hasNotificationPermission: Boolean,
-  canScheduleExactAlarms: Boolean,
+  hasLocationPermission: Boolean,
   onOpenNotifications: () -> Unit,
+  onRequestNotificationPermission: () -> Unit,
+  onRequestLocationPermission: () -> Unit,
   onOpenWhatsNew: () -> Unit,
   onSelectTheme: (AppThemeId) -> Unit,
   onSelectMode: (ThemeMode) -> Unit,
@@ -753,6 +756,16 @@ fun SettingsScreen(
           icon = Icons.Rounded.Schedule,
           modifier = sectionModifier,
         ) {
+          if (!hasLocationPermission) {
+            SettingsPermissionEnableCard(
+              title = "إذن الموقع التقريبي غير مفعّل",
+              description = "لحساب مواقيت الصلاة بدقة حسب مكانك، ولا يغادر موقعك جهازك.",
+              onEnable = onRequestLocationPermission,
+              testTag = "settings_enable_location_button",
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+          }
+
           Text(
             text = "الدولة والموقع",
             style = MaterialTheme.typography.labelLarge,
@@ -902,7 +915,7 @@ fun SettingsScreen(
       val enabledNotificationCount = NotificationType.entries.count {
         notificationSettings.isEnabled(it)
       }
-      val needsNotificationAttention = !hasNotificationPermission || !canScheduleExactAlarms
+      val needsNotificationAttention = !hasNotificationPermission
 
       val notificationsSection: @Composable (Modifier) -> Unit = { sectionModifier ->
         SettingsSectionCard(
@@ -910,6 +923,16 @@ fun SettingsScreen(
           icon = Icons.Rounded.NotificationsActive,
           modifier = sectionModifier,
         ) {
+          if (!hasNotificationPermission) {
+            SettingsPermissionEnableCard(
+              title = "إذن الإشعارات غير مفعّل",
+              description = "لتصلك أذكار الصباح والمساء وتنبيهات الصلاة في وقتها.",
+              onEnable = onRequestNotificationPermission,
+              testTag = "settings_enable_notifications_button",
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+          }
+
           Surface(
             onClick = onOpenNotifications,
             shape = RoundedCornerShape(14.dp),
@@ -949,7 +972,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                   text = if (needsNotificationAttention) {
-                    "تنبيه: يوجد إذن مطلوب لوصول الإشعارات في وقتها"
+                    "تنبيه: فعّل إذن الإشعارات ليصلك الأذان والأذكار في وقتها"
                   } else {
                     "مفعّل $enabledNotificationCount من ${NotificationType.entries.size} • تلقائية حسب مواقيت الصلاة"
                   },
@@ -970,6 +993,62 @@ fun SettingsScreen(
                   MaterialTheme.colorScheme.primary
                 },
               )
+            }
+          }
+
+          Spacer(modifier = Modifier.height(12.dp))
+
+          var appDetailsError by remember { mutableStateOf(false) }
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                text = "لضمان وصول الإشعارات",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = "افتح معلومات التطبيق ← البطارية ← اختر «غير مقيّد» لضمان وصول تنبيهات الأذان والأذكار في موعدها دون تأخير من النظام.",
+                style = MaterialTheme.typography.bodySmall,
+                color = LocalAzkarColors.current.mutedText,
+              )
+              OutlinedButton(
+                onClick = {
+                  val appInfoIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                  }
+                  try {
+                    context.startActivity(appInfoIntent)
+                    appDetailsError = false
+                  } catch (_: Exception) {
+                    appDetailsError = true
+                  }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(48.dp)
+                  .testTag("settings_battery_app_info_button"),
+              ) {
+                Text("فتح معلومات التطبيق")
+              }
+              if (appDetailsError) {
+                Text(
+                  text = "تعذر فتح معلومات التطبيق، افتح إعدادات الهاتف ← التطبيقات ← أذكاري ← البطارية ← غير مقيّد.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.error,
+                )
+              }
             }
           }
         }
@@ -1353,5 +1432,49 @@ private fun InfoLine(label: String, value: String) {
       textAlign = TextAlign.End,
       modifier = Modifier.weight(1f),
     )
+  }
+}
+
+@Composable
+private fun SettingsPermissionEnableCard(
+  title: String,
+  description: String,
+  onEnable: () -> Unit,
+  testTag: String,
+) {
+  Surface(
+    shape = RoundedCornerShape(14.dp),
+    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Text(
+        text = title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onErrorContainer,
+      )
+      Text(
+        text = description,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onErrorContainer,
+      )
+      Button(
+        onClick = onEnable,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+          .fillMaxWidth()
+          .height(48.dp)
+          .testTag(testTag),
+      ) {
+        Text("تفعيل")
+      }
+    }
   }
 }

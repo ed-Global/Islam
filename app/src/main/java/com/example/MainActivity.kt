@@ -90,6 +90,7 @@ import com.example.ui.screens.WhatsNewDialog
 import com.example.ui.theme.AzkariTheme
 import com.example.util.LocationHelper
 import com.example.viewmodel.AdhkarViewModel
+import com.example.viewmodel.shouldShowWelcomeOnboarding
 import kotlinx.coroutines.launch
 
 private enum class SettingsSubScreen {
@@ -161,6 +162,8 @@ class MainActivity : ComponentActivity() {
       val mushafReadingPosition by viewModel.mushafReadingPosition.collectAsStateWithLifecycle()
       val mushafBookmarks by viewModel.mushafBookmarks.collectAsStateWithLifecycle()
       val showWhatsNew by viewModel.showWhatsNew.collectAsStateWithLifecycle()
+      val onboardingFlags by viewModel.onboardingFlags.collectAsStateWithLifecycle()
+      val onboardingFlagsLoaded by viewModel.onboardingFlagsLoaded.collectAsStateWithLifecycle()
 
       val snackbarHostState = remember { SnackbarHostState() }
       val scope = rememberCoroutineScope()
@@ -171,14 +174,29 @@ class MainActivity : ComponentActivity() {
       var hasNotifPermission by remember {
         mutableStateOf(AzkarNotificationManager.hasNotificationPermission(context))
       }
+      var hasLocationPermission by remember {
+        mutableStateOf(LocationHelper.hasLocationPermission(context))
+      }
       var canExactAlarms by remember {
         mutableStateOf(AzkarNotificationManager.canScheduleExactAlarms(context))
       }
       var isBatteryUnrestricted by remember {
         mutableStateOf(AzkarNotificationManager.isIgnoringBatteryOptimizations(context))
       }
-      var notifOnboardingStep by rememberSaveable { mutableIntStateOf(0) }
-      var notifPermRequestedOnce by rememberSaveable { mutableStateOf(false) }
+      // Welcome dialog step (once ever): 0 = hidden, 1 = POST_NOTIFICATIONS (13+), 2 = ACCESS_COARSE_LOCATION
+      var activeWelcomeStep by rememberSaveable { mutableIntStateOf(0) }
+      var welcomeStartedThisSession by rememberSaveable { mutableStateOf(false) }
+
+      val openAppDetailsSettings: () -> Unit = {
+        try {
+          startActivity(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+              data = Uri.fromParts("package", context.packageName, null)
+            },
+          )
+        } catch (_: Exception) {
+        }
+      }
 
       val openExactAlarmSettings: () -> Unit = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -188,14 +206,7 @@ class MainActivity : ComponentActivity() {
           try {
             startActivity(alarmIntent)
           } catch (_: Exception) {
-            try {
-              startActivity(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                  data = Uri.fromParts("package", context.packageName, null)
-                },
-              )
-            } catch (_: Exception) {
-            }
+            openAppDetailsSettings()
           }
         }
       }
@@ -216,21 +227,34 @@ class MainActivity : ComponentActivity() {
         }
       }
 
+      val welcomeNotificationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+      ) { granted ->
+        hasNotifPermission = granted || AzkarNotificationManager.hasNotificationPermission(context)
+        if (hasNotifPermission) {
+          viewModel.rescheduleNotifications()
+        }
+        activeWelcomeStep = if (!hasLocationPermission) 2 else 0
+      }
+
+      val welcomeLocationPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+      ) { granted ->
+        hasLocationPermission = granted || LocationHelper.hasLocationPermission(context)
+        if (hasLocationPermission) {
+          viewModel.refreshGpsLocation()
+        } else {
+          viewModel.onLocationPermissionDenied()
+        }
+        activeWelcomeStep = 0
+      }
+
       val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
       ) { granted ->
         hasNotifPermission = granted || AzkarNotificationManager.hasNotificationPermission(context)
-        notifPermRequestedOnce = true
-        if (granted) {
+        if (hasNotifPermission) {
           viewModel.rescheduleNotifications()
-        }
-        if (!notificationSettings.hasPromptedNotificationPermissions) {
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !AzkarNotificationManager.canScheduleExactAlarms(context)) {
-            notifOnboardingStep = 2
-          } else {
-            notifOnboardingStep = 0
-            viewModel.markNotificationPermissionsPrompted()
-          }
         }
       }
 
@@ -240,9 +264,10 @@ class MainActivity : ComponentActivity() {
             this@MainActivity,
             Manifest.permission.POST_NOTIFICATIONS,
           )
-          if (notifPermRequestedOnce && !canShowRationale) {
+          if (onboardingFlags.askedOsNotifPerm && !canShowRationale) {
             openAppNotificationSettings()
           } else {
+            viewModel.markAskedOsNotifPerm()
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
           }
         } else {
@@ -251,11 +276,10 @@ class MainActivity : ComponentActivity() {
       }
 
       val locationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions(),
-      ) { permissions ->
-        val granted = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
-          permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
-        if (granted) {
+        contract = ActivityResultContracts.RequestPermission(),
+      ) { granted ->
+        hasLocationPermission = granted || LocationHelper.hasLocationPermission(context)
+        if (hasLocationPermission) {
           viewModel.refreshGpsLocation()
         } else {
           viewModel.onLocationPermissionDenied()
@@ -264,19 +288,24 @@ class MainActivity : ComponentActivity() {
 
       val requestGpsWithPermission: (Boolean) -> Unit = { forceEnableGps ->
         if (LocationHelper.hasLocationPermission(context)) {
+          hasLocationPermission = true
           if (forceEnableGps) {
             viewModel.enableGpsAndRefresh()
           } else {
             viewModel.refreshGpsLocation()
           }
         } else {
-          viewModel.markLocationPermissionPrompted()
-          locationPermissionLauncher.launch(
-            arrayOf(
-              Manifest.permission.ACCESS_COARSE_LOCATION,
-              Manifest.permission.ACCESS_FINE_LOCATION,
-            ),
+          val canShowRationale = ActivityCompat.shouldShowRequestPermissionRationale(
+            this@MainActivity,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
           )
+          if (onboardingFlags.askedOsLocationPerm && !canShowRationale) {
+            openAppDetailsSettings()
+          } else {
+            viewModel.markLocationPermissionPrompted()
+            viewModel.markAskedOsLocationPerm()
+            locationPermissionLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+          }
         }
       }
 
@@ -326,25 +355,21 @@ class MainActivity : ComponentActivity() {
         }
       }
 
-      // Auto-complete notification onboarding silently if OS version requires no runtime prompt
-      LaunchedEffect(
-        prayerSettingsLoaded,
-        notificationSettingsLoaded,
-        prayerSettings.hasPromptedLocationPermission,
-        notificationSettings.hasPromptedNotificationPermissions,
-        hasNotifPermission,
-        canExactAlarms,
-      ) {
+      LaunchedEffect(onboardingFlagsLoaded) {
         if (
-          prayerSettingsLoaded &&
-          notificationSettingsLoaded &&
-          prayerSettings.hasPromptedLocationPermission &&
-          !notificationSettings.hasPromptedNotificationPermissions
+          onboardingFlagsLoaded &&
+          !welcomeStartedThisSession &&
+          shouldShowWelcomeOnboarding(onboardingFlags.hasShownWelcome)
         ) {
-          val needsPostNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission
-          val needsExactAlarm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !canExactAlarms
-          if (!needsPostNotif && !needsExactAlarm) {
-            viewModel.markNotificationPermissionsPrompted()
+          welcomeStartedThisSession = true
+          // Persist immediately so the welcome screen never shows again even if dismissed or killed
+          viewModel.markWelcomeOnboardingShown()
+          val needsNotifStep =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission
+          activeWelcomeStep = when {
+            needsNotifStep -> 1
+            !hasLocationPermission -> 2
+            else -> 0
           }
         }
       }
@@ -360,6 +385,7 @@ class MainActivity : ComponentActivity() {
 
       LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         hasNotifPermission = AzkarNotificationManager.hasNotificationPermission(context)
+        hasLocationPermission = LocationHelper.hasLocationPermission(context)
         canExactAlarms = AzkarNotificationManager.canScheduleExactAlarms(context)
         isBatteryUnrestricted = AzkarNotificationManager.isIgnoringBatteryOptimizations(context)
         viewModel.refreshDateIfNeeded()
@@ -370,151 +396,75 @@ class MainActivity : ComponentActivity() {
       }
 
       AzkariTheme(settings = settings) {
-        if (prayerSettingsLoaded && !prayerSettings.hasPromptedLocationPermission) {
+        if (activeWelcomeStep == 1 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
           AlertDialog(
-            onDismissRequest = { viewModel.onLocationPermissionDenied() },
-            title = { Text("تحديد الموقع لمواقيت الصلاة") },
-            text = {
-              Text(
-                "يحتاج التطبيق إلى إذن الموقع التقريبي لتحديد بلدك وأقرب مدينة وحساب مواقيت الصلاة تلقائياً بدون إنترنت. يمكنك أيضاً اختيار مدينتك يدوياً في أي وقت.",
-              )
+            onDismissRequest = {
+              activeWelcomeStep = if (!hasLocationPermission) 2 else 0
             },
+            title = { Text("تنبيهات الصلاة والأذكار") },
+            text = { Text("لتصلك أذكار الصباح والمساء وتنبيهات الصلاة") },
             confirmButton = {
               Button(
                 onClick = {
-                  viewModel.markLocationPermissionPrompted()
-                  locationPermissionLauncher.launch(
-                    arrayOf(
-                      Manifest.permission.ACCESS_COARSE_LOCATION,
-                      Manifest.permission.ACCESS_FINE_LOCATION,
-                    ),
-                  )
+                  viewModel.markAskedOsNotifPerm()
+                  welcomeNotificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 },
-                modifier = Modifier.testTag("allow_location_dialog_button"),
+                modifier = Modifier.testTag("allow_notifications_dialog_button"),
               ) {
-                Text("السماح بالموقع")
+                Text("السماح")
               }
             },
             dismissButton = {
               TextButton(
-                onClick = { viewModel.onLocationPermissionDenied() },
-                modifier = Modifier.testTag("skip_location_dialog_button"),
+                onClick = {
+                  activeWelcomeStep = if (!hasLocationPermission) 2 else 0
+                },
+                modifier = Modifier.testTag("skip_notifications_dialog_button"),
               ) {
-                Text("اختيار المدينة يدوياً")
+                Text("لاحقًا")
               }
             },
           )
-        } else if (
-          prayerSettingsLoaded &&
-          notificationSettingsLoaded &&
-          prayerSettings.hasPromptedLocationPermission &&
-          !notificationSettings.hasPromptedNotificationPermissions
-        ) {
-          val needsPostNotif =
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission
-          val needsExactAlarm =
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !canExactAlarms
-
-          if (notifOnboardingStep == 0 && needsPostNotif) {
-            AlertDialog(
-              onDismissRequest = {
-                if (needsExactAlarm) {
-                  notifOnboardingStep = 2
-                } else {
-                  viewModel.markNotificationPermissionsPrompted()
-                }
-              },
-              title = { Text("تنبيهات الصلاة والأذكار") },
-              text = {
-                Text(
-                  "يرسل التطبيق إشعارات محلية تلقائية بدون إنترنت لتذكيرك بالصلوات قبل الأذان وعند الأذان وأذكار الصباح والمساء والنوم وصيام الأيام الفاضلة. هل تسمح بإرسال الإشعارات؟",
-                )
-              },
-              confirmButton = {
-                Button(
-                  onClick = {
-                    notifOnboardingStep = 1
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                  },
-                  modifier = Modifier.testTag("allow_notifications_dialog_button"),
-                ) {
-                  Text("السماح بالإشعارات")
-                }
-              },
-              dismissButton = {
-                TextButton(
-                  onClick = {
-                    if (needsExactAlarm) {
-                      notifOnboardingStep = 2
-                    } else {
-                      viewModel.markNotificationPermissionsPrompted()
-                    }
-                  },
-                  modifier = Modifier.testTag("skip_notifications_dialog_button"),
-                ) {
-                  Text("لاحقاً")
-                }
-              },
-            )
-          } else if ((notifOnboardingStep == 2 || !needsPostNotif) && notifOnboardingStep != 1 && needsExactAlarm) {
-            AlertDialog(
-              onDismissRequest = {
-                notifOnboardingStep = 0
-                viewModel.markNotificationPermissionsPrompted()
-                viewModel.rescheduleNotifications()
-              },
-              title = { Text("دقة مواعيد الأذان والمنبهات") },
-              text = {
-                Text(
-                  "يتطلب نظام أندرويد السماح بإذن «المنبهات والتذكيرات» لكي تصل إشعارات الأذان والأذكار في وقتها الدقيق دون تأخير من النظام. يمكنك منحه الآن من الصفحة التالية.",
-                )
-              },
-              confirmButton = {
-                Button(
-                  onClick = {
-                    notifOnboardingStep = 0
-                    viewModel.markNotificationPermissionsPrompted()
-                    viewModel.rescheduleNotifications()
-                    openExactAlarmSettings()
-                  },
-                  modifier = Modifier.testTag("allow_exact_alarm_dialog_button"),
-                ) {
-                  Text("فتح إعداد المنبهات")
-                }
-              },
-              dismissButton = {
-                TextButton(
-                  onClick = {
-                    notifOnboardingStep = 0
-                    viewModel.markNotificationPermissionsPrompted()
-                    viewModel.rescheduleNotifications()
-                  },
-                  modifier = Modifier.testTag("skip_exact_alarm_dialog_button"),
-                ) {
-                  Text("لاحقاً")
-                }
-              },
-            )
-          }
+        } else if (activeWelcomeStep == 2) {
+          AlertDialog(
+            onDismissRequest = {
+              viewModel.onLocationPermissionDenied()
+              activeWelcomeStep = 0
+            },
+            title = { Text("تحديد الموقع التقريبي") },
+            text = { Text("لحساب مواقيت الصلاة بدقة حسب مكانك، ولا يغادر موقعك جهازك") },
+            confirmButton = {
+              Button(
+                onClick = {
+                  viewModel.markLocationPermissionPrompted()
+                  viewModel.markAskedOsLocationPerm()
+                  welcomeLocationPermLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                },
+                modifier = Modifier.testTag("allow_location_dialog_button"),
+              ) {
+                Text("السماح")
+              }
+            },
+            dismissButton = {
+              TextButton(
+                onClick = {
+                  viewModel.onLocationPermissionDenied()
+                  activeWelcomeStep = 0
+                },
+                modifier = Modifier.testTag("skip_location_dialog_button"),
+              ) {
+                Text("لاحقًا")
+              }
+            },
+          )
         }
 
-        val needsPostNotifForWhatsNew =
-          Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission
-        val needsExactAlarmForWhatsNew =
-          Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !canExactAlarms
-        val isLocationOnboardingActive =
-          prayerSettingsLoaded && !prayerSettings.hasPromptedLocationPermission
-        val isNotifOnboardingActive =
-          prayerSettingsLoaded &&
-            notificationSettingsLoaded &&
-            prayerSettings.hasPromptedLocationPermission &&
-            !notificationSettings.hasPromptedNotificationPermissions &&
-            ((notifOnboardingStep == 0 && needsPostNotifForWhatsNew) ||
-              ((notifOnboardingStep == 2 || !needsPostNotifForWhatsNew) &&
-                notifOnboardingStep != 1 &&
-                needsExactAlarmForWhatsNew))
-
-        if (showWhatsNew && !isLocationOnboardingActive && !isNotifOnboardingActive) {
+        if (
+          showWhatsNew &&
+          onboardingFlagsLoaded &&
+          activeWelcomeStep == 0 &&
+          !shouldShowWelcomeOnboarding(onboardingFlags.hasShownWelcome)
+        ) {
           WhatsNewDialog(onDismiss = viewModel::dismissWhatsNew)
         }
 
@@ -654,8 +604,10 @@ class MainActivity : ComponentActivity() {
                   prayerSettings = prayerSettings,
                   notificationSettings = notificationSettings,
                   hasNotificationPermission = hasNotifPermission,
-                  canScheduleExactAlarms = canExactAlarms,
+                  hasLocationPermission = hasLocationPermission,
                   onOpenNotifications = { settingsSubScreen = SettingsSubScreen.NOTIFICATIONS },
+                  onRequestNotificationPermission = requestNotificationPermissionOrOpenSettings,
+                  onRequestLocationPermission = { requestGpsWithPermission(true) },
                   onOpenWhatsNew = viewModel::openWhatsNew,
                   onSelectTheme = viewModel::setThemeId,
                   onSelectMode = viewModel::setThemeMode,
