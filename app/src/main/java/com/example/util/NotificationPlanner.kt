@@ -72,7 +72,7 @@ object NotificationPlanner {
                 triggerAtMillis = triggerAt,
                 type = NotificationType.PRE_PRAYER,
                 title = "اقترب أذان ${prayerId.labelAr}",
-                body = "باقي 10 دقايق على أذان ${prayerId.labelAr}",
+                body = "باقي 10 دقائق على أذان ${prayerId.labelAr}",
                 targetTab = "PRAYER_TIMES",
                 targetCategoryId = null,
               ),

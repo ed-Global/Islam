@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.core.net.toUri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1154,7 +1155,7 @@ fun SettingsScreen(
             onClick = {
               val telegramIntent = Intent(
                 Intent.ACTION_VIEW,
-                Uri.parse(AppLinks.DEVELOPER_TELEGRAM_URL),
+                AppLinks.DEVELOPER_TELEGRAM_URL.toUri(),
               )
               try {
                 context.startActivity(telegramIntent)

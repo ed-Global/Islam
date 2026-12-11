@@ -1,6 +1,7 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.os.Build
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -80,17 +81,107 @@ fun normalizeArabicForSearch(input: String): String {
     .trim()
 }
 
+enum class WelcomeStep {
+  NONE,
+  LOCATION_CHOICE,
+  CITY_PICKER,
+  NOTIFICATIONS,
+}
+
 fun shouldShowWhatsNewForVersion(lastSeenVersion: String?, currentVersion: String): Boolean {
   return currentVersion.isNotBlank() && lastSeenVersion != currentVersion
 }
 
-fun shouldShowWelcomeOnboarding(hasShownWelcome: Boolean): Boolean = !hasShownWelcome
+fun isLocationConfigured(
+  prayerSettings: PrayerSettings,
+  hasLocationPermission: Boolean,
+): Boolean {
+  val gpsReady = prayerSettings.useGpsLocation &&
+    (prayerSettings.hasGpsCoordinates || hasLocationPermission)
+  val manualReady = !prayerSettings.useGpsLocation &&
+    prayerSettings.selectedCityId.isNotBlank()
+  return gpsReady || manualReady
+}
+
+fun shouldShowWelcomeOnboarding(
+  hasShownWelcome: Boolean,
+  storedInstallTimeMillis: Long,
+  currentInstallTimeMillis: Long,
+  hasNotificationPermission: Boolean,
+  hasLocationPermission: Boolean,
+  isLocationConfigured: Boolean,
+): Boolean {
+  val shownForCurrentInstall =
+    hasShownWelcome &&
+      storedInstallTimeMillis > 0L &&
+      storedInstallTimeMillis == currentInstallTimeMillis
+  if (shownForCurrentInstall) return false
+
+  val allGrantedAndLocationReady =
+    hasNotificationPermission && hasLocationPermission && isLocationConfigured
+  return !allGrantedAndLocationReady
+}
+
+fun resolveInitialWelcomeStep(
+  hasLocationPermission: Boolean,
+  sdkInt: Int,
+  hasNotificationPermission: Boolean,
+): WelcomeStep {
+  if (!hasLocationPermission) {
+    return WelcomeStep.LOCATION_CHOICE
+  }
+  return welcomeStepAfterLocationResolved(
+    sdkInt = sdkInt,
+    hasNotificationPermission = hasNotificationPermission,
+  )
+}
+
+fun welcomeStepAfterLocationPermissionResult(
+  granted: Boolean,
+  sdkInt: Int,
+  hasNotificationPermission: Boolean,
+): WelcomeStep {
+  if (!granted) return WelcomeStep.CITY_PICKER
+  return welcomeStepAfterLocationResolved(
+    sdkInt = sdkInt,
+    hasNotificationPermission = hasNotificationPermission,
+  )
+}
+
+fun welcomeStepAfterLocationResolved(
+  sdkInt: Int,
+  hasNotificationPermission: Boolean,
+): WelcomeStep {
+  val needsNotifPrompt = sdkInt >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission
+  return if (needsNotifPrompt) WelcomeStep.NOTIFICATIONS else WelcomeStep.NONE
+}
+
+fun selectCityForPrayerSettings(
+  current: PrayerSettings,
+  cityId: String,
+): PrayerSettings {
+  val city = findPrayerCity(cityId)
+  val countryChanged = city.country != current.selectedCountry
+  return current.copy(
+    selectedCountry = city.country,
+    selectedCityId = city.id,
+    calculationMethod = if (countryChanged || !current.isMethodManuallyOverridden) {
+      city.country.defaultMethod
+    } else {
+      current.calculationMethod
+    },
+    isMethodManuallyOverridden = if (countryChanged) false else current.isMethodManuallyOverridden,
+    useGpsLocation = false,
+    hasPromptedLocationPermission = true,
+  )
+}
 
 class AdhkarViewModel(application: Application) : AndroidViewModel(application) {
 
   private val repository = AdhkarRepository(application)
   private val mushafRepository = MushafRepository(application)
   private val feedback = FeedbackHelper(application)
+  val currentInstallTimeMillis: Long = repository.getPackageFirstInstallTimeMillis()
 
   private val _categories = MutableStateFlow<List<AdhkarCategory>>(emptyList())
   val categories: StateFlow<List<AdhkarCategory>> = _categories.asStateFlow()
@@ -191,6 +282,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private var saveNotificationSettingsJob: Job? = null
   private var saveReadingPosJob: Job? = null
   private var openSurahJob: Job? = null
+  private var openPageJob: Job? = null
   private var rescheduleJob: Job? = null
   private var gpsRefreshJob: Job? = null
 
@@ -411,17 +503,41 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     val notifSnapshot = _notificationSettings.value
     rescheduleJob?.cancel()
     rescheduleJob = viewModelScope.launch(Dispatchers.Default) {
+      val now = System.currentTimeMillis()
       NotificationScheduler.rescheduleAll(
         context = getApplication(),
         prayerSettings = prayerSnapshot,
         notificationSettings = notifSnapshot,
+        nowMillis = now,
       )
+      repository.markScheduledState(now, currentInstallTimeMillis)
     }
   }
 
   fun toggleNotificationType(type: NotificationType, enabled: Boolean) {
     _notificationSettings.value = _notificationSettings.value.withEnabled(type, enabled)
     scheduleSaveNotificationSettings()
+    rescheduleNotifications()
+  }
+
+  fun enableAllDefaultNotifications() {
+    val allEnabled = _notificationSettings.value.copy(
+      prePrayerEnabled = true,
+      adhanEnabled = true,
+      afterPrayerEnabled = true,
+      morningAdhkarEnabled = true,
+      eveningAdhkarEnabled = true,
+      sleepAdhkarEnabled = true,
+      fridayKahfEnabled = true,
+      fastingEnabled = true,
+      hasPromptedNotificationPermissions = true,
+    )
+    _notificationSettings.value = allEnabled
+    saveNotificationSettingsJob?.cancel()
+    hasDirtyNotificationSettings = false
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      repository.saveNotificationSettings(allEnabled)
+    }
     rescheduleNotifications()
   }
 
@@ -450,8 +566,15 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun markWelcomeOnboardingShown() {
-    if (_onboardingFlags.value.hasShownWelcome) return
-    _onboardingFlags.value = _onboardingFlags.value.copy(hasShownWelcome = true)
+    val alreadyRecorded =
+      _onboardingFlags.value.hasShownWelcome &&
+        _onboardingFlags.value.welcomeInstallTimeMillis == currentInstallTimeMillis &&
+        currentInstallTimeMillis > 0L
+    if (alreadyRecorded) return
+    _onboardingFlags.value = _onboardingFlags.value.copy(
+      hasShownWelcome = true,
+      welcomeInstallTimeMillis = currentInstallTimeMillis,
+    )
     if (!_prayerSettings.value.hasPromptedLocationPermission) {
       _prayerSettings.value = _prayerSettings.value.copy(hasPromptedLocationPermission = true)
     }
@@ -461,7 +584,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       )
     }
     viewModelScope.launch(Dispatchers.IO + NonCancellable) {
-      repository.markWelcomeOnboardingShown()
+      repository.markWelcomeOnboardingShown(currentInstallTimeMillis)
     }
   }
 
@@ -491,6 +614,21 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   // Mushaf actions
   fun openSurah(surahId: Int, initialAyahId: Int? = null) {
+    val existing = _activeSurahContent.value
+    if (existing != null && existing.summary.id == surahId && !_isSurahLoading.value) {
+      val targetAyah = (initialAyahId ?: 1).coerceIn(1, existing.summary.totalVerses)
+      val targetPage = existing.verses.firstOrNull { it.id == targetAyah }?.page ?: 0
+      _selectedAyahId.value = null
+      _pendingScrollToAyahId.value = targetAyah
+      updateMushafReadingPosition(
+        surahId = existing.summary.id,
+        surahNameAr = existing.summary.nameAr,
+        ayahId = targetAyah,
+        pageNumber = targetPage,
+      )
+      return
+    }
+
     openSurahJob?.cancel()
     _isSurahLoading.value = true
     _isTafsirLoading.value = true
@@ -527,7 +665,8 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun openPage(pageNumber: Int) {
     val clamped = pageNumber.coerceIn(1, 604)
-    viewModelScope.launch {
+    openPageJob?.cancel()
+    openPageJob = viewModelScope.launch {
       val target = mushafRepository.findPageTarget(clamped)
       if (target != null) {
         openSurah(target.surahId, target.ayahId)
@@ -536,6 +675,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun closeSurah() {
+    openPageJob?.cancel()
     openSurahJob?.cancel()
     _selectedAyahId.value = null
     _pendingScrollToAyahId.value = null
@@ -952,21 +1092,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     }
 
   fun selectPrayerCity(cityId: String) =
-    updatePrayerState { current ->
-      val city = findPrayerCity(cityId)
-      val countryChanged = city.country != current.selectedCountry
-      current.copy(
-        selectedCountry = city.country,
-        selectedCityId = city.id,
-        calculationMethod = if (countryChanged || !current.isMethodManuallyOverridden) {
-          city.country.defaultMethod
-        } else {
-          current.calculationMethod
-        },
-        isMethodManuallyOverridden = if (countryChanged) false else current.isMethodManuallyOverridden,
-        useGpsLocation = false,
-      )
-    }
+    updatePrayerState { current -> selectCityForPrayerSettings(current, cityId) }
 
   fun markLocationPermissionPrompted() {
     if (_prayerSettings.value.hasPromptedLocationPermission) return

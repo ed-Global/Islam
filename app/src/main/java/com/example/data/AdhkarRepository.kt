@@ -1,6 +1,8 @@
 package com.example.data
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -38,6 +40,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private val Context.azkarDataStore by preferencesDataStore(name = "azkari_prefs")
+private val Context.installStateDataStore by preferencesDataStore(name = "azkari_install_state")
 
 class AdhkarRepository(private val context: Context) {
 
@@ -87,9 +90,32 @@ class AdhkarRepository(private val context: Context) {
     val NOTIF_PROMPTED_PERMS = booleanPreferencesKey("notif_prompted_perms")
 
     val LAST_SEEN_VERSION_NAME = stringPreferencesKey("last_seen_version_name")
+  }
+
+  private object InstallKeys {
     val HAS_SHOWN_WELCOME_ONBOARDING = booleanPreferencesKey("has_shown_welcome_onboarding")
+    val WELCOME_INSTALL_TIME = longPreferencesKey("welcome_install_time")
     val ASKED_OS_NOTIF_PERM = booleanPreferencesKey("asked_os_notif_perm")
     val ASKED_OS_LOCATION_PERM = booleanPreferencesKey("asked_os_location_perm")
+    val LAST_RESCHEDULED_AT = longPreferencesKey("last_rescheduled_at")
+    val LAST_RESCHEDULED_INSTALL_TIME = longPreferencesKey("last_rescheduled_install_time")
+  }
+
+  fun getPackageFirstInstallTimeMillis(): Long {
+    return try {
+      val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        context.packageManager.getPackageInfo(
+          context.packageName,
+          PackageManager.PackageInfoFlags.of(0),
+        )
+      } else {
+        @Suppress("DEPRECATION")
+        context.packageManager.getPackageInfo(context.packageName, 0)
+      }
+      info.firstInstallTime
+    } catch (_: Exception) {
+      0L
+    }
   }
 
   fun currentDateKey(): String {
@@ -236,13 +262,12 @@ class AdhkarRepository(private val context: Context) {
     }.distinctUntilChanged()
 
   val onboardingFlagsFlow: Flow<OnboardingFlags> =
-    context.azkarDataStore.data.map { prefs ->
-      val legacyCompleted = (prefs[Keys.PRAYER_PROMPTED_LOCATION] == true) &&
-        (prefs[Keys.NOTIF_PROMPTED_PERMS] == true)
+    context.installStateDataStore.data.map { prefs ->
       OnboardingFlags(
-        hasShownWelcome = prefs[Keys.HAS_SHOWN_WELCOME_ONBOARDING] ?: legacyCompleted,
-        askedOsNotifPerm = prefs[Keys.ASKED_OS_NOTIF_PERM] ?: false,
-        askedOsLocationPerm = prefs[Keys.ASKED_OS_LOCATION_PERM] ?: false,
+        hasShownWelcome = prefs[InstallKeys.HAS_SHOWN_WELCOME_ONBOARDING] ?: false,
+        welcomeInstallTimeMillis = prefs[InstallKeys.WELCOME_INSTALL_TIME] ?: 0L,
+        askedOsNotifPerm = prefs[InstallKeys.ASKED_OS_NOTIF_PERM] ?: false,
+        askedOsLocationPerm = prefs[InstallKeys.ASKED_OS_LOCATION_PERM] ?: false,
       )
     }.distinctUntilChanged()
 
@@ -337,23 +362,33 @@ class AdhkarRepository(private val context: Context) {
     }
   }
 
-  suspend fun markWelcomeOnboardingShown() {
+  suspend fun markWelcomeOnboardingShown(installTimeMillis: Long) {
+    context.installStateDataStore.edit { prefs ->
+      prefs[InstallKeys.HAS_SHOWN_WELCOME_ONBOARDING] = true
+      prefs[InstallKeys.WELCOME_INSTALL_TIME] = installTimeMillis
+    }
     context.azkarDataStore.edit { prefs ->
-      prefs[Keys.HAS_SHOWN_WELCOME_ONBOARDING] = true
       prefs[Keys.PRAYER_PROMPTED_LOCATION] = true
       prefs[Keys.NOTIF_PROMPTED_PERMS] = true
     }
   }
 
   suspend fun markAskedOsNotifPerm() {
-    context.azkarDataStore.edit { prefs ->
-      prefs[Keys.ASKED_OS_NOTIF_PERM] = true
+    context.installStateDataStore.edit { prefs ->
+      prefs[InstallKeys.ASKED_OS_NOTIF_PERM] = true
     }
   }
 
   suspend fun markAskedOsLocationPerm() {
-    context.azkarDataStore.edit { prefs ->
-      prefs[Keys.ASKED_OS_LOCATION_PERM] = true
+    context.installStateDataStore.edit { prefs ->
+      prefs[InstallKeys.ASKED_OS_LOCATION_PERM] = true
+    }
+  }
+
+  suspend fun markScheduledState(timestampMillis: Long, installTimeMillis: Long) {
+    context.installStateDataStore.edit { prefs ->
+      prefs[InstallKeys.LAST_RESCHEDULED_AT] = timestampMillis
+      prefs[InstallKeys.LAST_RESCHEDULED_INSTALL_TIME] = installTimeMillis
     }
   }
 
@@ -447,7 +482,10 @@ class AdhkarRepository(private val context: Context) {
       // Validate types before mutating DataStore
       val validatedTheme = settingsObj?.optString("themeId")?.let { AppThemeId.fromId(it) }
       val validatedMode = settingsObj?.optString("themeMode")?.let { ThemeMode.fromId(it) }
-      val validatedSize = settingsObj?.optDouble("dhikrFontSizeSp", 26.0)?.toFloat()?.coerceIn(20f, 48f)
+      val validatedSize = settingsObj
+        ?.takeIf { it.has("dhikrFontSizeSp") }
+        ?.optDouble("dhikrFontSizeSp", Double.NaN)
+        ?.let { coerceFiniteDouble(it, 20.0, 48.0)?.toFloat() }
       val validatedFont = settingsObj?.optString("fontChoice")?.ifBlank { null }
         ?: settingsObj?.optString("dhikrFontChoice")
 
@@ -548,10 +586,12 @@ class AdhkarRepository(private val context: Context) {
             prefs[Keys.PRAYER_HAS_GPS] = prayerObj.getBoolean("hasGpsCoordinates")
           }
           if (prayerObj.has("gpsLatitude")) {
-            prefs[Keys.PRAYER_GPS_LAT] = prayerObj.getDouble("gpsLatitude").coerceIn(-89.9, 89.9)
+            coerceFiniteDouble(prayerObj.optDouble("gpsLatitude", Double.NaN), -89.9, 89.9)
+              ?.let { prefs[Keys.PRAYER_GPS_LAT] = it }
           }
           if (prayerObj.has("gpsLongitude")) {
-            prefs[Keys.PRAYER_GPS_LON] = prayerObj.getDouble("gpsLongitude").coerceIn(-180.0, 180.0)
+            coerceFiniteDouble(prayerObj.optDouble("gpsLongitude", Double.NaN), -180.0, 180.0)
+              ?.let { prefs[Keys.PRAYER_GPS_LON] = it }
           }
           if (prayerObj.has("gpsUpdatedAtMillis")) {
             prefs[Keys.PRAYER_GPS_UPDATED_AT] = prayerObj.getLong("gpsUpdatedAtMillis").coerceAtLeast(0L)
@@ -615,3 +655,6 @@ class AdhkarRepository(private val context: Context) {
     return obj.toString()
   }
 }
+
+internal fun coerceFiniteDouble(value: Double, min: Double, max: Double): Double? =
+  value.takeIf { it.isFinite() }?.coerceIn(min, max)

@@ -12,6 +12,7 @@ import com.example.util.UmmAlQuraCalendarHelper
 import java.util.Calendar
 import java.util.TimeZone
 import com.example.notifications.NotificationScheduler
+import com.example.viewmodel.selectCityForPrayerSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -254,5 +255,38 @@ class NotificationPlannerTest {
     )
     assertFalse(securityFallbackResult)
     assertEquals(1, fallbackCalled)
+  }
+
+  @Test
+  fun test5_manualCitySelectionGeneratesSevenDayNotificationSchedule() {
+    val updatedSettings = selectCityForPrayerSettings(
+      current = PrayerSettings(useGpsLocation = true, selectedCityId = "cairo"),
+      cityId = "sa_riyadh",
+    )
+    assertFalse(updatedSettings.useGpsLocation)
+    assertEquals("sa_riyadh", updatedSettings.selectedCityId)
+    assertEquals(PrayerCountry.SAUDI_ARABIA, updatedSettings.selectedCountry)
+    assertTrue(updatedSettings.hasPromptedLocationPermission)
+
+    val riyadhTz = updatedSettings.resolvedTimeZone()
+    val startCal = Calendar.getInstance(riyadhTz).apply {
+      clear()
+      set(2026, Calendar.DECEMBER, 10, 0, 5, 0)
+    }
+    val specs = NotificationPlanner.build7DaySchedule(
+      prayerSettings = updatedSettings,
+      notificationSettings = NotificationSettings(),
+      nowMillis = startCal.timeInMillis,
+      timeZone = riyadhTz,
+    )
+
+    assertEquals(35, specs.count { it.type == NotificationType.PRE_PRAYER })
+    assertEquals(35, specs.count { it.type == NotificationType.ADHAN })
+    assertEquals(35, specs.count { it.type == NotificationType.AFTER_PRAYER })
+    assertEquals(7, specs.count { it.type == NotificationType.MORNING_ADHKAR })
+    assertEquals(7, specs.count { it.type == NotificationType.EVENING_ADHKAR })
+    assertEquals(7, specs.count { it.type == NotificationType.SLEEP_ADHKAR })
+    assertEquals(1, specs.count { it.type == NotificationType.FRIDAY_KAHF })
+    assertTrue(specs.count { it.type == NotificationType.FASTING } >= 2)
   }
 }

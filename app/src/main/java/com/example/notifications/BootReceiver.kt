@@ -34,11 +34,14 @@ class BootReceiver : BroadcastReceiver() {
         val repo = AdhkarRepository(appContext)
         val prayerSettings = repo.prayerSettingsFlow.first()
         val notificationSettings = repo.notificationSettingsFlow.first()
+        val now = System.currentTimeMillis()
         NotificationScheduler.rescheduleAll(
           context = appContext,
           prayerSettings = prayerSettings,
           notificationSettings = notificationSettings,
+          nowMillis = now,
         )
+        repo.markScheduledState(now, repo.getPackageFirstInstallTimeMillis())
       } catch (_: Exception) {
         // Safe guard
       } finally {

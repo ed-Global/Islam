@@ -142,6 +142,7 @@ data class ScheduledNotificationSpec(
 @Immutable
 data class OnboardingFlags(
   val hasShownWelcome: Boolean = false,
+  val welcomeInstallTimeMillis: Long = 0L,
   val askedOsNotifPerm: Boolean = false,
   val askedOsLocationPerm: Boolean = false,
 )

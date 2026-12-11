@@ -25,12 +25,14 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
     val pendingResult = goAsync()
 
     CoroutineScope(Dispatchers.IO).launch {
+      var notificationAttempted = false
       try {
         val repo = AdhkarRepository(appContext)
         val prayerSettings = repo.prayerSettingsFlow.first()
         val notificationSettings = repo.notificationSettingsFlow.first()
 
         if (notificationSettings.isEnabled(type)) {
+          notificationAttempted = true
           AzkarNotificationManager.showNotification(
             context = appContext,
             type = type,
@@ -43,22 +45,30 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
         }
 
         // Keep the rolling 7-day alarm window topped up automatically
-        NotificationScheduler.rescheduleAll(
-          context = appContext,
-          prayerSettings = prayerSettings,
-          notificationSettings = notificationSettings,
-        )
+        try {
+          val now = System.currentTimeMillis()
+          NotificationScheduler.rescheduleAll(
+            context = appContext,
+            prayerSettings = prayerSettings,
+            notificationSettings = notificationSettings,
+            nowMillis = now,
+          )
+          repo.markScheduledState(now, repo.getPackageFirstInstallTimeMillis())
+        } catch (_: Exception) {
+          // Rescheduling failure should never trigger a duplicate notification
+        }
       } catch (_: Exception) {
-        // Fallback: still attempt to show notification cleanly
-        AzkarNotificationManager.showNotification(
-          context = appContext,
-          type = type,
-          title = title,
-          body = body,
-          notificationId = notifId,
-          targetTab = targetTab,
-          targetCategoryId = targetCategoryId,
-        )
+        if (!notificationAttempted) {
+          AzkarNotificationManager.showNotification(
+            context = appContext,
+            type = type,
+            title = title,
+            body = body,
+            notificationId = notifId,
+            targetTab = targetTab,
+            targetCategoryId = targetCategoryId,
+          )
+        }
       } finally {
         pendingResult.finish()
       }

@@ -23,6 +23,28 @@ object WhatsNewReleases {
 
   val releases: List<WhatsNewRelease> = listOf(
     WhatsNewRelease(
+      versionName = "2.1.4",
+      headline = "تحسينات الدقة واستقرار الإشعارات",
+      features = listOf(
+        WhatsNewFeature(
+          title = "اختيار المدينة والموقع من الترحيب",
+          description = "إعداد سريع لموقعك أو مدينتك من أول فتح لضبط مواقيت الصلاة بدقة.",
+        ),
+        WhatsNewFeature(
+          title = "ثبات شاشة الترحيب بعد إعادة التثبيت",
+          description = "ضمان ظهور خطوات الإعداد والأذونات بشكل صحيح عند التثبيت الجديد على جميع الأجهزة.",
+        ),
+        WhatsNewFeature(
+          title = "جدولة أدق للتنبيهات",
+          description = "دعم المنبهات الدقيقة وإعادة الجدولة التلقائية مع إشعار تجريبي للتأكد من عمل التنبيهات.",
+        ),
+        WhatsNewFeature(
+          title = "المصحف مع التفسير وترقيم الصفحات",
+          description = "قراءة القرآن الكريم بدون إنترنت مع التفسير الميسر وأرقام صفحات مصحف المدينة (٦٠٤ صفحة).",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
       versionName = "2.1.2",
       headline = "أهلاً بك في التحديث الجديد من أذكاري",
       features = listOf(

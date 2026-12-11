@@ -13,7 +13,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,12 +23,16 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
@@ -46,11 +52,13 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
@@ -64,12 +72,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -78,6 +90,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.AppTab
 import com.example.notifications.AzkarNotificationManager
 import com.example.ui.screens.BatteryGuideScreen
+import com.example.ui.screens.CountryCityPickerSection
 import com.example.ui.screens.DhikrScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MushafScreen
@@ -90,7 +103,12 @@ import com.example.ui.screens.WhatsNewDialog
 import com.example.ui.theme.AzkariTheme
 import com.example.util.LocationHelper
 import com.example.viewmodel.AdhkarViewModel
+import com.example.viewmodel.WelcomeStep
+import com.example.viewmodel.isLocationConfigured
+import com.example.viewmodel.resolveInitialWelcomeStep
 import com.example.viewmodel.shouldShowWelcomeOnboarding
+import com.example.viewmodel.welcomeStepAfterLocationPermissionResult
+import com.example.viewmodel.welcomeStepAfterLocationResolved
 import kotlinx.coroutines.launch
 
 private enum class SettingsSubScreen {
@@ -183,8 +201,7 @@ class MainActivity : ComponentActivity() {
       var isBatteryUnrestricted by remember {
         mutableStateOf(AzkarNotificationManager.isIgnoringBatteryOptimizations(context))
       }
-      // Welcome dialog step (once ever): 0 = hidden, 1 = POST_NOTIFICATIONS (13+), 2 = ACCESS_COARSE_LOCATION
-      var activeWelcomeStep by rememberSaveable { mutableIntStateOf(0) }
+      var activeWelcomeStep by rememberSaveable { mutableStateOf(WelcomeStep.NONE) }
       var welcomeStartedThisSession by rememberSaveable { mutableStateOf(false) }
 
       val openAppDetailsSettings: () -> Unit = {
@@ -227,26 +244,63 @@ class MainActivity : ComponentActivity() {
         }
       }
 
+      val finishWelcomeAtOrAfterNotifStep: (Boolean) -> Unit = { sendConfirmationNotification ->
+        if (sendConfirmationNotification && AzkarNotificationManager.hasNotificationPermission(context)) {
+          viewModel.sendTestNotification()
+        }
+        viewModel.markWelcomeOnboardingShown()
+        activeWelcomeStep = WelcomeStep.NONE
+      }
+
+      val completeWelcomeAfterLocation: () -> Unit = {
+        val notifGrantedNow = AzkarNotificationManager.hasNotificationPermission(context)
+        hasNotifPermission = notifGrantedNow
+        val nextStep = welcomeStepAfterLocationResolved(
+          sdkInt = Build.VERSION.SDK_INT,
+          hasNotificationPermission = notifGrantedNow,
+        )
+        if (nextStep == WelcomeStep.NONE) {
+          if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            // Android 12 and below: activate default notifications directly without asking OS permission
+            viewModel.enableAllDefaultNotifications()
+            finishWelcomeAtOrAfterNotifStep(notifGrantedNow)
+          } else {
+            viewModel.rescheduleNotifications()
+            finishWelcomeAtOrAfterNotifStep(false)
+          }
+        } else {
+          activeWelcomeStep = nextStep
+        }
+      }
+
       val welcomeNotificationPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
       ) { granted ->
         hasNotifPermission = granted || AzkarNotificationManager.hasNotificationPermission(context)
         if (hasNotifPermission) {
-          viewModel.rescheduleNotifications()
+          viewModel.enableAllDefaultNotifications()
         }
-        activeWelcomeStep = if (!hasLocationPermission) 2 else 0
+        finishWelcomeAtOrAfterNotifStep(hasNotifPermission)
       }
 
       val welcomeLocationPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
       ) { granted ->
-        hasLocationPermission = granted || LocationHelper.hasLocationPermission(context)
-        if (hasLocationPermission) {
-          viewModel.refreshGpsLocation()
+        val locGrantedNow = granted || LocationHelper.hasLocationPermission(context)
+        hasLocationPermission = locGrantedNow
+        val notifGrantedNow = AzkarNotificationManager.hasNotificationPermission(context)
+        hasNotifPermission = notifGrantedNow
+        if (locGrantedNow) {
+          viewModel.enableGpsAndRefresh()
+          completeWelcomeAfterLocation()
         } else {
           viewModel.onLocationPermissionDenied()
+          activeWelcomeStep = welcomeStepAfterLocationPermissionResult(
+            granted = false,
+            sdkInt = Build.VERSION.SDK_INT,
+            hasNotificationPermission = notifGrantedNow,
+          )
         }
-        activeWelcomeStep = 0
       }
 
       val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -355,21 +409,43 @@ class MainActivity : ComponentActivity() {
         }
       }
 
-      LaunchedEffect(onboardingFlagsLoaded) {
+      LaunchedEffect(onboardingFlagsLoaded, prayerSettingsLoaded, notificationSettingsLoaded) {
         if (
           onboardingFlagsLoaded &&
-          !welcomeStartedThisSession &&
-          shouldShowWelcomeOnboarding(onboardingFlags.hasShownWelcome)
+          prayerSettingsLoaded &&
+          notificationSettingsLoaded &&
+          !welcomeStartedThisSession
         ) {
           welcomeStartedThisSession = true
-          // Persist immediately so the welcome screen never shows again even if dismissed or killed
-          viewModel.markWelcomeOnboardingShown()
-          val needsNotifStep =
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotifPermission
-          activeWelcomeStep = when {
-            needsNotifStep -> 1
-            !hasLocationPermission -> 2
-            else -> 0
+          val notifPermNow = AzkarNotificationManager.hasNotificationPermission(context)
+          val locPermNow = LocationHelper.hasLocationPermission(context)
+          hasNotifPermission = notifPermNow
+          hasLocationPermission = locPermNow
+          val locationConfigured = isLocationConfigured(prayerSettings, locPermNow)
+
+          if (
+            shouldShowWelcomeOnboarding(
+              hasShownWelcome = onboardingFlags.hasShownWelcome,
+              storedInstallTimeMillis = onboardingFlags.welcomeInstallTimeMillis,
+              currentInstallTimeMillis = viewModel.currentInstallTimeMillis,
+              hasNotificationPermission = notifPermNow,
+              hasLocationPermission = locPermNow,
+              isLocationConfigured = locationConfigured,
+            )
+          ) {
+            val initialStep = resolveInitialWelcomeStep(
+              hasLocationPermission = locPermNow,
+              sdkInt = Build.VERSION.SDK_INT,
+              hasNotificationPermission = notifPermNow,
+            )
+            if (initialStep == WelcomeStep.NONE) {
+              completeWelcomeAfterLocation()
+            } else {
+              activeWelcomeStep = initialStep
+            }
+          } else {
+            viewModel.markWelcomeOnboardingShown()
+            activeWelcomeStep = WelcomeStep.NONE
           }
         }
       }
@@ -396,74 +472,150 @@ class MainActivity : ComponentActivity() {
       }
 
       AzkariTheme(settings = settings) {
-        if (activeWelcomeStep == 1 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-          AlertDialog(
-            onDismissRequest = {
-              activeWelcomeStep = if (!hasLocationPermission) 2 else 0
-            },
-            title = { Text("تنبيهات الصلاة والأذكار") },
-            text = { Text("لتصلك أذكار الصباح والمساء وتنبيهات الصلاة") },
-            confirmButton = {
-              Button(
-                onClick = {
-                  viewModel.markAskedOsNotifPerm()
-                  welcomeNotificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                },
-                modifier = Modifier.testTag("allow_notifications_dialog_button"),
+        when (activeWelcomeStep) {
+          WelcomeStep.LOCATION_CHOICE -> {
+            AlertDialog(
+              onDismissRequest = {},
+              properties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+              ),
+              title = { Text("تحديد الموقع لمواقيت الصلاة") },
+              text = { Text("لحساب مواقيت الصلاة بدقة حسب مكانك، ولا يغادر موقعك جهازك") },
+              confirmButton = {
+                Column(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Button(
+                    onClick = {
+                      viewModel.markLocationPermissionPrompted()
+                      viewModel.markAskedOsLocationPerm()
+                      welcomeLocationPermLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    },
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .testTag("allow_location_dialog_button"),
+                  ) {
+                    Text("السماح بالموقع")
+                  }
+                  OutlinedButton(
+                    onClick = { activeWelcomeStep = WelcomeStep.CITY_PICKER },
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .testTag("manual_city_dialog_button"),
+                  ) {
+                    Text("اختيار المدينة يدويًا")
+                  }
+                }
+              },
+            )
+          }
+
+          WelcomeStep.CITY_PICKER -> {
+            Dialog(
+              onDismissRequest = {},
+              properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+              ),
+            ) {
+              Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 16.dp, vertical = 24.dp)
+                  .widthIn(max = 540.dp),
               ) {
-                Text("السماح")
+                Column(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                ) {
+                  Text(
+                    text = "اختيار المدينة",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Spacer(modifier = Modifier.height(4.dp))
+                  Text(
+                    text = "اختر الدولة ثم المدينة لحساب مواقيت الصلاة وجدولة التنبيهات",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  Spacer(modifier = Modifier.height(12.dp))
+                  CountryCityPickerSection(
+                    initialCountry = prayerSettings.selectedCountry,
+                    selectedCityId = null,
+                    onSelectCountry = viewModel::selectPrayerCountry,
+                    onSelectCity = { cityId ->
+                      viewModel.selectPrayerCity(cityId)
+                      completeWelcomeAfterLocation()
+                    },
+                    listModifier = Modifier
+                      .fillMaxWidth()
+                      .heightIn(max = 320.dp),
+                  )
+                }
               }
-            },
-            dismissButton = {
-              TextButton(
-                onClick = {
-                  activeWelcomeStep = if (!hasLocationPermission) 2 else 0
+            }
+          }
+
+          WelcomeStep.NOTIFICATIONS -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+              AlertDialog(
+                onDismissRequest = {},
+                properties = DialogProperties(
+                  dismissOnBackPress = false,
+                  dismissOnClickOutside = false,
+                ),
+                title = { Text("تنبيهات الصلاة والأذكار") },
+                text = { Text("لتصلك أذكار الصباح والمساء وتنبيهات الصلاة في مواعيدها") },
+                confirmButton = {
+                  Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                  ) {
+                    Button(
+                      onClick = {
+                        viewModel.markAskedOsNotifPerm()
+                        welcomeNotificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                      },
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("allow_notifications_dialog_button"),
+                    ) {
+                      Text("تفعيل التنبيهات")
+                    }
+                    TextButton(
+                      onClick = { finishWelcomeAtOrAfterNotifStep(false) },
+                      modifier = Modifier.testTag("skip_notifications_dialog_button"),
+                    ) {
+                      Text(
+                        text = "ليس الآن",
+                        style = MaterialTheme.typography.labelMedium,
+                      )
+                    }
+                  }
                 },
-                modifier = Modifier.testTag("skip_notifications_dialog_button"),
-              ) {
-                Text("لاحقًا")
-              }
-            },
-          )
-        } else if (activeWelcomeStep == 2) {
-          AlertDialog(
-            onDismissRequest = {
-              viewModel.onLocationPermissionDenied()
-              activeWelcomeStep = 0
-            },
-            title = { Text("تحديد الموقع التقريبي") },
-            text = { Text("لحساب مواقيت الصلاة بدقة حسب مكانك، ولا يغادر موقعك جهازك") },
-            confirmButton = {
-              Button(
-                onClick = {
-                  viewModel.markLocationPermissionPrompted()
-                  viewModel.markAskedOsLocationPerm()
-                  welcomeLocationPermLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                },
-                modifier = Modifier.testTag("allow_location_dialog_button"),
-              ) {
-                Text("السماح")
-              }
-            },
-            dismissButton = {
-              TextButton(
-                onClick = {
-                  viewModel.onLocationPermissionDenied()
-                  activeWelcomeStep = 0
-                },
-                modifier = Modifier.testTag("skip_location_dialog_button"),
-              ) {
-                Text("لاحقًا")
-              }
-            },
-          )
+              )
+            }
+          }
+
+          WelcomeStep.NONE -> Unit
         }
 
         if (
           showWhatsNew &&
           onboardingFlagsLoaded &&
-          activeWelcomeStep == 0 &&
-          !shouldShowWelcomeOnboarding(onboardingFlags.hasShownWelcome)
+          activeWelcomeStep == WelcomeStep.NONE &&
+          onboardingFlags.hasShownWelcome &&
+          onboardingFlags.welcomeInstallTimeMillis == viewModel.currentInstallTimeMillis
         ) {
           WhatsNewDialog(onDismiss = viewModel::dismissWhatsNew)
         }

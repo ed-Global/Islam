@@ -733,12 +733,16 @@ fun SurahReaderScreen(
             ) {
               OutlinedButton(
                 onClick = {
-                  clipboardManager.setText(
-                    AnnotatedString(
-                      "${activeVerse.text} ﴿${toArabicIndicDigits(activeVerse.id)}﴾ [سورة ${surahContent.summary.nameAr}]",
-                    ),
-                  )
-                  actionStatus = "تم نسخ الآية الكريمة"
+                  try {
+                    clipboardManager.setText(
+                      AnnotatedString(
+                        "${activeVerse.text} ﴿${toArabicIndicDigits(activeVerse.id)}﴾ [سورة ${surahContent.summary.nameAr}]",
+                      ),
+                    )
+                    actionStatus = "تم نسخ الآية الكريمة"
+                  } catch (_: Exception) {
+                    actionStatus = "تعذر النسخ"
+                  }
                 },
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
@@ -753,12 +757,16 @@ fun SurahReaderScreen(
               OutlinedButton(
                 onClick = {
                   if (!tafsirText.isNullOrBlank()) {
-                    clipboardManager.setText(
-                      AnnotatedString(
-                        "${activeSource.nameAr} — سورة ${surahContent.summary.nameAr} (${activeVerse.id}):\n$tafsirText",
-                      ),
-                    )
-                    actionStatus = "تم نسخ التفسير"
+                    try {
+                      clipboardManager.setText(
+                        AnnotatedString(
+                          "${activeSource.nameAr} — سورة ${surahContent.summary.nameAr} (${activeVerse.id}):\n$tafsirText",
+                        ),
+                      )
+                      actionStatus = "تم نسخ التفسير"
+                    } catch (_: Exception) {
+                      actionStatus = "تعذر النسخ"
+                    }
                   }
                 },
                 enabled = !tafsirText.isNullOrBlank(),
@@ -859,7 +867,6 @@ private fun QuranChunkParagraph(
       verses.forEachIndexed { idx, verse ->
         val isSelected = verse.id == selectedAyahId
         val isBookmarked = bookmarkedAyahIds.contains(verse.id)
-        val spanStart = length
 
         pushStringAnnotation(tag = AYAH_TAG, annotation = verse.id.toString())
         val verseStyle = when {
@@ -887,10 +894,6 @@ private fun QuranChunkParagraph(
 
         if (idx < verses.lastIndex) {
           append("  ")
-        }
-        val spanEnd = length
-        if (spanEnd < spanStart) {
-          // no-op guard
         }
       }
     }

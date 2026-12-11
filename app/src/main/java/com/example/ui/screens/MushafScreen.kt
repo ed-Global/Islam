@@ -177,7 +177,15 @@ fun MushafScreen(
                 modifier = Modifier.size(18.dp),
               )
             },
-            label = { Text("السور (${toArabicIndicDigits(surahs.size.coerceAtLeast(114))})") },
+            label = {
+              Text(
+                if (surahs.isNotEmpty()) {
+                  "السور (${toArabicIndicDigits(surahs.size)})"
+                } else {
+                  "السور"
+                },
+              )
+            },
             colors = FilterChipDefaults.filterChipColors(
               selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
               selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -310,6 +318,7 @@ fun MushafScreen(
                 }
               },
               singleLine = true,
+              keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
               shape = RoundedCornerShape(16.dp),
               colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -360,14 +369,34 @@ fun MushafScreen(
           }
         } else if (filteredSurahs.isEmpty()) {
           item(key = "mushaf_empty_search") {
-            Text(
-              text = "لم يتم العثور على سورة مطابقة",
-              style = MaterialTheme.typography.bodyMedium,
-              color = LocalAzkarColors.current.mutedText,
+            Card(
+              shape = MaterialTheme.shapes.large,
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+              border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+              elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
               modifier = Modifier
                 .fillMaxWidth()
-                .padding(24.dp),
-            )
+                .padding(horizontal = 16.dp),
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+              ) {
+                Text(
+                  text = "لا توجد سورة مطابقة لبحثك",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                  text = "جرّب البحث باسم السورة أو برقمها من ١ إلى ١١٤.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = LocalAzkarColors.current.mutedText,
+                )
+              }
+            }
           }
         } else {
           items(

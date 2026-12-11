@@ -2,9 +2,15 @@ package com.example
 
 import com.example.model.AppLinks
 import com.example.model.OnboardingFlags
+import com.example.model.PrayerSettings
 import com.example.model.WhatsNewReleases
+import com.example.viewmodel.WelcomeStep
+import com.example.viewmodel.isLocationConfigured
+import com.example.viewmodel.resolveInitialWelcomeStep
 import com.example.viewmodel.shouldShowWelcomeOnboarding
 import com.example.viewmodel.shouldShowWhatsNewForVersion
+import com.example.viewmodel.welcomeStepAfterLocationPermissionResult
+import com.example.viewmodel.welcomeStepAfterLocationResolved
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -23,34 +29,152 @@ class ReleaseNotesTest {
 
   @Test
   fun whatsNewReleasesContainVersion212HighlightsAndTriggerOncePerVersion() {
+    val release214 = WhatsNewReleases.forVersion("2.1.4")
+    assertEquals("2.1.4", release214.versionName)
+    assertTrue(release214.features.size >= 4)
+
+    val fallbackRelease = WhatsNewReleases.forVersion("9.9.9")
+    assertEquals(WhatsNewReleases.releases.first().versionName, fallbackRelease.versionName)
+
     val release = WhatsNewReleases.forVersion("2.1.2")
     assertEquals("2.1.2", release.versionName)
     assertTrue(release.features.size >= 5)
 
-    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = null, currentVersion = "2.1.2"))
-    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.1", currentVersion = "2.1.2"))
-    assertFalse(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.2", currentVersion = "2.1.2"))
-    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.2", currentVersion = "2.2.0"))
+    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = null, currentVersion = "2.1.4"))
+    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.2", currentVersion = "2.1.4"))
+    assertFalse(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.4", currentVersion = "2.1.4"))
+    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.4", currentVersion = "2.2.0"))
   }
 
   @Test
-  fun welcomeOnboardingShowsOnlyOnceEverEvenWhenPermissionsDenied() {
-    val firstLaunchFlags = OnboardingFlags()
-    assertFalse(firstLaunchFlags.hasShownWelcome)
-    assertTrue(shouldShowWelcomeOnboarding(firstLaunchFlags.hasShownWelcome))
-
-    val afterWelcomeDismissedOrDenied = firstLaunchFlags.copy(
-      hasShownWelcome = true,
-      askedOsNotifPerm = false,
-      askedOsLocationPerm = false,
+  fun test1_freshInstallShowsWelcomeScreen() {
+    val flags = OnboardingFlags()
+    val defaultPrayer = PrayerSettings()
+    val show = shouldShowWelcomeOnboarding(
+      hasShownWelcome = flags.hasShownWelcome,
+      storedInstallTimeMillis = flags.welcomeInstallTimeMillis,
+      currentInstallTimeMillis = 1_700_000_000_000L,
+      hasNotificationPermission = false,
+      hasLocationPermission = false,
+      isLocationConfigured = isLocationConfigured(defaultPrayer, hasLocationPermission = false),
     )
-    assertFalse(shouldShowWelcomeOnboarding(afterWelcomeDismissedOrDenied.hasShownWelcome))
-
-    val afterWelcomeAccepted = firstLaunchFlags.copy(
-      hasShownWelcome = true,
-      askedOsNotifPerm = true,
-      askedOsLocationPerm = true,
+    assertTrue(show)
+    assertEquals(
+      WelcomeStep.LOCATION_CHOICE,
+      resolveInitialWelcomeStep(
+        hasLocationPermission = false,
+        sdkInt = 34,
+        hasNotificationPermission = false,
+      ),
     )
-    assertFalse(shouldShowWelcomeOnboarding(afterWelcomeAccepted.hasShownWelcome))
+  }
+
+  @Test
+  fun test2_restoredFlagWithDifferentFirstInstallTimeShowsWelcomeScreen() {
+    val restoredBackupFlags = OnboardingFlags(
+      hasShownWelcome = true,
+      welcomeInstallTimeMillis = 1_650_000_000_000L,
+    )
+    val newInstallTime = 1_700_000_000_000L
+    val restoredManualCitySettings = PrayerSettings(useGpsLocation = false, selectedCityId = "cairo")
+
+    // Reinstalled app: OS wiped permissions even if backup restored flag + city
+    val showOnApi34 = shouldShowWelcomeOnboarding(
+      hasShownWelcome = restoredBackupFlags.hasShownWelcome,
+      storedInstallTimeMillis = restoredBackupFlags.welcomeInstallTimeMillis,
+      currentInstallTimeMillis = newInstallTime,
+      hasNotificationPermission = false,
+      hasLocationPermission = false,
+      isLocationConfigured = isLocationConfigured(restoredManualCitySettings, hasLocationPermission = false),
+    )
+    assertTrue(showOnApi34)
+
+    val showOnApi31 = shouldShowWelcomeOnboarding(
+      hasShownWelcome = restoredBackupFlags.hasShownWelcome,
+      storedInstallTimeMillis = restoredBackupFlags.welcomeInstallTimeMillis,
+      currentInstallTimeMillis = newInstallTime,
+      hasNotificationPermission = true,
+      hasLocationPermission = false,
+      isLocationConfigured = isLocationConfigured(restoredManualCitySettings, hasLocationPermission = false),
+    )
+    assertTrue(showOnApi31)
+
+    // Matching firstInstallTime on same installation -> must not show again even if user skipped perms
+    val sameInstallFlags = OnboardingFlags(
+      hasShownWelcome = true,
+      welcomeInstallTimeMillis = newInstallTime,
+    )
+    assertFalse(
+      shouldShowWelcomeOnboarding(
+        hasShownWelcome = sameInstallFlags.hasShownWelcome,
+        storedInstallTimeMillis = sameInstallFlags.welcomeInstallTimeMillis,
+        currentInstallTimeMillis = newInstallTime,
+        hasNotificationPermission = false,
+        hasLocationPermission = false,
+        isLocationConfigured = false,
+      ),
+    )
+  }
+
+  @Test
+  fun test3_allPermissionsGrantedAndLocationConfiguredSkipsWelcomeScreen() {
+    val configuredGps = PrayerSettings(useGpsLocation = true, hasGpsCoordinates = true)
+    assertFalse(
+      shouldShowWelcomeOnboarding(
+        hasShownWelcome = false,
+        storedInstallTimeMillis = 0L,
+        currentInstallTimeMillis = 1_700_000_000_000L,
+        hasNotificationPermission = true,
+        hasLocationPermission = true,
+        isLocationConfigured = isLocationConfigured(configuredGps, hasLocationPermission = true),
+      ),
+    )
+
+    val configuredManual = PrayerSettings(useGpsLocation = false, selectedCityId = "sa_riyadh")
+    assertFalse(
+      shouldShowWelcomeOnboarding(
+        hasShownWelcome = false,
+        storedInstallTimeMillis = 0L,
+        currentInstallTimeMillis = 1_700_000_000_000L,
+        hasNotificationPermission = true,
+        hasLocationPermission = true,
+        isLocationConfigured = isLocationConfigured(configuredManual, hasLocationPermission = true),
+      ),
+    )
+  }
+
+  @Test
+  fun test4_denyingLocationPermissionRoutesDirectlyToManualCityPicker() {
+    assertEquals(
+      WelcomeStep.CITY_PICKER,
+      welcomeStepAfterLocationPermissionResult(
+        granted = false,
+        sdkInt = 34,
+        hasNotificationPermission = false,
+      ),
+    )
+    assertEquals(
+      WelcomeStep.CITY_PICKER,
+      welcomeStepAfterLocationPermissionResult(
+        granted = false,
+        sdkInt = 31,
+        hasNotificationPermission = true,
+      ),
+    )
+
+    // When location IS granted, Android 13+ without notif permission goes to NOTIFICATIONS,
+    // while Android 12 and below skips directly to NONE (auto-enabled without prompt).
+    assertEquals(
+      WelcomeStep.NOTIFICATIONS,
+      welcomeStepAfterLocationResolved(sdkInt = 33, hasNotificationPermission = false),
+    )
+    assertEquals(
+      WelcomeStep.NONE,
+      welcomeStepAfterLocationResolved(sdkInt = 32, hasNotificationPermission = true),
+    )
+    assertEquals(
+      WelcomeStep.NONE,
+      welcomeStepAfterLocationResolved(sdkInt = 33, hasNotificationPermission = true),
+    )
   }
 }

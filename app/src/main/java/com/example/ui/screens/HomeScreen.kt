@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -45,6 +46,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -57,8 +59,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.model.AdhkarCategory
 import com.example.model.AppSettings
 import com.example.model.DailyAdhkarProgress
@@ -84,9 +89,13 @@ fun HomeScreen(
   onOpenTasbeeh: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val gregorianDate = remember(dailyProgress.date) { ArabicDateFormatter.formatGregorianArabic() }
-  val hijriDate = remember(dailyProgress.date) { ArabicDateFormatter.formatHijriArabic() }
-  val recommendedId = remember(dailyProgress.date) { ArabicDateFormatter.smartRecommendedCategoryId() }
+  var resumeTick by remember { mutableIntStateOf(0) }
+  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+    resumeTick++
+  }
+  val gregorianDate = remember(dailyProgress.date, resumeTick) { ArabicDateFormatter.formatGregorianArabic() }
+  val hijriDate = remember(dailyProgress.date, resumeTick) { ArabicDateFormatter.formatHijriArabic() }
+  val recommendedId = remember(dailyProgress.date, resumeTick) { ArabicDateFormatter.smartRecommendedCategoryId() }
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
   var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -260,6 +269,7 @@ fun HomeScreen(
             .padding(horizontal = 16.dp)
             .testTag("home_search_input"),
           singleLine = true,
+          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
           shape = RoundedCornerShape(16.dp),
           placeholder = {
             Text(

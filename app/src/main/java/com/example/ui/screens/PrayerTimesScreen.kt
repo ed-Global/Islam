@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BrightnessMedium
@@ -84,6 +85,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -868,21 +870,6 @@ private fun LocationPickerBottomSheet(
   onDismiss: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  var browsingCountry by rememberSaveable { mutableStateOf(prayerSettings.selectedCountry) }
-  var citySearch by rememberSaveable { mutableStateOf("") }
-
-  val filteredCities = remember(citySearch, browsingCountry) {
-    val q = normalizeArabicForSearch(citySearch)
-    if (q.isEmpty()) {
-      citiesForCountry(browsingCountry)
-    } else {
-      AllPrayerCities.filter {
-        val matchesCountry = it.country == browsingCountry
-        val matchesText = normalizeArabicForSearch("${it.nameAr} ${it.regionAr} ${it.country.nameAr}").contains(q)
-        matchesCountry && matchesText
-      }
-    }
-  }
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -992,79 +979,135 @@ private fun LocationPickerBottomSheet(
       )
       Spacer(modifier = Modifier.height(8.dp))
 
-      LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        items(
-          items = PrayerCountry.entries,
-          key = { it.id },
-        ) { country ->
-          val selected = browsingCountry == country
-          FilterChip(
-            selected = selected,
-            onClick = {
-              browsingCountry = country
-              citySearch = ""
-              onSelectCountry(country)
-            },
-            label = { Text(country.nameAr, maxLines = 1) },
-            colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
-              selectedLabelColor = MaterialTheme.colorScheme.primary,
-            ),
-            modifier = Modifier.testTag("country_chip_${country.id}"),
-          )
-        }
-      }
-
-      Spacer(modifier = Modifier.height(4.dp))
-      Text(
-        text = "طريقة الحساب الافتراضية لـ ${browsingCountry.nameAr}: ${browsingCountry.defaultMethod.labelAr}",
-        style = MaterialTheme.typography.bodySmall,
-        color = LocalAzkarColors.current.mutedText,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-
-      Spacer(modifier = Modifier.height(10.dp))
-
-      OutlinedTextField(
-        value = citySearch,
-        onValueChange = { citySearch = it },
-        singleLine = true,
-        shape = RoundedCornerShape(14.dp),
-        placeholder = { Text("ابحث عن مدينة في ${browsingCountry.nameAr}...") },
-        leadingIcon = {
-          Icon(Icons.Rounded.Search, contentDescription = "بحث")
-        },
-        trailingIcon = {
-          if (citySearch.isNotEmpty()) {
-            IconButton(onClick = { citySearch = "" }) {
-              Icon(Icons.Rounded.Close, contentDescription = "مسح")
-            }
-          }
-        },
-        modifier = Modifier
-          .fillMaxWidth()
-          .testTag("city_search_input"),
-      )
-
-      Spacer(modifier = Modifier.height(10.dp))
-
-      LazyColumn(
-        modifier = Modifier
+      CountryCityPickerSection(
+        initialCountry = prayerSettings.selectedCountry,
+        selectedCityId = if (!prayerSettings.useGpsLocation) prayerSettings.resolvedCity().id else null,
+        onSelectCountry = onSelectCountry,
+        onSelectCity = onSelectCity,
+        listModifier = Modifier
           .fillMaxWidth()
           .heightIn(max = 280.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
+      )
+    }
+  }
+}
+
+@Composable
+fun CountryCityPickerSection(
+  initialCountry: PrayerCountry,
+  selectedCityId: String?,
+  onSelectCountry: (PrayerCountry) -> Unit,
+  onSelectCity: (String) -> Unit,
+  modifier: Modifier = Modifier,
+  listModifier: Modifier = Modifier
+    .fillMaxWidth()
+    .heightIn(max = 280.dp),
+) {
+  var browsingCountry by rememberSaveable(initialCountry) { mutableStateOf(initialCountry) }
+  var citySearch by rememberSaveable { mutableStateOf("") }
+
+  val filteredCities = remember(citySearch, browsingCountry) {
+    val q = normalizeArabicForSearch(citySearch)
+    if (q.isEmpty()) {
+      citiesForCountry(browsingCountry)
+    } else {
+      AllPrayerCities.filter {
+        val matchesCountry = it.country == browsingCountry
+        val matchesText =
+          normalizeArabicForSearch("${it.nameAr} ${it.regionAr} ${it.country.nameAr}").contains(q)
+        matchesCountry && matchesText
+      }
+    }
+  }
+
+  Column(modifier = modifier.fillMaxWidth()) {
+    LazyRow(
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      items(
+        items = PrayerCountry.entries,
+        key = { it.id },
+      ) { country ->
+        val selected = browsingCountry == country
+        FilterChip(
+          selected = selected,
+          onClick = {
+            browsingCountry = country
+            citySearch = ""
+            onSelectCountry(country)
+          },
+          label = { Text(country.nameAr, maxLines = 1) },
+          colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+            selectedLabelColor = MaterialTheme.colorScheme.primary,
+          ),
+          modifier = Modifier.testTag("country_chip_${country.id}"),
+        )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+      text = "طريقة الحساب الافتراضية لـ ${browsingCountry.nameAr}: ${browsingCountry.defaultMethod.labelAr}",
+      style = MaterialTheme.typography.bodySmall,
+      color = LocalAzkarColors.current.mutedText,
+      maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
+    )
+
+    Spacer(modifier = Modifier.height(10.dp))
+
+    OutlinedTextField(
+      value = citySearch,
+      onValueChange = { citySearch = it },
+      singleLine = true,
+      keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+      shape = RoundedCornerShape(14.dp),
+      placeholder = { Text("ابحث عن مدينة في ${browsingCountry.nameAr}...") },
+      leadingIcon = {
+        Icon(Icons.Rounded.Search, contentDescription = "بحث")
+      },
+      trailingIcon = {
+        if (citySearch.isNotEmpty()) {
+          IconButton(onClick = { citySearch = "" }) {
+            Icon(Icons.Rounded.Close, contentDescription = "مسح")
+          }
+        }
+      },
+      modifier = Modifier
+        .fillMaxWidth()
+        .testTag("city_search_input"),
+    )
+
+    Spacer(modifier = Modifier.height(10.dp))
+
+    LazyColumn(
+      modifier = listModifier,
+      verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      if (filteredCities.isEmpty()) {
+        item(key = "empty_city_search") {
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(vertical = 20.dp),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = "لا توجد مدينة مطابقة لبحثك",
+              style = MaterialTheme.typography.bodyMedium,
+              color = LocalAzkarColors.current.mutedText,
+            )
+          }
+        }
+      } else {
         items(
           items = filteredCities,
           key = { it.id },
           contentType = { "city_item" },
         ) { city ->
-          val isSelected = !prayerSettings.useGpsLocation &&
-            prayerSettings.resolvedCity().id == city.id
+          val isSelected = selectedCityId != null && selectedCityId == city.id
           CityPickerRow(
             city = city,
             isSelected = isSelected,
