@@ -9,6 +9,7 @@ import com.example.BuildConfig
 import com.example.data.AdhkarRepository
 import com.example.data.MushafRepository
 import com.example.model.AdhkarCategory
+import com.example.model.AfterPrayerCycleProgress
 import com.example.model.AppSettings
 import com.example.model.AppTab
 import com.example.model.AppThemeId
@@ -40,13 +41,17 @@ import com.example.model.findNearestCity
 import com.example.model.findPrayerCity
 import com.example.notifications.AzkarNotificationManager
 import com.example.notifications.NotificationScheduler
+import com.example.util.AFTER_PRAYER_CATEGORY_ID
 import com.example.util.AdhanCalculator
+import com.example.util.AfterPrayerCycle
+import com.example.util.AfterPrayerCycleHelper
 import com.example.util.FeedbackHelper
 import com.example.util.GpsFetchResult
 import com.example.util.LocationHelper
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -197,6 +202,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   )
   val dailyProgress: StateFlow<DailyAdhkarProgress> = _dailyProgress.asStateFlow()
 
+  private val _afterPrayerProgress = MutableStateFlow(AfterPrayerCycleProgress())
+  val afterPrayerProgress: StateFlow<AfterPrayerCycleProgress> = _afterPrayerProgress.asStateFlow()
+
   private val _tasbeehState = MutableStateFlow(
     TasbeehState(lastDate = repository.currentDateKey()),
   )
@@ -209,6 +217,16 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     AdhanCalculator.calculateSchedule(PrayerSettings()),
   )
   val prayerSchedule: StateFlow<PrayerSchedule> = _prayerSchedule.asStateFlow()
+
+  private val _currentAfterPrayerCycle = MutableStateFlow(
+    AfterPrayerCycleHelper.resolveCurrentCycle(PrayerSettings()),
+  )
+  val currentAfterPrayerCycle: StateFlow<AfterPrayerCycle> =
+    _currentAfterPrayerCycle.asStateFlow()
+
+  private val _openedAfterPrayerCycle = MutableStateFlow<AfterPrayerCycle?>(null)
+  val openedAfterPrayerCycle: StateFlow<AfterPrayerCycle?> =
+    _openedAfterPrayerCycle.asStateFlow()
 
   private val _gpsStatus = MutableStateFlow(GpsUiStatus.IDLE)
   val gpsStatus: StateFlow<GpsUiStatus> = _gpsStatus.asStateFlow()
@@ -277,6 +295,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private var autoAdvanceJob: Job? = null
   private var saveSettingsJob: Job? = null
   private var saveProgressJob: Job? = null
+  private var saveAfterPrayerProgressJob: Job? = null
   private var saveTasbeehJob: Job? = null
   private var savePrayerSettingsJob: Job? = null
   private var saveNotificationSettingsJob: Job? = null
@@ -286,8 +305,10 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private var rescheduleJob: Job? = null
   private var gpsRefreshJob: Job? = null
 
+  private var lastKnownTimeZoneId: String = TimeZone.getDefault().id
   private var hasDirtySettings = false
   private var hasDirtyProgress = false
+  private var hasDirtyAfterPrayerProgress = false
   private var hasDirtyTasbeeh = false
   private var hasDirtyPrayerSettings = false
   private var hasDirtyNotificationSettings = false
@@ -317,6 +338,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch(Dispatchers.IO) {
       val initialSettings = repository.settingsFlow.first()
       val initialProgress = repository.progressFlow.first()
+      val initialAfterPrayer = repository.afterPrayerProgressFlow.first()
       val initialTasbeeh = repository.tasbeehFlow.first()
       val initialPrayerSettings = repository.prayerSettingsFlow.first()
       val initialNotifSettings = repository.notificationSettingsFlow.first()
@@ -324,10 +346,14 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       val initialOnboarding = repository.onboardingFlagsFlow.first()
       if (!hasDirtySettings) _settings.value = initialSettings
       if (!hasDirtyProgress) _dailyProgress.value = initialProgress
+      if (!hasDirtyAfterPrayerProgress) _afterPrayerProgress.value = initialAfterPrayer
       if (!hasDirtyTasbeeh) _tasbeehState.value = initialTasbeeh
       if (!hasDirtyPrayerSettings) {
         _prayerSettings.value = initialPrayerSettings
-        _prayerSchedule.value = AdhanCalculator.calculateSchedule(initialPrayerSettings)
+        val now = System.currentTimeMillis()
+        _prayerSchedule.value = AdhanCalculator.calculateSchedule(initialPrayerSettings, now)
+        _currentAfterPrayerCycle.value =
+          AfterPrayerCycleHelper.resolveCurrentCycle(initialPrayerSettings, now)
       }
       if (!hasDirtyNotificationSettings) {
         _notificationSettings.value = initialNotifSettings
@@ -346,7 +372,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       val initialReadingPos = mushafRepository.readingPositionFlow.first()
       val initialBookmarks = mushafRepository.bookmarksFlow.first()
       val surahs = mushafRepository.loadSurahSummaries()
-      _mushafReadingPosition.value = initialReadingPos
+      if (!hasDirtyReadingPosition) {
+        _mushafReadingPosition.value = initialReadingPos
+      }
       _mushafBookmarks.value = initialBookmarks
       _surahSummaries.value = surahs
     }
@@ -360,7 +388,13 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun refreshDateIfNeeded() {
+    val now = System.currentTimeMillis()
     val latest = repository.currentDateKey()
+    val currentTzId = TimeZone.getDefault().id
+    val tzChanged = currentTzId != lastKnownTimeZoneId
+    if (tzChanged) {
+      lastKnownTimeZoneId = currentTzId
+    }
     var shouldReschedule = false
     if (_dailyProgress.value.date != latest) {
       _dailyProgress.value = DailyAdhkarProgress(date = latest)
@@ -373,9 +407,13 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       scheduleSaveTasbeeh()
       shouldReschedule = true
     }
-    if (_prayerSchedule.value.dateKey != currentPrayerDateKey()) {
+    if (tzChanged || _prayerSchedule.value.dateKey != currentPrayerDateKey()) {
       recalculatePrayerSchedule()
       shouldReschedule = true
+    }
+    val resolvedCycle = AfterPrayerCycleHelper.resolveCurrentCycle(_prayerSettings.value, now)
+    if (_currentAfterPrayerCycle.value != resolvedCycle) {
+      _currentAfterPrayerCycle.value = resolvedCycle
     }
     if (shouldReschedule && _prayerSettingsLoaded.value && _notificationSettingsLoaded.value) {
       rescheduleNotifications()
@@ -383,6 +421,11 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun recalculatePrayerScheduleIfDateChanged() {
+    val now = System.currentTimeMillis()
+    val resolvedCycle = AfterPrayerCycleHelper.resolveCurrentCycle(_prayerSettings.value, now)
+    if (_currentAfterPrayerCycle.value != resolvedCycle) {
+      _currentAfterPrayerCycle.value = resolvedCycle
+    }
     if (_prayerSchedule.value.dateKey != currentPrayerDateKey()) {
       refreshDateIfNeeded()
     }
@@ -391,21 +434,35 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private fun recalculatePrayerSchedule() {
     val snapshot = _prayerSettings.value
     viewModelScope.launch(Dispatchers.Default) {
-      _prayerSchedule.value = AdhanCalculator.calculateSchedule(snapshot)
+      val now = System.currentTimeMillis()
+      _prayerSchedule.value = AdhanCalculator.calculateSchedule(snapshot, now)
+      _currentAfterPrayerCycle.value = AfterPrayerCycleHelper.resolveCurrentCycle(snapshot, now)
     }
   }
 
   fun flushPendingWrites() {
     val flushSettings = hasDirtySettings
     val flushProgress = hasDirtyProgress
+    val flushAfterPrayer = hasDirtyAfterPrayerProgress
     val flushTasbeeh = hasDirtyTasbeeh
     val flushPrayer = hasDirtyPrayerSettings
     val flushNotif = hasDirtyNotificationSettings
     val flushReadingPos = hasDirtyReadingPosition
-    if (!flushSettings && !flushProgress && !flushTasbeeh && !flushPrayer && !flushNotif && !flushReadingPos) return
+    if (
+      !flushSettings &&
+      !flushProgress &&
+      !flushAfterPrayer &&
+      !flushTasbeeh &&
+      !flushPrayer &&
+      !flushNotif &&
+      !flushReadingPos
+    ) {
+      return
+    }
 
     saveSettingsJob?.cancel()
     saveProgressJob?.cancel()
+    saveAfterPrayerProgressJob?.cancel()
     saveTasbeehJob?.cancel()
     savePrayerSettingsJob?.cancel()
     saveNotificationSettingsJob?.cancel()
@@ -413,6 +470,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
     val settingsSnapshot = _settings.value
     val progressSnapshot = _dailyProgress.value
+    val afterPrayerSnapshot = _afterPrayerProgress.value
     val tasbeehSnapshot = _tasbeehState.value
     val prayerSnapshot = _prayerSettings.value
     val notifSnapshot = _notificationSettings.value
@@ -420,6 +478,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
     hasDirtySettings = false
     hasDirtyProgress = false
+    hasDirtyAfterPrayerProgress = false
     hasDirtyTasbeeh = false
     hasDirtyPrayerSettings = false
     hasDirtyNotificationSettings = false
@@ -428,6 +487,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch(Dispatchers.IO + NonCancellable) {
       if (flushSettings) repository.saveSettings(settingsSnapshot)
       if (flushProgress) repository.saveProgress(progressSnapshot)
+      if (flushAfterPrayer) repository.saveAfterPrayerProgress(afterPrayerSnapshot)
       if (flushTasbeeh) repository.saveTasbeehState(tasbeehSnapshot)
       if (flushPrayer) repository.savePrayerSettings(prayerSnapshot)
       if (flushNotif) repository.saveNotificationSettings(notifSnapshot)
@@ -461,6 +521,17 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       val snapshot = _dailyProgress.value
       hasDirtyProgress = false
       repository.saveProgress(snapshot)
+    }
+  }
+
+  private fun scheduleSaveAfterPrayerProgress() {
+    hasDirtyAfterPrayerProgress = true
+    saveAfterPrayerProgressJob?.cancel()
+    saveAfterPrayerProgressJob = viewModelScope.launch(Dispatchers.IO) {
+      delay(250L)
+      val snapshot = _afterPrayerProgress.value
+      hasDirtyAfterPrayerProgress = false
+      repository.saveAfterPrayerProgress(snapshot)
     }
   }
 
@@ -606,6 +677,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun selectTab(tab: AppTab) {
     autoAdvanceJob?.cancel()
+    _openedAfterPrayerCycle.value = null
     _activeCategoryId.value = null
     _showCategoryCompleted.value = false
     closeSurah()
@@ -829,12 +901,36 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun openCategory(categoryId: String) {
+  private fun resolveActiveAfterPrayerCycle(): AfterPrayerCycle {
+    return _openedAfterPrayerCycle.value ?: _currentAfterPrayerCycle.value
+  }
+
+  fun openCategory(categoryId: String, targetAfterPrayerCycleKey: String? = null) {
     autoAdvanceJob?.cancel()
     val category = _categories.value.firstOrNull { it.id == categoryId } ?: return
-    val progress = _dailyProgress.value.remainingByItem
+    val latestCycle = AfterPrayerCycleHelper.resolveCurrentCycle(_prayerSettings.value)
+    _currentAfterPrayerCycle.value = latestCycle
+
+    val effectiveCycle = if (categoryId == AFTER_PRAYER_CATEGORY_ID) {
+      val overrideCycle = AfterPrayerCycleHelper.parseCycleKey(
+        cycleKey = targetAfterPrayerCycleKey,
+        timeZone = _prayerSettings.value.resolvedTimeZone(),
+      )
+      _openedAfterPrayerCycle.value = overrideCycle
+      overrideCycle ?: latestCycle
+    } else {
+      _openedAfterPrayerCycle.value = null
+      latestCycle
+    }
+
     val firstIncomplete = category.items.indexOfFirst { item ->
-      (progress[item.id] ?: item.count) > 0
+      AfterPrayerCycleHelper.remainingForItem(
+        categoryId = categoryId,
+        item = item,
+        dailyProgress = _dailyProgress.value,
+        afterPrayerProgress = _afterPrayerProgress.value,
+        afterPrayerCycle = effectiveCycle,
+      ) > 0
     }
     _activeCategoryId.value = categoryId
     if (firstIncomplete == -1 && category.items.isNotEmpty()) {
@@ -850,6 +946,10 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     autoAdvanceJob?.cancel()
     val category = _categories.value.firstOrNull { it.id == categoryId } ?: return
     if (category.items.isEmpty()) return
+    if (categoryId == AFTER_PRAYER_CATEGORY_ID) {
+      _currentAfterPrayerCycle.value = AfterPrayerCycleHelper.resolveCurrentCycle(_prayerSettings.value)
+    }
+    _openedAfterPrayerCycle.value = null
     _activeCategoryId.value = categoryId
     _currentDhikrIndex.value = itemIndex.coerceIn(0, category.items.lastIndex)
     _showCategoryCompleted.value = false
@@ -857,6 +957,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun closeCategory() {
     autoAdvanceJob?.cancel()
+    _openedAfterPrayerCycle.value = null
     _activeCategoryId.value = null
     _showCategoryCompleted.value = false
   }
@@ -867,30 +968,56 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     val idx = _currentDhikrIndex.value
     val item = category.items.getOrNull(idx) ?: return
 
-    val today = repository.currentDateKey()
-    val currentProgress = if (_dailyProgress.value.date == today) {
-      _dailyProgress.value
-    } else {
-      DailyAdhkarProgress(date = today)
-    }
-    val currentRemaining = currentProgress.remainingByItem[item.id] ?: item.count
-    if (currentRemaining <= 0) return
+    val nextRemaining: Int
+    val allDoneAfterThis: Boolean
 
-    val nextRemaining = (currentRemaining - 1).coerceAtLeast(0)
-    val updatedMap = currentProgress.remainingByItem.toMutableMap().apply {
-      put(item.id, nextRemaining)
+    if (catId == AFTER_PRAYER_CATEGORY_ID) {
+      val cycle = resolveActiveAfterPrayerCycle()
+      val effCount = AfterPrayerCycleHelper.effectiveItemCount(catId, item, cycle.prayerId)
+      val currentCycleMap = _afterPrayerProgress.value.cyclesByKey[cycle.cycleKey].orEmpty()
+      val currentRemaining = currentCycleMap[item.id]?.coerceIn(0, effCount) ?: effCount
+      if (currentRemaining <= 0) return
+
+      nextRemaining = (currentRemaining - 1).coerceAtLeast(0)
+      val updatedCycleMap = currentCycleMap.toMutableMap().apply {
+        put(item.id, nextRemaining)
+      }
+      val updatedAllCycles = _afterPrayerProgress.value.cyclesByKey.toMutableMap().apply {
+        put(cycle.cycleKey, updatedCycleMap)
+      }
+      _afterPrayerProgress.value = AfterPrayerCycleProgress(cyclesByKey = updatedAllCycles)
+      scheduleSaveAfterPrayerProgress()
+
+      allDoneAfterThis = category.items.all { other ->
+        val otherEff = AfterPrayerCycleHelper.effectiveItemCount(catId, other, cycle.prayerId)
+        (updatedCycleMap[other.id]?.coerceIn(0, otherEff) ?: otherEff) <= 0
+      }
+    } else {
+      val today = repository.currentDateKey()
+      val currentProgress = if (_dailyProgress.value.date == today) {
+        _dailyProgress.value
+      } else {
+        DailyAdhkarProgress(date = today)
+      }
+      val currentRemaining = currentProgress.remainingByItem[item.id]?.coerceIn(0, item.count) ?: item.count
+      if (currentRemaining <= 0) return
+
+      nextRemaining = (currentRemaining - 1).coerceAtLeast(0)
+      val updatedMap = currentProgress.remainingByItem.toMutableMap().apply {
+        put(item.id, nextRemaining)
+      }
+      _dailyProgress.value = currentProgress.copy(remainingByItem = updatedMap)
+      scheduleSaveProgress()
+
+      allDoneAfterThis = category.items.all { other ->
+        (updatedMap[other.id]?.coerceIn(0, other.count) ?: other.count) <= 0
+      }
     }
-    _dailyProgress.value = currentProgress.copy(remainingByItem = updatedMap)
-    scheduleSaveProgress()
 
     val currentSettings = _settings.value
     if (nextRemaining == 0) {
       feedback.vibrateComplete(currentSettings.hapticEnabled, currentSettings.hapticStrength)
       feedback.playBeep(currentSettings.soundEnabled, isCompletion = true)
-
-      val allDoneAfterThis = category.items.all { other ->
-        (updatedMap[other.id] ?: other.count) <= 0
-      }
 
       if (currentSettings.autoAdvance) {
         autoAdvanceJob?.cancel()
@@ -947,13 +1074,27 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     val item = category.items.getOrNull(_currentDhikrIndex.value) ?: return
     _showCategoryCompleted.value = false
 
-    val today = repository.currentDateKey()
-    val cur = if (_dailyProgress.value.date == today) _dailyProgress.value else DailyAdhkarProgress(date = today)
-    val updatedMap = cur.remainingByItem.toMutableMap().apply {
-      put(item.id, item.count)
+    if (catId == AFTER_PRAYER_CATEGORY_ID) {
+      val cycle = resolveActiveAfterPrayerCycle()
+      val effCount = AfterPrayerCycleHelper.effectiveItemCount(catId, item, cycle.prayerId)
+      val currentCycleMap = _afterPrayerProgress.value.cyclesByKey[cycle.cycleKey].orEmpty()
+      val updatedCycleMap = currentCycleMap.toMutableMap().apply {
+        put(item.id, effCount)
+      }
+      val updatedAllCycles = _afterPrayerProgress.value.cyclesByKey.toMutableMap().apply {
+        put(cycle.cycleKey, updatedCycleMap)
+      }
+      _afterPrayerProgress.value = AfterPrayerCycleProgress(cyclesByKey = updatedAllCycles)
+      scheduleSaveAfterPrayerProgress()
+    } else {
+      val today = repository.currentDateKey()
+      val cur = if (_dailyProgress.value.date == today) _dailyProgress.value else DailyAdhkarProgress(date = today)
+      val updatedMap = cur.remainingByItem.toMutableMap().apply {
+        put(item.id, item.count)
+      }
+      _dailyProgress.value = cur.copy(remainingByItem = updatedMap)
+      scheduleSaveProgress()
     }
-    _dailyProgress.value = cur.copy(remainingByItem = updatedMap)
-    scheduleSaveProgress()
   }
 
   fun restartCategoryFromBeginning() {
@@ -963,12 +1104,24 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     _showCategoryCompleted.value = false
     _currentDhikrIndex.value = 0
 
-    val today = repository.currentDateKey()
-    val cur = if (_dailyProgress.value.date == today) _dailyProgress.value else DailyAdhkarProgress(date = today)
-    val updatedMap = cur.remainingByItem.toMutableMap()
-    category.items.forEach { item -> updatedMap[item.id] = item.count }
-    _dailyProgress.value = cur.copy(remainingByItem = updatedMap)
-    scheduleSaveProgress()
+    if (catId == AFTER_PRAYER_CATEGORY_ID) {
+      val cycle = resolveActiveAfterPrayerCycle()
+      val resetMap = category.items.associate { item ->
+        item.id to AfterPrayerCycleHelper.effectiveItemCount(catId, item, cycle.prayerId)
+      }
+      val updatedAllCycles = _afterPrayerProgress.value.cyclesByKey.toMutableMap().apply {
+        put(cycle.cycleKey, resetMap)
+      }
+      _afterPrayerProgress.value = AfterPrayerCycleProgress(cyclesByKey = updatedAllCycles)
+      scheduleSaveAfterPrayerProgress()
+    } else {
+      val today = repository.currentDateKey()
+      val cur = if (_dailyProgress.value.date == today) _dailyProgress.value else DailyAdhkarProgress(date = today)
+      val updatedMap = cur.remainingByItem.toMutableMap()
+      category.items.forEach { item -> updatedMap[item.id] = item.count }
+      _dailyProgress.value = cur.copy(remainingByItem = updatedMap)
+      scheduleSaveProgress()
+    }
   }
 
   // Tasbeeh actions
@@ -1062,7 +1215,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   // Prayer settings actions
   private inline fun updatePrayerState(transform: (PrayerSettings) -> PrayerSettings) {
-    _prayerSettings.value = transform(_prayerSettings.value)
+    val updated = transform(_prayerSettings.value)
+    _prayerSettings.value = updated
+    _currentAfterPrayerCycle.value = AfterPrayerCycleHelper.resolveCurrentCycle(updated)
     recalculatePrayerSchedule()
     scheduleSavePrayerSettings()
     rescheduleNotifications()
@@ -1196,12 +1351,20 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun resetTodayAdhkarProgress(onDone: () -> Unit) {
     saveProgressJob?.cancel()
+    saveAfterPrayerProgressJob?.cancel()
     hasDirtyProgress = false
+    hasDirtyAfterPrayerProgress = false
     val today = repository.currentDateKey()
+    val activeCycleKey = _currentAfterPrayerCycle.value.cycleKey
     _dailyProgress.value = DailyAdhkarProgress(date = today)
+    _afterPrayerProgress.value = AfterPrayerCycleProgress(
+      cyclesByKey = _afterPrayerProgress.value.cyclesByKey.filterKeys { cycleKey ->
+        cycleKey != activeCycleKey && !cycleKey.startsWith("$today:")
+      },
+    )
     viewModelScope.launch {
       withContext(Dispatchers.IO) {
-        repository.resetTodayProgress()
+        repository.resetTodayProgress(activeCycleKey)
       }
       onDone()
     }
@@ -1236,6 +1399,10 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
           hasDirtyProgress = false
           repository.saveProgress(_dailyProgress.value)
         }
+        if (hasDirtyAfterPrayerProgress) {
+          hasDirtyAfterPrayerProgress = false
+          repository.saveAfterPrayerProgress(_afterPrayerProgress.value)
+        }
         if (hasDirtyTasbeeh) {
           hasDirtyTasbeeh = false
           repository.saveTasbeehState(_tasbeehState.value)
@@ -1262,21 +1429,27 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       if (res.isSuccess) {
         saveSettingsJob?.cancel()
         saveProgressJob?.cancel()
+        saveAfterPrayerProgressJob?.cancel()
         saveTasbeehJob?.cancel()
         savePrayerSettingsJob?.cancel()
         saveNotificationSettingsJob?.cancel()
         hasDirtySettings = false
         hasDirtyProgress = false
+        hasDirtyAfterPrayerProgress = false
         hasDirtyTasbeeh = false
         hasDirtyPrayerSettings = false
         hasDirtyNotificationSettings = false
         withContext(Dispatchers.IO) {
           _settings.value = repository.settingsFlow.first()
           _dailyProgress.value = repository.progressFlow.first()
+          _afterPrayerProgress.value = repository.afterPrayerProgressFlow.first()
           _tasbeehState.value = repository.tasbeehFlow.first()
           val loadedPrayer = repository.prayerSettingsFlow.first()
+          val now = System.currentTimeMillis()
           _prayerSettings.value = loadedPrayer
-          _prayerSchedule.value = AdhanCalculator.calculateSchedule(loadedPrayer)
+          _prayerSchedule.value = AdhanCalculator.calculateSchedule(loadedPrayer, now)
+          _currentAfterPrayerCycle.value =
+            AfterPrayerCycleHelper.resolveCurrentCycle(loadedPrayer, now)
           _notificationSettings.value = repository.notificationSettingsFlow.first()
         }
         rescheduleNotifications()

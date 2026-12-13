@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AdhkarCategory
+import com.example.model.AfterPrayerCycleProgress
 import com.example.model.AppSettings
 import com.example.model.AppThemeId
 import com.example.model.DailyAdhkarProgress
@@ -58,6 +59,7 @@ class AdhkarRepository(private val context: Context) {
 
     val PROGRESS_DATE = stringPreferencesKey("progress_date")
     val PROGRESS_JSON = stringPreferencesKey("progress_json")
+    val AFTER_PRAYER_CYCLES_JSON = stringPreferencesKey("after_prayer_cycles_json")
 
     val TASBEEH_PRESET = stringPreferencesKey("tasbeeh_preset")
     val TASBEEH_CUSTOM_TEXT = stringPreferencesKey("tasbeeh_custom_text")
@@ -198,9 +200,19 @@ class AdhkarRepository(private val context: Context) {
         if (storedDate != today) {
           DailyAdhkarProgress(date = today, remainingByItem = emptyMap())
         } else {
-          DailyAdhkarProgress(date = today, remainingByItem = parseProgressMap(raw))
+          DailyAdhkarProgress(
+            date = today,
+            remainingByItem = parseProgressMap(raw).filterKeys { !it.startsWith("p_") },
+          )
         }
       }
+      .distinctUntilChanged()
+
+  val afterPrayerProgressFlow: Flow<AfterPrayerCycleProgress> =
+    context.azkarDataStore.data
+      .map { prefs -> prefs[Keys.AFTER_PRAYER_CYCLES_JSON] ?: "{}" }
+      .distinctUntilChanged()
+      .map { raw -> AfterPrayerCycleProgress(cyclesByKey = parseAfterPrayerCyclesMap(raw)) }
       .distinctUntilChanged()
 
   val tasbeehFlow: Flow<TasbeehState> =
@@ -288,18 +300,34 @@ class AdhkarRepository(private val context: Context) {
 
   suspend fun saveProgress(progress: DailyAdhkarProgress) {
     val today = currentDateKey()
-    val mapToSave = if (progress.date == today) progress.remainingByItem else emptyMap()
+    val mapToSave = if (progress.date == today) {
+      progress.remainingByItem.filterKeys { !it.startsWith("p_") }
+    } else {
+      emptyMap()
+    }
     context.azkarDataStore.edit { prefs ->
       prefs[Keys.PROGRESS_DATE] = today
       prefs[Keys.PROGRESS_JSON] = encodeProgressMap(mapToSave)
     }
   }
 
-  suspend fun resetTodayProgress() {
+  suspend fun saveAfterPrayerProgress(progress: AfterPrayerCycleProgress) {
+    val pruned = pruneAfterPrayerCycles(progress.cyclesByKey)
+    context.azkarDataStore.edit { prefs ->
+      prefs[Keys.AFTER_PRAYER_CYCLES_JSON] = encodeAfterPrayerCyclesMap(pruned)
+    }
+  }
+
+  suspend fun resetTodayProgress(activeCycleKey: String? = null) {
     val today = currentDateKey()
     context.azkarDataStore.edit { prefs ->
       prefs[Keys.PROGRESS_DATE] = today
       prefs[Keys.PROGRESS_JSON] = "{}"
+      val existingCycles = parseAfterPrayerCyclesMap(prefs[Keys.AFTER_PRAYER_CYCLES_JSON] ?: "{}")
+      val filteredCycles = existingCycles.filterKeys { cycleKey ->
+        cycleKey != activeCycleKey && !cycleKey.startsWith("$today:")
+      }
+      prefs[Keys.AFTER_PRAYER_CYCLES_JSON] = encodeAfterPrayerCyclesMap(filteredCycles)
     }
   }
 
@@ -395,6 +423,7 @@ class AdhkarRepository(private val context: Context) {
   suspend fun exportBackupJson(): String {
     val settings = settingsFlow.first()
     val progress = progressFlow.first()
+    val afterPrayer = afterPrayerProgressFlow.first()
     val tasbeeh = tasbeehFlow.first()
     val prayer = prayerSettingsFlow.first()
     val notifications = notificationSettingsFlow.first()
@@ -424,6 +453,14 @@ class AdhkarRepository(private val context: Context) {
       put("remainingByItem", itemsObj)
     }
     root.put("progress", progressObj)
+
+    val cyclesObj = JSONObject()
+    afterPrayer.cyclesByKey.forEach { (cycleKey, itemMap) ->
+      val itemObj = JSONObject()
+      itemMap.forEach { (id, rem) -> itemObj.put(id, rem) }
+      cyclesObj.put(cycleKey, itemObj)
+    }
+    root.put("afterPrayerCycles", cyclesObj)
 
     val tasbeehObj = JSONObject().apply {
       put("selectedPresetId", tasbeeh.selectedPresetId)
@@ -498,10 +535,16 @@ class AdhkarRepository(private val context: Context) {
           val keys = remObj.keys()
           while (keys.hasNext()) {
             val key = keys.next()
-            importedMap[key] = remObj.getInt(key).coerceAtLeast(0)
+            if (!key.startsWith("p_")) {
+              (remObj.opt(key) as? Number)?.toInt()?.coerceAtLeast(0)?.let {
+                importedMap[key] = it
+              }
+            }
           }
         }
       }
+      val cyclesObj = root.optJSONObject("afterPrayerCycles")
+      val importedCycles = cyclesObj?.let { parseAfterPrayerCyclesJsonObject(it) }
 
       context.azkarDataStore.edit { prefs ->
         if (settingsObj != null) {
@@ -535,6 +578,11 @@ class AdhkarRepository(private val context: Context) {
         if (progressObj != null) {
           prefs[Keys.PROGRESS_DATE] = today
           prefs[Keys.PROGRESS_JSON] = encodeProgressMap(importedMap)
+        }
+
+        if (importedCycles != null) {
+          prefs[Keys.AFTER_PRAYER_CYCLES_JSON] =
+            encodeAfterPrayerCyclesMap(pruneAfterPrayerCycles(importedCycles))
         }
 
         if (tasbeehObj != null) {
@@ -641,7 +689,10 @@ class AdhkarRepository(private val context: Context) {
         val keys = obj.keys()
         while (keys.hasNext()) {
           val k = keys.next()
-          put(k, obj.getInt(k).coerceAtLeast(0))
+          val num = obj.opt(k) as? Number
+          if (num != null) {
+            put(k, num.toInt().coerceAtLeast(0))
+          }
         }
       }
     } catch (_: Exception) {
@@ -653,6 +704,58 @@ class AdhkarRepository(private val context: Context) {
     val obj = JSONObject()
     map.forEach { (k, v) -> obj.put(k, v) }
     return obj.toString()
+  }
+
+  private fun parseAfterPrayerCyclesMap(raw: String): Map<String, Map<String, Int>> {
+    return try {
+      parseAfterPrayerCyclesJsonObject(JSONObject(raw))
+    } catch (_: Exception) {
+      emptyMap()
+    }
+  }
+
+  private fun parseAfterPrayerCyclesJsonObject(obj: JSONObject): Map<String, Map<String, Int>> {
+    return buildMap {
+      val cycleKeys = obj.keys()
+      while (cycleKeys.hasNext()) {
+        val cycleKey = cycleKeys.next()
+        val itemObj = obj.optJSONObject(cycleKey) ?: continue
+        val itemMap = buildMap {
+          val itemKeys = itemObj.keys()
+          while (itemKeys.hasNext()) {
+            val itemKey = itemKeys.next()
+            val num = itemObj.opt(itemKey) as? Number
+            if (num != null) {
+              put(itemKey, num.toInt().coerceAtLeast(0))
+            }
+          }
+        }
+        if (itemMap.isNotEmpty()) {
+          put(cycleKey, itemMap)
+        }
+      }
+    }
+  }
+
+  private fun encodeAfterPrayerCyclesMap(map: Map<String, Map<String, Int>>): String {
+    val obj = JSONObject()
+    map.forEach { (cycleKey, itemMap) ->
+      val itemObj = JSONObject()
+      itemMap.forEach { (itemKey, rem) -> itemObj.put(itemKey, rem) }
+      obj.put(cycleKey, itemObj)
+    }
+    return obj.toString()
+  }
+
+  private fun pruneAfterPrayerCycles(
+    map: Map<String, Map<String, Int>>,
+    maxCyclesToKeep: Int = 15,
+  ): Map<String, Map<String, Int>> {
+    if (map.size <= maxCyclesToKeep) return map
+    return map.entries
+      .sortedByDescending { it.key }
+      .take(maxCyclesToKeep)
+      .associate { it.key to it.value }
   }
 }
 

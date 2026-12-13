@@ -17,7 +17,9 @@ object NotificationScheduler {
   const val EXTRA_NOTIF_ID = "extra_notif_id"
   const val EXTRA_TARGET_TAB = "extra_target_tab"
   const val EXTRA_TARGET_CATEGORY_ID = "extra_target_category_id"
+  const val EXTRA_TARGET_CYCLE_KEY = "extra_target_cycle_key"
 
+  @Synchronized
   fun rescheduleAll(
     context: Context,
     prayerSettings: PrayerSettings,
@@ -68,6 +70,9 @@ object NotificationScheduler {
       putExtra(EXTRA_TARGET_TAB, spec.targetTab)
       if (!spec.targetCategoryId.isNullOrBlank()) {
         putExtra(EXTRA_TARGET_CATEGORY_ID, spec.targetCategoryId)
+      }
+      if (!spec.targetCycleKey.isNullOrBlank()) {
+        putExtra(EXTRA_TARGET_CYCLE_KEY, spec.targetCycleKey)
       }
     }
 

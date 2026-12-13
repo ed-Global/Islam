@@ -362,15 +362,21 @@ private class JsonCursor(private val src: String) {
     skipWhitespace()
     val start = pos
     if (pos < src.length && src[pos] == '-') pos++
+    val digitStart = pos
     while (pos < src.length && src[pos] in '0'..'9') pos++
+    if (pos == digitStart) {
+      throw IllegalArgumentException("Expected number at index $start")
+    }
     if (pos < src.length && (src[pos] == '.' || src[pos] == 'e' || src[pos] == 'E')) {
       while (pos < src.length) {
         val c = src[pos]
         if (c in '0'..'9' || c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-') pos++ else break
       }
-      return src.substring(start, pos).toDouble().toLong()
+      return src.substring(start, pos).toDoubleOrNull()?.toLong()
+        ?: throw IllegalArgumentException("Invalid number at index $start")
     }
-    return src.substring(start, pos).toLong()
+    return src.substring(start, pos).toLongOrNull()
+      ?: throw IllegalArgumentException("Invalid number at index $start")
   }
 
   fun skipValue() {

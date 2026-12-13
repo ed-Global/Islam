@@ -38,42 +38,46 @@ class MushafRepository(private val context: Context) {
   private var cachedCatalog: ParsedQuranCatalog? = null
   private val tafsirCache = LinkedHashMap<String, Map<Int, String>>()
 
-  private suspend fun ensureCatalogLoaded(): ParsedQuranCatalog = cacheMutex.withLock {
+  private suspend fun ensureCatalogLoaded(): ParsedQuranCatalog? = cacheMutex.withLock {
     cachedCatalog?.let { return it }
-    val rawQuran = context.assets.open("data/quran.json").bufferedReader(Charsets.UTF_8).use {
-      it.readText()
-    }
-    val parsedQuran = MushafDataParser.parseQuranJson(rawQuran)
-    val pagesMap = try {
-      val rawPages = context.assets.open("data/pages.json").bufferedReader(Charsets.UTF_8).use {
+    return try {
+      val rawQuran = context.assets.open("data/quran.json").bufferedReader(Charsets.UTF_8).use {
         it.readText()
       }
-      MushafDataParser.parsePagesJson(rawPages)
+      val parsedQuran = MushafDataParser.parseQuranJson(rawQuran)
+      val pagesMap = try {
+        val rawPages = context.assets.open("data/pages.json").bufferedReader(Charsets.UTF_8).use {
+          it.readText()
+        }
+        MushafDataParser.parsePagesJson(rawPages)
+      } catch (_: Exception) {
+        emptyMap()
+      }
+      val enriched = MushafDataParser.attachPages(parsedQuran, pagesMap)
+      cachedCatalog = enriched
+      enriched
     } catch (_: Exception) {
-      emptyMap()
+      null
     }
-    val enriched = MushafDataParser.attachPages(parsedQuran, pagesMap)
-    cachedCatalog = enriched
-    enriched
   }
 
   suspend fun loadSurahSummaries(): List<SurahSummary> = withContext(Dispatchers.IO) {
-    ensureCatalogLoaded().summaries
+    ensureCatalogLoaded()?.summaries ?: emptyList()
   }
 
   suspend fun findPageTarget(pageNumber: Int): MushafPageTarget? = withContext(Dispatchers.IO) {
-    ensureCatalogLoaded().firstVerseByPage[pageNumber]
+    ensureCatalogLoaded()?.firstVerseByPage?.get(pageNumber)
   }
 
   suspend fun findPageForAyah(surahId: Int, ayahId: Int): Int = withContext(Dispatchers.IO) {
-    ensureCatalogLoaded().versesBySurahId[surahId]
+    ensureCatalogLoaded()?.versesBySurahId?.get(surahId)
       ?.firstOrNull { it.id == ayahId }
       ?.page
       ?: 0
   }
 
   suspend fun loadSurahContent(surahId: Int): SurahContent? = withContext(Dispatchers.IO) {
-    val catalog = ensureCatalogLoaded()
+    val catalog = ensureCatalogLoaded() ?: return@withContext null
     val summary = catalog.summaries.firstOrNull { it.id == surahId } ?: return@withContext null
     val verses = catalog.versesBySurahId[surahId] ?: return@withContext null
     // Show separate Basmalah header for all surahs except Al-Fatihah (where verse 1 already is Basmalah in quran-json) and At-Tawbah (9)

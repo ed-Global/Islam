@@ -137,6 +137,7 @@ data class ScheduledNotificationSpec(
   val body: String,
   val targetTab: String,
   val targetCategoryId: String?,
+  val targetCycleKey: String? = null,
 )
 
 @Immutable

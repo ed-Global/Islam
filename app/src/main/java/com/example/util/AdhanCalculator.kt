@@ -124,11 +124,12 @@ object AdhanCalculator {
       ),
     )
 
+    val tomorrowFajrMillis = maxOf(tomorrowRaw.fajr, todayRaw.isha + 60_000L)
     return PrayerSchedule(
       dateKey = dateKey,
       entries = entries,
-      tomorrowFajrMillis = tomorrowRaw.fajr,
-      tomorrowFajrFormatted = formatPrayerTime(formatter, tomorrowRaw.fajr),
+      tomorrowFajrMillis = tomorrowFajrMillis,
+      tomorrowFajrFormatted = formatPrayerTime(formatter, tomorrowFajrMillis),
     )
   }
 
@@ -223,18 +224,28 @@ object AdhanCalculator {
       nextSolar = nextSolar,
     ) ?: (transitHours + 6.0)
 
-    val asrTangent = madhab.shadowFactor.toDouble() + tan(abs(degToRad(latitude - transitDecl)))
-    val asrAltitude = radToDeg(atan(1.0 / asrTangent))
-    val asrHours = hourAngleHours(
-      m0 = transitM,
-      altitudeDeg = asrAltitude,
-      afterTransit = true,
-      latitude = latitude,
-      longitude = longitude,
-      prevSolar = prevSolar,
-      solar = solar,
-      nextSolar = nextSolar,
-    ) ?: (transitHours + 3.5)
+    val asrZenithDeg = abs(latitude - transitDecl)
+    val asrHours = if (asrZenithDeg >= 89.5) {
+      (transitHours + maghribHours) / 2.0
+    } else {
+      val asrTangent = madhab.shadowFactor.toDouble() + tan(degToRad(asrZenithDeg))
+      val asrAltitude = radToDeg(atan(1.0 / asrTangent))
+      val computedAsr = hourAngleHours(
+        m0 = transitM,
+        altitudeDeg = asrAltitude,
+        afterTransit = true,
+        latitude = latitude,
+        longitude = longitude,
+        prevSolar = prevSolar,
+        solar = solar,
+        nextSolar = nextSolar,
+      )
+      if (computedAsr != null && computedAsr > transitHours && computedAsr < maghribHours) {
+        computedAsr
+      } else {
+        (transitHours + maghribHours) / 2.0
+      }
+    }
 
     var nextM0 = unwindAngle(nextSolar.rightAscension - longitude - nextSolar.apparentSiderealTime) / 360.0
     while (nextM0 - targetTransitM > 0.5) nextM0 -= 1.0
@@ -277,15 +288,25 @@ object AdhanCalculator {
       ) ?: (maghribHours + nightHours / 2.0)
     }
 
-    val fajr = toRoundedLocalMillis(utcMidnightMillis, fajrHours, 0)
-    val sunrise = toRoundedLocalMillis(utcMidnightMillis, sunriseHours, method.sunriseAdjustmentMin)
-    val dhuhr = toRoundedLocalMillis(utcMidnightMillis, transitHours, method.dhuhrAdjustmentMin)
-    val asr = toRoundedLocalMillis(utcMidnightMillis, asrHours, method.asrAdjustmentMin)
-    val maghrib = toRoundedLocalMillis(utcMidnightMillis, maghribHours, method.maghribAdjustmentMin)
-    val isha = toRoundedLocalMillis(utcMidnightMillis, ishaHours, 0)
+    val rawFajr = toRoundedLocalMillis(utcMidnightMillis, fajrHours, 0)
+    val rawSunrise = toRoundedLocalMillis(utcMidnightMillis, sunriseHours, method.sunriseAdjustmentMin)
+    val rawDhuhr = toRoundedLocalMillis(utcMidnightMillis, transitHours, method.dhuhrAdjustmentMin)
+    val rawAsr = toRoundedLocalMillis(utcMidnightMillis, asrHours, method.asrAdjustmentMin)
+    val rawMaghrib = toRoundedLocalMillis(utcMidnightMillis, maghribHours, method.maghribAdjustmentMin)
+    val rawIsha = toRoundedLocalMillis(utcMidnightMillis, ishaHours, 0)
+
+    val sunrise = maxOf(rawSunrise, rawFajr + 60_000L)
+    val dhuhr = maxOf(rawDhuhr, sunrise + 60_000L)
+    val maghrib = maxOf(rawMaghrib, dhuhr + 120_000L)
+    val asr = if (rawAsr in (dhuhr + 1L) until maghrib) {
+      rawAsr
+    } else {
+      (dhuhr + maghrib) / 2L
+    }
+    val isha = maxOf(rawIsha, maghrib + 60_000L)
 
     return RawPrayerInstants(
-      fajr = fajr,
+      fajr = rawFajr,
       sunrise = sunrise,
       dhuhr = dhuhr,
       asr = asr,

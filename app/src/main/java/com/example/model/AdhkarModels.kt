@@ -126,3 +126,9 @@ data class DailyAdhkarProgress(
   // Map of dhikrId -> remaining count (if absent, defaults to item.count)
   val remainingByItem: Map<String, Int> = emptyMap(),
 )
+
+@Immutable
+data class AfterPrayerCycleProgress(
+  // Map of cycleKey ("yyyy-MM-dd:prayerId") -> Map of dhikrId -> remaining count
+  val cyclesByKey: Map<String, Map<String, Int>> = emptyMap(),
+)

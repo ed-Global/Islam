@@ -289,4 +289,30 @@ class NotificationPlannerTest {
     assertEquals(1, specs.count { it.type == NotificationType.FRIDAY_KAHF })
     assertTrue(specs.count { it.type == NotificationType.FASTING } >= 2)
   }
+
+  @Test
+  fun afterPrayerSpecsIncludeTargetCycleKeyAndFridayJumuahTitle() {
+    // 2026-12-10 00:05 Thu -> covers Friday 2026-12-11
+    val startCal = Calendar.getInstance(cairoTz).apply {
+      clear()
+      set(2026, Calendar.DECEMBER, 10, 0, 5, 0)
+    }
+    val specs = NotificationPlanner.build7DaySchedule(
+      prayerSettings = defaultPrayerSettings,
+      notificationSettings = NotificationSettings(),
+      nowMillis = startCal.timeInMillis,
+      timeZone = cairoTz,
+    )
+
+    val afterPrayerSpecs = specs.filter { it.type == NotificationType.AFTER_PRAYER }
+    assertEquals(35, afterPrayerSpecs.size)
+    assertTrue(afterPrayerSpecs.all { !it.targetCycleKey.isNullOrBlank() })
+
+    val fridayAfterDhuhr = afterPrayerSpecs.first { it.targetCycleKey == "2026-12-11:dhuhr" }
+    assertEquals("أذكار بعد صلاة الجمعة", fridayAfterDhuhr.title)
+    assertEquals("after_prayer", fridayAfterDhuhr.targetCategoryId)
+
+    val thursdayAfterDhuhr = afterPrayerSpecs.first { it.targetCycleKey == "2026-12-10:dhuhr" }
+    assertEquals("أذكار بعد صلاة الظهر", thursdayAfterDhuhr.title)
+  }
 }

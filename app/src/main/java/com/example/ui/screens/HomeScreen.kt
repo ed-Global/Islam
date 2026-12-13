@@ -65,12 +65,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.model.AdhkarCategory
+import com.example.model.AfterPrayerCycleProgress
 import com.example.model.AppSettings
 import com.example.model.DailyAdhkarProgress
 import com.example.model.TasbeehState
 import com.example.ui.components.ArabesqueHeaderBackground
 import com.example.ui.components.categoryIcon
 import com.example.ui.theme.LocalAzkarColors
+import com.example.util.AFTER_PRAYER_CATEGORY_ID
+import com.example.util.AfterPrayerCycle
+import com.example.util.AfterPrayerCycleHelper
 import com.example.util.ArabicDateFormatter
 import com.example.viewmodel.SearchableDhikr
 import com.example.viewmodel.normalizeArabicForSearch
@@ -82,6 +86,8 @@ fun HomeScreen(
   categories: List<AdhkarCategory>,
   searchIndex: List<SearchableDhikr>,
   dailyProgress: DailyAdhkarProgress,
+  afterPrayerProgress: AfterPrayerCycleProgress,
+  afterPrayerCycle: AfterPrayerCycle,
   tasbeehState: TasbeehState,
   settings: AppSettings,
   onOpenCategory: (String) -> Unit,
@@ -123,9 +129,15 @@ fun HomeScreen(
   val chunkedPrimary = remember(primaryCategories) { primaryCategories.chunked(2) }
   val chunkedExtra = remember(extraCategories) { extraCategories.chunked(2) }
   val chunkedSearch = remember(searchResults) { searchResults.chunked(2) }
-  val completedByCategory = remember(categories, dailyProgress) {
+  val completedByCategory = remember(categories, dailyProgress, afterPrayerProgress, afterPrayerCycle) {
     categories.associate { cat ->
-      cat.id to cat.items.count { item -> (dailyProgress.remainingByItem[item.id] ?: item.count) <= 0 }
+      cat.id to AfterPrayerCycleHelper.completedCountForCategory(
+        categoryId = cat.id,
+        items = cat.items,
+        dailyProgress = dailyProgress,
+        afterPrayerProgress = afterPrayerProgress,
+        afterPrayerCycle = afterPrayerCycle,
+      )
     }
   }
   val completedDailyAdhkar = remember(completedByCategory) {
@@ -362,9 +374,21 @@ fun HomeScreen(
               horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
               pair.forEach { result ->
-                val remaining = dailyProgress.remainingByItem[result.item.id] ?: result.item.count
+                val effCount = AfterPrayerCycleHelper.effectiveItemCount(
+                  categoryId = result.categoryId,
+                  item = result.item,
+                  prayerId = afterPrayerCycle.prayerId,
+                )
+                val remaining = AfterPrayerCycleHelper.remainingForItem(
+                  categoryId = result.categoryId,
+                  item = result.item,
+                  dailyProgress = dailyProgress,
+                  afterPrayerProgress = afterPrayerProgress,
+                  afterPrayerCycle = afterPrayerCycle,
+                )
                 SearchResultCard(
                   result = result,
+                  effectiveCount = effCount,
                   isDone = remaining <= 0,
                   onClick = { onOpenDhikr(result.categoryId, result.itemIndex) },
                   modifier = Modifier.weight(1f),
@@ -381,10 +405,22 @@ fun HomeScreen(
             key = { it.item.id },
             contentType = { "search_item" },
           ) { result ->
-            val remaining = dailyProgress.remainingByItem[result.item.id] ?: result.item.count
+            val effCount = AfterPrayerCycleHelper.effectiveItemCount(
+              categoryId = result.categoryId,
+              item = result.item,
+              prayerId = afterPrayerCycle.prayerId,
+            )
+            val remaining = AfterPrayerCycleHelper.remainingForItem(
+              categoryId = result.categoryId,
+              item = result.item,
+              dailyProgress = dailyProgress,
+              afterPrayerProgress = afterPrayerProgress,
+              afterPrayerCycle = afterPrayerCycle,
+            )
             val isDone = remaining <= 0
             SearchResultCard(
               result = result,
+              effectiveCount = effCount,
               isDone = isDone,
               onClick = { onOpenDhikr(result.categoryId, result.itemIndex) },
               modifier = Modifier
@@ -427,8 +463,14 @@ fun HomeScreen(
               horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
               pair.forEach { category ->
+                val displaySubtitle = if (category.id == AFTER_PRAYER_CATEGORY_ID) {
+                  "دورة صلاة ${afterPrayerCycle.displayPrayerNameAr}"
+                } else {
+                  category.subtitle
+                }
                 CategoryCard(
                   category = category,
+                  subtitleOverride = displaySubtitle,
                   completedCount = completedByCategory[category.id] ?: 0,
                   totalCount = category.items.size,
                   isRecommended = category.id == recommendedId,
@@ -450,9 +492,15 @@ fun HomeScreen(
             val completedCount = completedByCategory[category.id] ?: 0
             val totalCount = category.items.size
             val isRecommended = category.id == recommendedId
+            val displaySubtitle = if (category.id == AFTER_PRAYER_CATEGORY_ID) {
+              "دورة صلاة ${afterPrayerCycle.displayPrayerNameAr}"
+            } else {
+              category.subtitle
+            }
 
             CategoryCard(
               category = category,
+              subtitleOverride = displaySubtitle,
               completedCount = completedCount,
               totalCount = totalCount,
               isRecommended = isRecommended,
@@ -533,6 +581,7 @@ fun HomeScreen(
 @Composable
 private fun SearchResultCard(
   result: SearchableDhikr,
+  effectiveCount: Int,
   isDone: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
@@ -574,7 +623,7 @@ private fun SearchResultCard(
           color = if (isDone) accent.copy(alpha = 0.18f) else primary.copy(alpha = 0.1f),
         ) {
           Text(
-            text = if (isDone) "تمت القراءة" else "${result.item.count}×",
+            text = if (isDone) "تمت القراءة" else "${effectiveCount}×",
             style = MaterialTheme.typography.labelSmall,
             color = if (isDone) accent else primary,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -700,6 +749,7 @@ private fun CategoryCard(
   isRecommended: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
+  subtitleOverride: String = category.subtitle,
 ) {
   val primary = MaterialTheme.colorScheme.primary
   val accent = LocalAzkarColors.current.accent
@@ -760,6 +810,7 @@ private fun CategoryCard(
               color = MaterialTheme.colorScheme.onSurface,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false),
             )
             if (isRecommended && !isDone) {
               Surface(
@@ -770,15 +821,16 @@ private fun CategoryCard(
                   text = "وقتها الآن",
                   style = MaterialTheme.typography.labelMedium,
                   color = primary,
+                  maxLines = 1,
                   modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 )
               }
             }
           }
-          if (category.subtitle.isNotBlank()) {
+          if (subtitleOverride.isNotBlank()) {
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-              text = category.subtitle,
+              text = subtitleOverride,
               style = MaterialTheme.typography.bodySmall,
               color = LocalAzkarColors.current.mutedText,
               maxLines = 1,

@@ -21,6 +21,7 @@ object AzkarNotificationManager {
 
   const val EXTRA_TARGET_TAB = "extra_target_tab"
   const val EXTRA_TARGET_CATEGORY_ID = "extra_target_category_id"
+  const val EXTRA_TARGET_CYCLE_KEY = "extra_target_cycle_key"
   private const val TEST_NOTIFICATION_ID = 9999
 
   fun hasNotificationPermission(context: Context): Boolean {
@@ -76,6 +77,7 @@ object AzkarNotificationManager {
     notificationId: Int,
     targetTab: String,
     targetCategoryId: String?,
+    targetCycleKey: String? = null,
   ): Boolean {
     createChannels(context)
     if (!hasNotificationPermission(context)) return false
@@ -86,6 +88,9 @@ object AzkarNotificationManager {
       putExtra(EXTRA_TARGET_TAB, targetTab)
       if (!targetCategoryId.isNullOrBlank()) {
         putExtra(EXTRA_TARGET_CATEGORY_ID, targetCategoryId)
+      }
+      if (!targetCycleKey.isNullOrBlank()) {
+        putExtra(EXTRA_TARGET_CYCLE_KEY, targetCycleKey)
       }
     }
 

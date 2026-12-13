@@ -156,4 +156,63 @@ class AdhanCalculatorTest {
     assertTrue(countdown.isTomorrow)
     assertTrue(countdown.remainingMillis > 4 * 3_600_000L)
   }
+
+  @Test
+  fun highAndPolarLatitudesAlwaysProduceValidOrderedTimesAcrossSolstices() {
+    val utc = TimeZone.getTimeZone("UTC")
+    val latitudes = listOf(59.33, 69.65, 78.22, -78.22)
+    val months = listOf(Calendar.JUNE, Calendar.DECEMBER)
+
+    for (lat in latitudes) {
+      for (month in months) {
+        val cal = Calendar.getInstance(utc).apply {
+          clear()
+          set(2026, month, 21, 12, 0, 0)
+        }
+        val settings = PrayerSettings(
+          calculationMethod = PrayerCalculationMethod.MUSLIM_WORLD_LEAGUE,
+          madhab = PrayerMadhab.HANAFI,
+          useGpsLocation = true,
+          hasGpsCoordinates = true,
+          gpsLatitude = lat,
+          gpsLongitude = 18.95,
+        )
+        val schedule = AdhanCalculator.calculateSchedule(
+          settings = settings,
+          nowMillis = cal.timeInMillis,
+          timeZone = utc,
+        )
+        assertEquals(6, schedule.entries.size)
+        for (i in 0 until schedule.entries.lastIndex) {
+          assertTrue(
+            "Ordered times failed for lat=$lat month=$month between ${schedule.entries[i].prayerId} and ${schedule.entries[i + 1].prayerId}",
+            schedule.entries[i].timeMillis < schedule.entries[i + 1].timeMillis,
+          )
+        }
+        assertTrue(
+          "Tomorrow fajr failed ordering for lat=$lat month=$month",
+          schedule.entries.last().timeMillis < schedule.tomorrowFajrMillis,
+        )
+      }
+    }
+  }
+
+  @Test
+  fun cairoDstTransitionDayRemainsStrictlyOrdered() {
+    val cairoTz = TimeZone.getTimeZone("Africa/Cairo")
+    val dstDay = Calendar.getInstance(cairoTz).apply {
+      clear()
+      set(2026, Calendar.APRIL, 24, 12, 0, 0)
+    }
+    val schedule = AdhanCalculator.calculateSchedule(
+      settings = PrayerSettings(useGpsLocation = false),
+      nowMillis = dstDay.timeInMillis,
+      timeZone = cairoTz,
+    )
+    assertEquals("2026-04-24", schedule.dateKey)
+    for (i in 0 until schedule.entries.lastIndex) {
+      assertTrue(schedule.entries[i].timeMillis < schedule.entries[i + 1].timeMillis)
+    }
+    assertTrue(schedule.entries.last().timeMillis < schedule.tomorrowFajrMillis)
+  }
 }

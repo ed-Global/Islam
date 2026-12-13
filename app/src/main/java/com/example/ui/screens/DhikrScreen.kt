@@ -90,6 +90,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AdhkarCategory
+import com.example.model.AfterPrayerCycleProgress
 import com.example.model.AppSettings
 import com.example.model.DailyAdhkarProgress
 import com.example.model.DhikrFontChoice
@@ -97,6 +98,9 @@ import com.example.ui.components.CircularProgressCounterButton
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.CairoFontFamily
 import com.example.ui.theme.LocalAzkarColors
+import com.example.util.AFTER_PRAYER_CATEGORY_ID
+import com.example.util.AfterPrayerCycle
+import com.example.util.AfterPrayerCycleHelper
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,6 +110,8 @@ fun DhikrScreen(
   currentIndex: Int,
   showCompletedView: Boolean,
   dailyProgress: DailyAdhkarProgress,
+  afterPrayerProgress: AfterPrayerCycleProgress,
+  afterPrayerCycle: AfterPrayerCycle,
   settings: AppSettings,
   onTapCount: () -> Unit,
   onPrevious: () -> Unit,
@@ -125,10 +131,17 @@ fun DhikrScreen(
   val clipboardManager = LocalClipboardManager.current
   var showIndexSheet by rememberSaveable { mutableStateOf(false) }
 
+  val isAfterPrayer = category.id == AFTER_PRAYER_CATEGORY_ID
+  val displayTitle = if (isAfterPrayer) afterPrayerCycle.headerTitle else category.title
+
   val totalItems = category.items.size
-  val completedItems = category.items.count { item ->
-    (dailyProgress.remainingByItem[item.id] ?: item.count) <= 0
-  }
+  val completedItems = AfterPrayerCycleHelper.completedCountForCategory(
+    categoryId = category.id,
+    items = category.items,
+    dailyProgress = dailyProgress,
+    afterPrayerProgress = afterPrayerProgress,
+    afterPrayerCycle = afterPrayerCycle,
+  )
   val overallProgress by animateFloatAsState(
     targetValue = if (totalItems > 0) completedItems.toFloat() / totalItems.toFloat() else 0f,
     animationSpec = spring(),
@@ -153,7 +166,7 @@ fun DhikrScreen(
           .padding(horizontal = 16.dp),
       ) {
         Text(
-          text = "فهرس ${category.title} ($completedItems / $totalItems)",
+          text = "فهرس $displayTitle ($completedItems / $totalItems)",
           style = MaterialTheme.typography.titleMedium,
           color = MaterialTheme.colorScheme.onSurface,
           modifier = Modifier.padding(bottom = 12.dp),
@@ -169,7 +182,18 @@ fun DhikrScreen(
             key = { _, it -> it.id },
             contentType = { _, _ -> "index_row" },
           ) { index, entry ->
-            val rem = dailyProgress.remainingByItem[entry.id] ?: entry.count
+            val effCount = AfterPrayerCycleHelper.effectiveItemCount(
+              categoryId = category.id,
+              item = entry,
+              prayerId = afterPrayerCycle.prayerId,
+            )
+            val rem = AfterPrayerCycleHelper.remainingForItem(
+              categoryId = category.id,
+              item = entry,
+              dailyProgress = dailyProgress,
+              afterPrayerProgress = afterPrayerProgress,
+              afterPrayerCycle = afterPrayerCycle,
+            )
             val isDone = rem <= 0
             val isCurrent = index == currentIndex && !showCompletedView
             Row(
@@ -226,7 +250,7 @@ fun DhikrScreen(
               )
               Spacer(modifier = Modifier.width(8.dp))
               Text(
-                text = if (isDone) "تم" else "$rem/${entry.count}",
+                text = if (isDone) "تم" else "$rem/$effCount",
                 style = MaterialTheme.typography.labelMedium,
                 color = if (isDone) {
                   MaterialTheme.colorScheme.primary
@@ -256,6 +280,7 @@ fun DhikrScreen(
       contentAlignment = Alignment.TopCenter,
     ) {
       val isWidePane = maxWidth >= 740.dp
+      val isNarrowPortrait = maxWidth < 400.dp
       val isCompactHeight = maxHeight < 560.dp
       val contentMaxWidth = if (isWidePane) 1080.dp else 680.dp
 
@@ -294,7 +319,7 @@ fun DhikrScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
           ) {
             Text(
-              text = category.title,
+              text = displayTitle,
               style = MaterialTheme.typography.titleMedium,
               color = MaterialTheme.colorScheme.onBackground,
               maxLines = 1,
@@ -388,7 +413,11 @@ fun DhikrScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                  text = "أتممت ${category.title} كاملة لهذا اليوم، جعلها الله في ميزان حسناتك.",
+                  text = if (isAfterPrayer) {
+                    "أتممت $displayTitle كاملة، جعلها الله في ميزان حسناتك."
+                  } else {
+                    "أتممت ${category.title} كاملة لهذا اليوم، جعلها الله في ميزان حسناتك."
+                  },
                   style = MaterialTheme.typography.bodyMedium,
                   color = LocalAzkarColors.current.mutedText,
                   textAlign = TextAlign.Center,
@@ -421,7 +450,18 @@ fun DhikrScreen(
         } else {
           val safeIndex = currentIndex.coerceIn(0, category.items.lastIndex)
           val item = category.items[safeIndex]
-          val remaining = dailyProgress.remainingByItem[item.id] ?: item.count
+          val effectiveItemCount = AfterPrayerCycleHelper.effectiveItemCount(
+            categoryId = category.id,
+            item = item,
+            prayerId = afterPrayerCycle.prayerId,
+          )
+          val remaining = AfterPrayerCycleHelper.remainingForItem(
+            categoryId = category.id,
+            item = item,
+            dailyProgress = dailyProgress,
+            afterPrayerProgress = afterPrayerProgress,
+            afterPrayerCycle = afterPrayerCycle,
+          )
           val isItemDone = remaining <= 0
 
           val readingCard: @Composable (Modifier) -> Unit = { cardModifier ->
@@ -456,6 +496,11 @@ fun DhikrScreen(
                 label = "dhikr_text_transition",
                 modifier = Modifier.fillMaxSize(),
               ) { animatedItem ->
+                val animatedCount = AfterPrayerCycleHelper.effectiveItemCount(
+                  categoryId = category.id,
+                  item = animatedItem,
+                  prayerId = afterPrayerCycle.prayerId,
+                )
                 Column(
                   modifier = Modifier
                     .fillMaxSize()
@@ -469,7 +514,7 @@ fun DhikrScreen(
                     color = LocalAzkarColors.current.softPrimaryContainer,
                   ) {
                     Text(
-                      text = "التكرار المطلوب: ${animatedItem.count}",
+                      text = "التكرار المطلوب: $animatedCount",
                       style = MaterialTheme.typography.labelMedium,
                       color = MaterialTheme.colorScheme.primary,
                       modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -615,9 +660,9 @@ fun DhikrScreen(
 
                     CircularProgressCounterButton(
                       remaining = remaining,
-                      total = item.count,
+                      total = effectiveItemCount,
                       isCompleted = isItemDone,
-                      label = if (item.count > 1) "من ${item.count}" else "متبقي",
+                      label = if (effectiveItemCount > 1) "من $effectiveItemCount" else "متبقي",
                       onClick = onTapCount,
                       size = if (isCompactHeight) 124.dp else 156.dp,
                       testTag = "dhikr_counter_button",
@@ -694,59 +739,115 @@ fun DhikrScreen(
 
                 CircularProgressCounterButton(
                   remaining = remaining,
-                  total = item.count,
+                  total = effectiveItemCount,
                   isCompleted = isItemDone,
-                  label = if (item.count > 1) "من ${item.count}" else "متبقي",
+                  label = if (effectiveItemCount > 1) "من $effectiveItemCount" else "متبقي",
                   onClick = onTapCount,
                   size = if (isCompactHeight) 96.dp else 124.dp,
                   testTag = "dhikr_counter_button",
                 )
 
-                Spacer(modifier = Modifier.height(if (isCompactHeight) 10.dp else 16.dp))
+                Spacer(modifier = Modifier.height(if (isCompactHeight) 10.dp else 14.dp))
 
-                Row(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 14.dp),
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  OutlinedButton(
-                    onClick = onPrevious,
-                    enabled = safeIndex > 0,
+                if (isNarrowPortrait) {
+                  Column(
                     modifier = Modifier
-                      .height(48.dp)
-                      .testTag("dhikr_prev_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
+                      .fillMaxWidth()
+                      .padding(bottom = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                   ) {
-                    Icon(
-                      imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                      contentDescription = "السابق",
-                    )
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Text("السابق", maxLines = 1)
+                    utilityButtons()
+
+                    Row(
+                      modifier = Modifier.fillMaxWidth(),
+                      horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                      OutlinedButton(
+                        onClick = onPrevious,
+                        enabled = safeIndex > 0,
+                        modifier = Modifier
+                          .weight(1f)
+                          .height(48.dp)
+                          .testTag("dhikr_prev_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                      ) {
+                        Icon(
+                          imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                          contentDescription = "السابق",
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("السابق", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                      }
+
+                      Button(
+                        onClick = onNext,
+                        modifier = Modifier
+                          .weight(1f)
+                          .height(48.dp)
+                          .testTag("dhikr_next_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                      ) {
+                        Text(
+                          text = if (safeIndex == totalItems - 1) "إنهاء" else "التالي",
+                          maxLines = 1,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                          imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                          contentDescription = "التالي",
+                        )
+                      }
+                    }
                   }
-
-                  utilityButtons()
-
-                  Button(
-                    onClick = onNext,
+                } else {
+                  Row(
                     modifier = Modifier
-                      .height(48.dp)
-                      .testTag("dhikr_next_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp),
+                      .fillMaxWidth()
+                      .padding(bottom = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                   ) {
-                    Text(
-                      text = if (safeIndex == totalItems - 1) "إنهاء" else "التالي",
-                      maxLines = 1,
-                    )
-                    Spacer(modifier = Modifier.width(2.dp))
-                    Icon(
-                      imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                      contentDescription = "التالي",
-                    )
+                    OutlinedButton(
+                      onClick = onPrevious,
+                      enabled = safeIndex > 0,
+                      modifier = Modifier
+                        .height(48.dp)
+                        .testTag("dhikr_prev_button"),
+                      shape = RoundedCornerShape(14.dp),
+                      contentPadding = PaddingValues(horizontal = 12.dp),
+                    ) {
+                      Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                        contentDescription = "السابق",
+                      )
+                      Spacer(modifier = Modifier.width(2.dp))
+                      Text("السابق", maxLines = 1)
+                    }
+
+                    utilityButtons()
+
+                    Button(
+                      onClick = onNext,
+                      modifier = Modifier
+                        .height(48.dp)
+                        .testTag("dhikr_next_button"),
+                      shape = RoundedCornerShape(14.dp),
+                      contentPadding = PaddingValues(horizontal = 12.dp),
+                    ) {
+                      Text(
+                        text = if (safeIndex == totalItems - 1) "إنهاء" else "التالي",
+                        maxLines = 1,
+                      )
+                      Spacer(modifier = Modifier.width(2.dp))
+                      Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        contentDescription = "التالي",
+                      )
+                    }
                   }
                 }
               }

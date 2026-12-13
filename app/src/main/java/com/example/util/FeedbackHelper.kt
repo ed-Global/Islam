@@ -172,17 +172,24 @@ object ArabicDateFormatter {
   private var cachedHijri: String = ""
 
   private fun ensureCache(date: Date) {
-    val key = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date)
+    val tz = java.util.TimeZone.getDefault()
+    val dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+      timeZone = tz
+    }.format(date)
+    val key = "$dayKey@${tz.id}"
     if (key == cachedDayKey && cachedGregorian.isNotEmpty()) return
 
     val gregorian = try {
-      SimpleDateFormat("EEEE، d MMMM yyyy", Locale.forLanguageTag("ar")).format(date)
+      SimpleDateFormat("EEEE، d MMMM yyyy", Locale.forLanguageTag("ar")).apply {
+        timeZone = tz
+      }.format(date)
     } catch (_: Exception) {
-      key
+      dayKey
     }
 
     val hijri = try {
       val calendar = IslamicCalendar(ULocale("ar-SA@calendar=islamic-umalqura"))
+      calendar.timeZone = android.icu.util.TimeZone.getTimeZone(tz.id)
       calendar.time = date
       val day = calendar.get(IslamicCalendar.DAY_OF_MONTH)
       val monthIndex = calendar.get(IslamicCalendar.MONTH)

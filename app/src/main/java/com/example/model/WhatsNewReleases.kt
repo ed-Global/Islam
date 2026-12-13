@@ -23,6 +23,24 @@ object WhatsNewReleases {
 
   val releases: List<WhatsNewRelease> = listOf(
     WhatsNewRelease(
+      versionName = "2.1.5",
+      headline = "تجدد أذكار بعد الصلاة مع كل صلاة وتحسينات شاملة",
+      features = listOf(
+        WhatsNewFeature(
+          title = "دورة مستقلة لأذكار بعد الصلاة",
+          description = "تتجدد أذكار ما بعد الصلاة تلقائيًا مع دخول كل صلاة (بما في ذلك اسم صلاة الجمعة)، وتبقى دورة العشاء نشطة بعد منتصف الليل حتى الفجر.",
+        ),
+        WhatsNewFeature(
+          title = "تكرار المعوّذات حسب السنة",
+          description = "قراءة الإخلاص والفلق والناس ٣ مرات بعد الفجر والمغرب، ومرة واحدة بعد الظهر والعصر والعشاء، مع حفظ كل إشعار لدورته.",
+        ),
+        WhatsNewFeature(
+          title = "تحسينات الدقة واستقرار الواجهة",
+          description = "تحديث تلقائي عند تغيّر الوقت أو المنطقة الزمنية، ودعم أدق لخطوط العرض العليا والشاشات الصغيرة.",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
       versionName = "2.1.4",
       headline = "تحسينات الدقة واستقرار الإشعارات",
       features = listOf(

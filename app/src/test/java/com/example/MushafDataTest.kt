@@ -153,4 +153,25 @@ class MushafDataTest {
     assertNull(computeNextAyahRef(summaries, 114, 6))
     assertEquals(AyahRef(114, 5), computePreviousAyahRef(summaries, 114, 6))
   }
+
+  @Test
+  fun versesAreNumberedMonotonicallyAndEmptyNumbersThrowCleanly() {
+    val dataDir = resolveAssetsDir()
+    val catalog = MushafDataParser.parseQuranJson(File(dataDir, "quran.json").readText(Charsets.UTF_8))
+    for (surah in catalog.summaries) {
+      val verses = catalog.versesBySurahId.getValue(surah.id)
+      verses.forEachIndexed { idx, verse ->
+        assertEquals("Surah ${surah.id} verse numbering mismatch", idx + 1, verse.id)
+        assertTrue("Blank verse ${surah.id}:${verse.id}", verse.text.isNotBlank())
+      }
+    }
+
+    var threwCleanly = false
+    try {
+      MushafDataParser.parsePagesJson("""{"1:1": }""")
+    } catch (_: IllegalArgumentException) {
+      threwCleanly = true
+    }
+    assertTrue("Expected IllegalArgumentException for empty JSON number", threwCleanly)
+  }
 }

@@ -109,6 +109,8 @@ import com.example.viewmodel.resolveInitialWelcomeStep
 import com.example.viewmodel.shouldShowWelcomeOnboarding
 import com.example.viewmodel.welcomeStepAfterLocationPermissionResult
 import com.example.viewmodel.welcomeStepAfterLocationResolved
+import java.util.Calendar
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private enum class SettingsSubScreen {
@@ -158,9 +160,12 @@ class MainActivity : ComponentActivity() {
       val searchIndex by viewModel.searchIndex.collectAsStateWithLifecycle()
       val settings by viewModel.settings.collectAsStateWithLifecycle()
       val dailyProgress by viewModel.dailyProgress.collectAsStateWithLifecycle()
+      val afterPrayerProgress by viewModel.afterPrayerProgress.collectAsStateWithLifecycle()
       val tasbeehState by viewModel.tasbeehState.collectAsStateWithLifecycle()
       val prayerSettings by viewModel.prayerSettings.collectAsStateWithLifecycle()
       val prayerSchedule by viewModel.prayerSchedule.collectAsStateWithLifecycle()
+      val currentAfterPrayerCycle by viewModel.currentAfterPrayerCycle.collectAsStateWithLifecycle()
+      val openedAfterPrayerCycle by viewModel.openedAfterPrayerCycle.collectAsStateWithLifecycle()
       val gpsStatus by viewModel.gpsStatus.collectAsStateWithLifecycle()
       val prayerSettingsLoaded by viewModel.prayerSettingsLoaded.collectAsStateWithLifecycle()
       val notificationSettings by viewModel.notificationSettings.collectAsStateWithLifecycle()
@@ -366,15 +371,17 @@ class MainActivity : ComponentActivity() {
       LaunchedEffect(pendingLaunchIntent, categories) {
         val launchIntent = pendingLaunchIntent ?: return@LaunchedEffect
         val targetCatId = launchIntent.getStringExtra(AzkarNotificationManager.EXTRA_TARGET_CATEGORY_ID)
+        val targetCycleKey = launchIntent.getStringExtra(AzkarNotificationManager.EXTRA_TARGET_CYCLE_KEY)
         val targetTab = launchIntent.getStringExtra(AzkarNotificationManager.EXTRA_TARGET_TAB)
 
         if (!targetCatId.isNullOrBlank()) {
           if (categories.isEmpty()) return@LaunchedEffect
           launchIntent.removeExtra(AzkarNotificationManager.EXTRA_TARGET_CATEGORY_ID)
+          launchIntent.removeExtra(AzkarNotificationManager.EXTRA_TARGET_CYCLE_KEY)
           launchIntent.removeExtra(AzkarNotificationManager.EXTRA_TARGET_TAB)
           pendingLaunchIntent = null
           viewModel.selectTab(AppTab.HOME)
-          viewModel.openCategory(targetCatId)
+          viewModel.openCategory(targetCatId, targetCycleKey)
         } else if (!targetTab.isNullOrBlank()) {
           launchIntent.removeExtra(AzkarNotificationManager.EXTRA_TARGET_TAB)
           pendingLaunchIntent = null
@@ -388,6 +395,28 @@ class MainActivity : ComponentActivity() {
         } else {
           pendingLaunchIntent = null
         }
+      }
+
+      // Auto-refresh when a new prayer enters or midnight crosses while app stays open in foreground
+      LaunchedEffect(prayerSchedule, currentAfterPrayerCycle, prayerSettingsLoaded) {
+        if (!prayerSettingsLoaded) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        val nextMidnight = Calendar.getInstance().apply {
+          timeInMillis = now
+          set(Calendar.HOUR_OF_DAY, 0)
+          set(Calendar.MINUTE, 0)
+          set(Calendar.SECOND, 0)
+          set(Calendar.MILLISECOND, 0)
+          add(Calendar.DAY_OF_MONTH, 1)
+        }.timeInMillis
+        val nextPrayerEntryMillis = prayerSchedule.entries
+          .firstOrNull { it.timeMillis > now }
+          ?.timeMillis
+          ?: prayerSchedule.tomorrowFajrMillis
+        val nextBoundary = minOf(nextMidnight, nextPrayerEntryMillis) + 250L
+        val waitMillis = (nextBoundary - now).coerceIn(1_000L, 86_400_000L)
+        delay(waitMillis)
+        viewModel.refreshDateIfNeeded()
       }
 
       LaunchedEffect(currentTab) {
@@ -625,11 +654,14 @@ class MainActivity : ComponentActivity() {
         }
 
         if (activeCategory != null) {
+          val activeAfterPrayerCycle = openedAfterPrayerCycle ?: currentAfterPrayerCycle
           DhikrScreen(
             category = activeCategory,
             currentIndex = currentDhikrIndex,
             showCompletedView = showCompleted,
             dailyProgress = dailyProgress,
+            afterPrayerProgress = afterPrayerProgress,
+            afterPrayerCycle = activeAfterPrayerCycle,
             settings = settings,
             onTapCount = viewModel::tapCurrentDhikr,
             onPrevious = viewModel::previousDhikr,
@@ -706,9 +738,11 @@ class MainActivity : ComponentActivity() {
                 categories = categories,
                 searchIndex = searchIndex,
                 dailyProgress = dailyProgress,
+                afterPrayerProgress = afterPrayerProgress,
+                afterPrayerCycle = currentAfterPrayerCycle,
                 tasbeehState = tasbeehState,
                 settings = settings,
-                onOpenCategory = viewModel::openCategory,
+                onOpenCategory = { catId -> viewModel.openCategory(catId) },
                 onOpenDhikr = viewModel::openCategoryAtItem,
                 onOpenTasbeeh = { viewModel.selectTab(AppTab.TASBEEH) },
                 modifier = modifier,

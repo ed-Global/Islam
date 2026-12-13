@@ -660,7 +660,11 @@ private fun NextPrayerHeroCard(
           )
           Spacer(modifier = Modifier.height(4.dp))
           Text(
-            text = "متبقي حتى الأذان",
+            text = if (countdown.nextPrayerId == PrayerId.SUNRISE) {
+              "متبقي حتى الشروق"
+            } else {
+              "متبقي حتى الأذان"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = LocalAzkarColors.current.mutedText,
           )

@@ -59,9 +59,12 @@ object NotificationPlanner {
       val maghribMillis = byId[PrayerId.MAGHRIB]?.timeMillis
       val ishaMillis = byId[PrayerId.ISHA]?.timeMillis
 
+      val isFriday = dayCal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY
+
       // 1-3: Pre-prayer (-10m), Adhan (exact), After-prayer (+10m) for the 5 prayers
       fivePrayers.forEachIndexed { prayerIndex, prayerId ->
         val prayerMillis = byId[prayerId]?.timeMillis ?: return@forEachIndexed
+        val prayerDisplayName = if (prayerId == PrayerId.DHUHR && isFriday) "الجمعة" else prayerId.labelAr
 
         if (notificationSettings.prePrayerEnabled) {
           val triggerAt = prayerMillis - 10 * 60_000L
@@ -71,8 +74,8 @@ object NotificationPlanner {
                 requestCode = dayBaseCode + prayerIndex,
                 triggerAtMillis = triggerAt,
                 type = NotificationType.PRE_PRAYER,
-                title = "اقترب أذان ${prayerId.labelAr}",
-                body = "باقي 10 دقائق على أذان ${prayerId.labelAr}",
+                title = "اقترب أذان $prayerDisplayName",
+                body = "باقي 10 دقائق على أذان $prayerDisplayName",
                 targetTab = "PRAYER_TIMES",
                 targetCategoryId = null,
               ),
@@ -87,8 +90,8 @@ object NotificationPlanner {
                 requestCode = dayBaseCode + 5 + prayerIndex,
                 triggerAtMillis = prayerMillis,
                 type = NotificationType.ADHAN,
-                title = "أذان ${prayerId.labelAr}",
-                body = "حان الآن موعد صلاة ${prayerId.labelAr}",
+                title = "أذان $prayerDisplayName",
+                body = "حان الآن موعد صلاة $prayerDisplayName",
                 targetTab = "PRAYER_TIMES",
                 targetCategoryId = null,
               ),
@@ -104,10 +107,11 @@ object NotificationPlanner {
                 requestCode = dayBaseCode + 10 + prayerIndex,
                 triggerAtMillis = triggerAt,
                 type = NotificationType.AFTER_PRAYER,
-                title = "أذكار بعد صلاة ${prayerId.labelAr}",
+                title = "أذكار بعد صلاة $prayerDisplayName",
                 body = "لا تنسَ أذكار ما بعد الصلاة المفروضة — اضغط للقراءة",
                 targetTab = "HOME",
                 targetCategoryId = "after_prayer",
+                targetCycleKey = AfterPrayerCycleHelper.buildCycleKey(schedule.dateKey, prayerId),
               ),
             )
           }

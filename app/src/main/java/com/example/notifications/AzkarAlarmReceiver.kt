@@ -20,6 +20,7 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
     val notifId = intent.getIntExtra(NotificationScheduler.EXTRA_NOTIF_ID, 2000)
     val targetTab = intent.getStringExtra(NotificationScheduler.EXTRA_TARGET_TAB) ?: "HOME"
     val targetCategoryId = intent.getStringExtra(NotificationScheduler.EXTRA_TARGET_CATEGORY_ID)
+    val targetCycleKey = intent.getStringExtra(NotificationScheduler.EXTRA_TARGET_CYCLE_KEY)
 
     val appContext = context.applicationContext
     val pendingResult = goAsync()
@@ -41,6 +42,7 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
             notificationId = notifId,
             targetTab = targetTab,
             targetCategoryId = targetCategoryId,
+            targetCycleKey = targetCycleKey,
           )
         }
 
@@ -67,6 +69,7 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
             notificationId = notifId,
             targetTab = targetTab,
             targetCategoryId = targetCategoryId,
+            targetCycleKey = targetCycleKey,
           )
         }
       } finally {
