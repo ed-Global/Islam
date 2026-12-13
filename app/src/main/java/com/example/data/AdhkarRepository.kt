@@ -17,6 +17,7 @@ import com.example.model.AppSettings
 import com.example.model.AppThemeId
 import com.example.model.DailyAdhkarProgress
 import com.example.model.DhikrFontChoice
+import com.example.model.DhikrInfo
 import com.example.model.DhikrItem
 import com.example.model.HapticStrength
 import com.example.model.NotificationSettings
@@ -92,6 +93,7 @@ class AdhkarRepository(private val context: Context) {
     val NOTIF_PROMPTED_PERMS = booleanPreferencesKey("notif_prompted_perms")
 
     val LAST_SEEN_VERSION_NAME = stringPreferencesKey("last_seen_version_name")
+    val HAS_SEEN_DHIKR_INFO_HINT = booleanPreferencesKey("has_seen_dhikr_info_hint")
   }
 
   private object InstallKeys {
@@ -168,6 +170,21 @@ class AdhkarRepository(private val context: Context) {
       }
     } catch (_: Exception) {
       emptyList()
+    }
+  }
+
+  suspend fun loadDhikrInfoMapAsync(): Map<String, DhikrInfo> = withContext(Dispatchers.IO) {
+    loadDhikrInfoMap()
+  }
+
+  fun loadDhikrInfoMap(): Map<String, DhikrInfo> {
+    return try {
+      val jsonText = context.assets.open("data/adhkar-info.json")
+        .bufferedReader(Charsets.UTF_8)
+        .use { it.readText() }
+      DhikrInfoParser.parse(jsonText)
+    } catch (_: Exception) {
+      emptyMap()
     }
   }
 
@@ -271,6 +288,11 @@ class AdhkarRepository(private val context: Context) {
   val lastSeenVersionNameFlow: Flow<String?> =
     context.azkarDataStore.data.map { prefs ->
       prefs[Keys.LAST_SEEN_VERSION_NAME]
+    }.distinctUntilChanged()
+
+  val hasSeenDhikrInfoHintFlow: Flow<Boolean> =
+    context.azkarDataStore.data.map { prefs ->
+      prefs[Keys.HAS_SEEN_DHIKR_INFO_HINT] ?: false
     }.distinctUntilChanged()
 
   val onboardingFlagsFlow: Flow<OnboardingFlags> =
@@ -387,6 +409,12 @@ class AdhkarRepository(private val context: Context) {
   suspend fun saveLastSeenVersionName(versionName: String) {
     context.azkarDataStore.edit { prefs ->
       prefs[Keys.LAST_SEEN_VERSION_NAME] = versionName
+    }
+  }
+
+  suspend fun markDhikrInfoHintSeen() {
+    context.azkarDataStore.edit { prefs ->
+      prefs[Keys.HAS_SEEN_DHIKR_INFO_HINT] = true
     }
   }
 

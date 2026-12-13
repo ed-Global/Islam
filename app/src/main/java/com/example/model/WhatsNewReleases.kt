@@ -23,6 +23,20 @@ object WhatsNewReleases {
 
   val releases: List<WhatsNewRelease> = listOf(
     WhatsNewRelease(
+      versionName = "2.1.6",
+      headline = "معلومات الذكر بالضغط المطوّل",
+      features = listOf(
+        WhatsNewFeature(
+          title = "نافذة معلومات الذكر",
+          description = "اضغط مطولًا على أي ذكر لعرض نصه الكامل والقسم والعدد المطلوب والملاحظات، مع النسخ والمشاركة بسهولة.",
+        ),
+        WhatsNewFeature(
+          title = "اهتزاز خفيف وتجربة مريحة",
+          description = "استجابة لمسية لطيفة عند الضغط المطول حسب إعدادات الاهتزاز، مع تلميح لمرة واحدة فقط.",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
       versionName = "2.1.5",
       headline = "تجدد أذكار بعد الصلاة مع كل صلاة وتحسينات شاملة",
       features = listOf(

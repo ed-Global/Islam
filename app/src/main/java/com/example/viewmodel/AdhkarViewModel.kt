@@ -16,6 +16,7 @@ import com.example.model.AppThemeId
 import com.example.model.DailyAdhkarProgress
 import com.example.model.DefaultTasbeehPresets
 import com.example.model.DhikrFontChoice
+import com.example.model.DhikrInfo
 import com.example.model.DhikrItem
 import com.example.model.GpsUiStatus
 import com.example.model.HapticStrength
@@ -191,6 +192,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val _categories = MutableStateFlow<List<AdhkarCategory>>(emptyList())
   val categories: StateFlow<List<AdhkarCategory>> = _categories.asStateFlow()
 
+  private val _dhikrInfoMap = MutableStateFlow<Map<String, DhikrInfo>>(emptyMap())
+  val dhikrInfoMap: StateFlow<Map<String, DhikrInfo>> = _dhikrInfoMap.asStateFlow()
+
   private val _searchIndex = MutableStateFlow<List<SearchableDhikr>>(emptyList())
   val searchIndex: StateFlow<List<SearchableDhikr>> = _searchIndex.asStateFlow()
 
@@ -286,6 +290,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val _showWhatsNew = MutableStateFlow(false)
   val showWhatsNew: StateFlow<Boolean> = _showWhatsNew.asStateFlow()
 
+  private val _hasSeenDhikrInfoHint = MutableStateFlow(true)
+  val hasSeenDhikrInfoHint: StateFlow<Boolean> = _hasSeenDhikrInfoHint.asStateFlow()
+
   private val _onboardingFlags = MutableStateFlow(OnboardingFlags())
   val onboardingFlags: StateFlow<OnboardingFlags> = _onboardingFlags.asStateFlow()
 
@@ -333,6 +340,8 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
         }
         _searchIndex.value = indexed
       }
+      val loadedInfo = repository.loadDhikrInfoMapAsync()
+      _dhikrInfoMap.value = loadedInfo
     }
 
     viewModelScope.launch(Dispatchers.IO) {
@@ -343,6 +352,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       val initialPrayerSettings = repository.prayerSettingsFlow.first()
       val initialNotifSettings = repository.notificationSettingsFlow.first()
       val lastSeenVersion = repository.lastSeenVersionNameFlow.first()
+      val hasSeenInfoHint = repository.hasSeenDhikrInfoHintFlow.first()
       val initialOnboarding = repository.onboardingFlagsFlow.first()
       if (!hasDirtySettings) _settings.value = initialSettings
       if (!hasDirtyProgress) _dailyProgress.value = initialProgress
@@ -359,6 +369,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
         _notificationSettings.value = initialNotifSettings
       }
       _onboardingFlags.value = initialOnboarding
+      _hasSeenDhikrInfoHint.value = hasSeenInfoHint
       if (shouldShowWhatsNewForVersion(lastSeenVersion, BuildConfig.VERSION_NAME)) {
         _showWhatsNew.value = true
       }
@@ -634,6 +645,18 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch(Dispatchers.IO + NonCancellable) {
       repository.saveLastSeenVersionName(currentVersion)
     }
+  }
+
+  fun markDhikrInfoHintSeen() {
+    if (_hasSeenDhikrInfoHint.value) return
+    _hasSeenDhikrInfoHint.value = true
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      repository.markDhikrInfoHintSeen()
+    }
+  }
+
+  fun triggerDhikrInfoLongPressHaptic() {
+    feedback.vibrateSubtle(_settings.value.hapticEnabled)
   }
 
   fun markWelcomeOnboardingShown() {

@@ -61,6 +61,11 @@ class FeedbackHelper(private val context: Context) {
     triggerVibration(strength.durationMs, strength.amplitude)
   }
 
+  fun vibrateSubtle(enabled: Boolean) {
+    if (!enabled) return
+    triggerVibration(durationMs = 16L, amplitude = 65)
+  }
+
   fun vibrateComplete(enabled: Boolean, strength: HapticStrength) {
     if (!enabled) return
     val duration = (strength.durationMs * 2L).coerceAtMost(140L)

@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -11,7 +12,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,7 +50,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
@@ -70,6 +75,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,8 +87,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -94,7 +104,9 @@ import com.example.model.AfterPrayerCycleProgress
 import com.example.model.AppSettings
 import com.example.model.DailyAdhkarProgress
 import com.example.model.DhikrFontChoice
+import com.example.model.DhikrInfo
 import com.example.ui.components.CircularProgressCounterButton
+import com.example.ui.components.DhikrInfoBottomSheet
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.CairoFontFamily
 import com.example.ui.theme.LocalAzkarColors
@@ -103,7 +115,11 @@ import com.example.util.AfterPrayerCycle
 import com.example.util.AfterPrayerCycleHelper
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+private object NoOpHapticFeedback : HapticFeedback {
+  override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) = Unit
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun DhikrScreen(
   category: AdhkarCategory,
@@ -112,8 +128,12 @@ fun DhikrScreen(
   dailyProgress: DailyAdhkarProgress,
   afterPrayerProgress: AfterPrayerCycleProgress,
   afterPrayerCycle: AfterPrayerCycle,
+  dhikrInfoMap: Map<String, DhikrInfo>,
+  hasSeenDhikrInfoHint: Boolean,
   settings: AppSettings,
   onTapCount: () -> Unit,
+  onDhikrInfoHintShown: () -> Unit,
+  onDhikrLongPressHaptic: () -> Unit,
   onPrevious: () -> Unit,
   onNext: () -> Unit,
   onJumpToDhikr: (Int) -> Unit,
@@ -130,6 +150,21 @@ fun DhikrScreen(
   @Suppress("DEPRECATION")
   val clipboardManager = LocalClipboardManager.current
   var showIndexSheet by rememberSaveable { mutableStateOf(false) }
+  var selectedInfoItemId by rememberSaveable(category.id) { mutableStateOf<String?>(null) }
+  var showLongPressHintInVisit by rememberSaveable(category.id) { mutableStateOf(false) }
+
+  LaunchedEffect(hasSeenDhikrInfoHint, showCompletedView, category.id) {
+    if (!hasSeenDhikrInfoHint && !showCompletedView && category.items.isNotEmpty()) {
+      showLongPressHintInVisit = true
+      onDhikrInfoHintShown()
+    }
+  }
+
+  LaunchedEffect(showCompletedView) {
+    if (showCompletedView) {
+      selectedInfoItemId = null
+    }
+  }
 
   val isAfterPrayer = category.id == AFTER_PRAYER_CATEGORY_ID
   val displayTitle = if (isAfterPrayer) afterPrayerCycle.headerTitle else category.title
@@ -267,6 +302,25 @@ fun DhikrScreen(
     }
   }
 
+  val selectedInfoItem = selectedInfoItemId?.let { targetId ->
+    category.items.firstOrNull { it.id == targetId }
+  }
+  if (selectedInfoItem != null) {
+    val selectedEffectiveCount = AfterPrayerCycleHelper.effectiveItemCount(
+      categoryId = category.id,
+      item = selectedInfoItem,
+      prayerId = afterPrayerCycle.prayerId,
+    )
+    DhikrInfoBottomSheet(
+      item = selectedInfoItem,
+      info = dhikrInfoMap[selectedInfoItem.id],
+      categoryTitle = displayTitle,
+      effectiveCount = selectedEffectiveCount,
+      settings = settings,
+      onDismiss = { selectedInfoItemId = null },
+    )
+  }
+
   Scaffold(
     modifier = modifier.fillMaxSize(),
     containerColor = MaterialTheme.colorScheme.background,
@@ -367,6 +421,60 @@ fun DhikrScreen(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        AnimatedVisibility(
+          visible = showLongPressHintInVisit && !showCompletedView && category.items.isNotEmpty(),
+          enter = fadeIn(animationSpec = tween(200)),
+          exit = fadeOut(animationSpec = tween(150)),
+        ) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = LocalAzkarColors.current.softPrimaryContainer,
+            border = BorderStroke(
+              1.dp,
+              MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+            ),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 20.dp)
+              .padding(bottom = 10.dp)
+              .testTag("dhikr_long_press_hint"),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(8.dp))
+              Text(
+                text = "اضغط مطولًا على أي ذكر لمعرفة المزيد",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+              )
+              IconButton(
+                onClick = { showLongPressHintInVisit = false },
+                modifier = Modifier
+                  .size(48.dp)
+                  .testTag("dhikr_long_press_hint_dismiss"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Close,
+                  contentDescription = "إخفاء التلميح",
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(16.dp),
+                )
+              }
+            }
+          }
+        }
+
         if (showCompletedView || category.items.isEmpty()) {
           // Completion screen
           Box(
@@ -465,27 +573,36 @@ fun DhikrScreen(
           val isItemDone = remaining <= 0
 
           val readingCard: @Composable (Modifier) -> Unit = { cardModifier ->
-            Card(
-              shape = MaterialTheme.shapes.large,
-              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-              border = BorderStroke(
-                width = if (isItemDone) 1.5.dp else 1.dp,
-                color = if (isItemDone) {
-                  MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                } else {
-                  LocalAzkarColors.current.cardBorder
-                },
-              ),
-              elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-              modifier = cardModifier
-                .clip(MaterialTheme.shapes.large)
-                .clickable(
-                  interactionSource = remember { MutableInteractionSource() },
-                  indication = androidx.compose.material3.ripple(),
-                  onClick = onTapCount,
-                )
-                .testTag("dhikr_card_tap_area"),
-            ) {
+            CompositionLocalProvider(LocalHapticFeedback provides NoOpHapticFeedback) {
+              Card(
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(
+                  width = if (isItemDone) 1.5.dp else 1.dp,
+                  color = if (isItemDone) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                  } else {
+                    LocalAzkarColors.current.cardBorder
+                  },
+                ),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                modifier = cardModifier
+                  .clip(MaterialTheme.shapes.large)
+                  .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = androidx.compose.material3.ripple(),
+                    onClickLabel = "عدّ الذكر",
+                    onClick = onTapCount,
+                    onLongClickLabel = "معلومات الذكر",
+                    onLongClick = {
+                      showLongPressHintInVisit = false
+                      onDhikrInfoHintShown()
+                      onDhikrLongPressHaptic()
+                      selectedInfoItemId = item.id
+                    },
+                  )
+                  .testTag("dhikr_card_tap_area"),
+              ) {
               AnimatedContent(
                 targetState = item,
                 contentKey = { it.id },
@@ -551,6 +668,7 @@ fun DhikrScreen(
                   }
                 }
               }
+            }
             }
           }
 

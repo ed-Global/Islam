@@ -70,6 +70,21 @@ data class DhikrItem(
 )
 
 @Immutable
+data class DhikrInfo(
+  val whenToSay: String? = null,
+  val virtue: String? = null,
+  val source: String? = null,
+  val grading: String? = null,
+  val note: String? = null,
+)
+
+@Immutable
+data class DhikrInfoField(
+  val label: String,
+  val value: String,
+)
+
+@Immutable
 data class AdhkarCategory(
   val id: String,
   val title: String,

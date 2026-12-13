@@ -187,6 +187,8 @@ class MainActivity : ComponentActivity() {
       val showWhatsNew by viewModel.showWhatsNew.collectAsStateWithLifecycle()
       val onboardingFlags by viewModel.onboardingFlags.collectAsStateWithLifecycle()
       val onboardingFlagsLoaded by viewModel.onboardingFlagsLoaded.collectAsStateWithLifecycle()
+      val dhikrInfoMap by viewModel.dhikrInfoMap.collectAsStateWithLifecycle()
+      val hasSeenDhikrInfoHint by viewModel.hasSeenDhikrInfoHint.collectAsStateWithLifecycle()
 
       val snackbarHostState = remember { SnackbarHostState() }
       val scope = rememberCoroutineScope()
@@ -662,8 +664,12 @@ class MainActivity : ComponentActivity() {
             dailyProgress = dailyProgress,
             afterPrayerProgress = afterPrayerProgress,
             afterPrayerCycle = activeAfterPrayerCycle,
+            dhikrInfoMap = dhikrInfoMap,
+            hasSeenDhikrInfoHint = hasSeenDhikrInfoHint,
             settings = settings,
             onTapCount = viewModel::tapCurrentDhikr,
+            onDhikrInfoHintShown = viewModel::markDhikrInfoHintSeen,
+            onDhikrLongPressHaptic = viewModel::triggerDhikrInfoLongPressHaptic,
             onPrevious = viewModel::previousDhikr,
             onNext = viewModel::nextDhikr,
             onJumpToDhikr = viewModel::jumpToDhikr,
