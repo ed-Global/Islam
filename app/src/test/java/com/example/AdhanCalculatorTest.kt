@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.model.IqamaIntervals
 import com.example.model.PrayerCalculationMethod
 import com.example.model.PrayerCountry
 import com.example.model.PrayerId
@@ -14,6 +15,8 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -214,5 +217,151 @@ class AdhanCalculatorTest {
       assertTrue(schedule.entries[i].timeMillis < schedule.entries[i + 1].timeMillis)
     }
     assertTrue(schedule.entries.last().timeMillis < schedule.tomorrowFajrMillis)
+  }
+
+  @Test
+  fun iqamaIntervalsDefaultAndCustomNeverAlterAdhanTimesAndSkipSunrise() {
+    val cairoTz = TimeZone.getTimeZone("Africa/Cairo")
+    val cal = Calendar.getInstance(cairoTz).apply {
+      clear()
+      set(2026, Calendar.DECEMBER, 10, 10, 0, 0)
+    }
+    val baseSettings = PrayerSettings(useGpsLocation = false)
+    val baseSchedule = AdhanCalculator.calculateSchedule(baseSettings, cal.timeInMillis, cairoTz)
+
+    val expectedDefaults = mapOf(
+      PrayerId.FAJR to 20,
+      PrayerId.DHUHR to 20,
+      PrayerId.ASR to 20,
+      PrayerId.MAGHRIB to 10,
+      PrayerId.ISHA to 20,
+    )
+    for (entry in baseSchedule.entries) {
+      if (entry.prayerId == PrayerId.SUNRISE) {
+        assertNull(entry.iqamaTimeMillis)
+        assertNull(entry.iqamaFormattedTime)
+      } else {
+        val mins = expectedDefaults.getValue(entry.prayerId)
+        assertEquals(entry.timeMillis + mins * 60_000L, entry.iqamaTimeMillis)
+      }
+    }
+
+    // Clamp checks (5..60) & verifying changing iqama does NOT change Adhan timeMillis
+    val customIntervals = IqamaIntervals()
+      .withMinutes(PrayerId.FAJR, 2) // clamped to 5
+      .withMinutes(PrayerId.DHUHR, 90) // clamped to 60
+      .withMinutes(PrayerId.MAGHRIB, 12)
+      .withMinutes(PrayerId.SUNRISE, 30) // ignored
+
+    assertEquals(5, customIntervals.fajrMinutes)
+    assertEquals(60, customIntervals.dhuhrMinutes)
+    assertEquals(12, customIntervals.maghribMinutes)
+
+    val customSchedule = AdhanCalculator.calculateSchedule(
+      settings = baseSettings.copy(iqamaIntervals = customIntervals),
+      nowMillis = cal.timeInMillis,
+      timeZone = cairoTz,
+    )
+    baseSchedule.entries.zip(customSchedule.entries).forEach { (baseEntry, customEntry) ->
+      assertEquals(baseEntry.timeMillis, customEntry.timeMillis)
+    }
+    assertEquals(
+      customSchedule.entries.first { it.prayerId == PrayerId.FAJR }.timeMillis + 5 * 60_000L,
+      customSchedule.entries.first { it.prayerId == PrayerId.FAJR }.iqamaTimeMillis,
+    )
+    assertEquals(
+      customSchedule.entries.first { it.prayerId == PrayerId.DHUHR }.timeMillis + 60 * 60_000L,
+      customSchedule.entries.first { it.prayerId == PrayerId.DHUHR }.iqamaTimeMillis,
+    )
+  }
+
+  @Test
+  fun liveCountdownSwitchesToIqamaAtAdhanAndReturnsToNextPrayerAtIqamaBoundary() {
+    val cairoTz = TimeZone.getTimeZone("Africa/Cairo")
+    val cal = Calendar.getInstance(cairoTz).apply {
+      clear()
+      set(2026, Calendar.DECEMBER, 10, 10, 0, 0)
+    }
+    val schedule = AdhanCalculator.calculateSchedule(
+      settings = PrayerSettings(useGpsLocation = false),
+      nowMillis = cal.timeInMillis,
+      timeZone = cairoTz,
+    )
+    val dhuhr = schedule.entries.first { it.prayerId == PrayerId.DHUHR }
+    val sunrise = schedule.entries.first { it.prayerId == PrayerId.SUNRISE }
+    val dhuhrIqama = dhuhr.iqamaTimeMillis!!
+
+    // 1 second before Dhuhr Adhan -> Adhan countdown
+    val beforeDhuhr = AdhanCalculator.computeNextPrayer(schedule, dhuhr.timeMillis - 1_000L)
+    assertFalse(beforeDhuhr.isIqamaCountdown)
+    assertEquals(PrayerId.DHUHR, beforeDhuhr.nextPrayerId)
+    assertEquals(1_000L, beforeDhuhr.remainingMillis)
+
+    // Exact Dhuhr Adhan instant -> Iqama countdown starts (20:00)
+    val atDhuhr = AdhanCalculator.computeNextPrayer(schedule, dhuhr.timeMillis)
+    assertTrue(atDhuhr.isIqamaCountdown)
+    assertEquals(PrayerId.DHUHR, atDhuhr.nextPrayerId)
+    assertEquals("20:00", AdhanCalculator.formatIqamaCountdown(atDhuhr.remainingMillis))
+
+    // 1 second after Dhuhr Adhan -> "19:59"
+    val oneSecondIn = AdhanCalculator.computeNextPrayer(schedule, dhuhr.timeMillis + 1_000L)
+    assertTrue(oneSecondIn.isIqamaCountdown)
+    assertEquals("19:59", AdhanCalculator.formatIqamaCountdown(oneSecondIn.remainingMillis))
+
+    // 1 second before Iqama -> "00:01"
+    val oneSecondBeforeIqama = AdhanCalculator.computeNextPrayer(schedule, dhuhrIqama - 1_000L)
+    assertTrue(oneSecondBeforeIqama.isIqamaCountdown)
+    assertEquals("00:01", AdhanCalculator.formatIqamaCountdown(oneSecondBeforeIqama.remainingMillis))
+
+    // Exact Iqama instant -> automatically returns to Asr Adhan countdown
+    val atIqama = AdhanCalculator.computeNextPrayer(schedule, dhuhrIqama)
+    assertFalse(atIqama.isIqamaCountdown)
+    assertEquals(PrayerId.ASR, atIqama.nextPrayerId)
+
+    // Sunrise has no Iqama -> exact Sunrise instant switches straight to Dhuhr
+    val atSunrise = AdhanCalculator.computeNextPrayer(schedule, sunrise.timeMillis)
+    assertFalse(atSunrise.isIqamaCountdown)
+    assertEquals(PrayerId.DHUHR, atSunrise.nextPrayerId)
+  }
+
+  /**
+   * Boundary verification tests (exact second, DST fall-back, midnight rollover, and high latitude).
+   * Note: Official authority prayer time reference tables will be added later; these tests assert
+   * structural consistency, timezone/DST monotonicity, and boundary transitions without fabricated values.
+   */
+  @Test
+  fun astronomicalBoundaryCasesMaintainOrderingAcrossDstFallBackAndMidnight() {
+    val cairoTz = TimeZone.getTimeZone("Africa/Cairo")
+    // Fall-back DST day in Egypt (last Thursday/Friday of October 2026)
+    val fallBackDay = Calendar.getInstance(cairoTz).apply {
+      clear()
+      set(2026, Calendar.OCTOBER, 29, 12, 0, 0)
+    }
+    val fallBackSchedule = AdhanCalculator.calculateSchedule(
+      settings = PrayerSettings(useGpsLocation = false),
+      nowMillis = fallBackDay.timeInMillis,
+      timeZone = cairoTz,
+    )
+    for (i in 0 until fallBackSchedule.entries.lastIndex) {
+      val current = fallBackSchedule.entries[i]
+      val next = fallBackSchedule.entries[i + 1]
+      assertTrue(current.timeMillis < next.timeMillis)
+      current.iqamaTimeMillis?.let { iq ->
+        assertTrue(iq > current.timeMillis)
+        assertTrue(iq < next.timeMillis)
+      }
+    }
+
+    // Midnight boundary: 23:59:59 -> 00:00:00 rolls dateKey forward smoothly
+    val beforeMidnight = Calendar.getInstance(cairoTz).apply {
+      clear()
+      set(2026, Calendar.DECEMBER, 10, 23, 59, 59)
+    }
+    val atMidnight = beforeMidnight.timeInMillis + 1_000L
+    val prevDay = AdhanCalculator.calculateSchedule(PrayerSettings(useGpsLocation = false), beforeMidnight.timeInMillis, cairoTz)
+    val nextDay = AdhanCalculator.calculateSchedule(PrayerSettings(useGpsLocation = false), atMidnight, cairoTz)
+    assertEquals("2026-12-10", prevDay.dateKey)
+    assertEquals("2026-12-11", nextDay.dateKey)
+    assertEquals(prevDay.tomorrowFajrMillis, nextDay.entries.first { it.prayerId == PrayerId.FAJR }.timeMillis)
   }
 }

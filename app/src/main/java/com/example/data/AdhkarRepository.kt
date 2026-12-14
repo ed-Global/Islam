@@ -16,14 +16,17 @@ import com.example.model.AfterPrayerCycleProgress
 import com.example.model.AppSettings
 import com.example.model.AppThemeId
 import com.example.model.DailyAdhkarProgress
+import com.example.model.DefaultObligatoryPrayerIds
 import com.example.model.DhikrFontChoice
 import com.example.model.DhikrInfo
 import com.example.model.DhikrItem
 import com.example.model.HapticStrength
+import com.example.model.IqamaIntervals
 import com.example.model.NotificationSettings
 import com.example.model.OnboardingFlags
 import com.example.model.PrayerCalculationMethod
 import com.example.model.PrayerCountry
+import com.example.model.PrayerId
 import com.example.model.PrayerMadhab
 import com.example.model.PrayerSettings
 import com.example.model.TasbeehState
@@ -81,9 +84,17 @@ class AdhkarRepository(private val context: Context) {
     val PRAYER_GPS_LON = doublePreferencesKey("prayer_gps_lon")
     val PRAYER_GPS_UPDATED_AT = longPreferencesKey("prayer_gps_updated_at")
     val PRAYER_PROMPTED_LOCATION = booleanPreferencesKey("prayer_prompted_location")
+    val IQAMA_FAJR = intPreferencesKey("iqama_fajr")
+    val IQAMA_DHUHR = intPreferencesKey("iqama_dhuhr")
+    val IQAMA_ASR = intPreferencesKey("iqama_asr")
+    val IQAMA_MAGHRIB = intPreferencesKey("iqama_maghrib")
+    val IQAMA_ISHA = intPreferencesKey("iqama_isha")
 
     val NOTIF_PRE_PRAYER = booleanPreferencesKey("notif_pre_prayer")
     val NOTIF_ADHAN = booleanPreferencesKey("notif_adhan")
+    val NOTIF_IQAMA = booleanPreferencesKey("notif_iqama")
+    val NOTIF_ADHAN_PRAYERS = stringPreferencesKey("notif_adhan_prayers")
+    val NOTIF_IQAMA_PRAYERS = stringPreferencesKey("notif_iqama_prayers")
     val NOTIF_AFTER_PRAYER = booleanPreferencesKey("notif_after_prayer")
     val NOTIF_MORNING = booleanPreferencesKey("notif_morning")
     val NOTIF_EVENING = booleanPreferencesKey("notif_evening")
@@ -267,14 +278,32 @@ class AdhkarRepository(private val context: Context) {
         gpsLongitude = (prefs[Keys.PRAYER_GPS_LON] ?: 31.2357).coerceIn(-180.0, 180.0),
         gpsUpdatedAtMillis = prefs[Keys.PRAYER_GPS_UPDATED_AT] ?: 0L,
         hasPromptedLocationPermission = prefs[Keys.PRAYER_PROMPTED_LOCATION] ?: false,
+        iqamaIntervals = IqamaIntervals(
+          fajrMinutes = (prefs[Keys.IQAMA_FAJR] ?: IqamaIntervals.DEFAULT_FAJR_MINUTES)
+            .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES),
+          dhuhrMinutes = (prefs[Keys.IQAMA_DHUHR] ?: IqamaIntervals.DEFAULT_DHUHR_MINUTES)
+            .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES),
+          asrMinutes = (prefs[Keys.IQAMA_ASR] ?: IqamaIntervals.DEFAULT_ASR_MINUTES)
+            .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES),
+          maghribMinutes = (prefs[Keys.IQAMA_MAGHRIB] ?: IqamaIntervals.DEFAULT_MAGHRIB_MINUTES)
+            .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES),
+          ishaMinutes = (prefs[Keys.IQAMA_ISHA] ?: IqamaIntervals.DEFAULT_ISHA_MINUTES)
+            .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES),
+        ),
       )
     }.distinctUntilChanged()
 
   val notificationSettingsFlow: Flow<NotificationSettings> =
     context.azkarDataStore.data.map { prefs ->
+      val adhanPrayers = prefs[Keys.NOTIF_ADHAN_PRAYERS]?.let { parsePrayerIdSet(it) }
+        ?: DefaultObligatoryPrayerIds
+      val iqamaPrayers = prefs[Keys.NOTIF_IQAMA_PRAYERS]?.let { parsePrayerIdSet(it) }
+        ?: emptySet()
+      val adhanEnabled = prefs[Keys.NOTIF_ADHAN] ?: true
+      val iqamaEnabled = prefs[Keys.NOTIF_IQAMA] ?: iqamaPrayers.isNotEmpty()
       NotificationSettings(
         prePrayerEnabled = prefs[Keys.NOTIF_PRE_PRAYER] ?: true,
-        adhanEnabled = prefs[Keys.NOTIF_ADHAN] ?: true,
+        adhanEnabled = adhanEnabled,
         afterPrayerEnabled = prefs[Keys.NOTIF_AFTER_PRAYER] ?: true,
         morningAdhkarEnabled = prefs[Keys.NOTIF_MORNING] ?: true,
         eveningAdhkarEnabled = prefs[Keys.NOTIF_EVENING] ?: true,
@@ -282,6 +311,9 @@ class AdhkarRepository(private val context: Context) {
         fridayKahfEnabled = prefs[Keys.NOTIF_FRIDAY] ?: true,
         fastingEnabled = prefs[Keys.NOTIF_FASTING] ?: true,
         hasPromptedNotificationPermissions = prefs[Keys.NOTIF_PROMPTED_PERMS] ?: false,
+        iqamaEnabled = iqamaEnabled,
+        adhanPrayers = adhanPrayers,
+        iqamaPrayers = iqamaPrayers,
       )
     }.distinctUntilChanged()
 
@@ -389,6 +421,16 @@ class AdhkarRepository(private val context: Context) {
       prefs[Keys.PRAYER_GPS_LON] = updated.gpsLongitude.coerceIn(-180.0, 180.0)
       prefs[Keys.PRAYER_GPS_UPDATED_AT] = updated.gpsUpdatedAtMillis.coerceAtLeast(0L)
       prefs[Keys.PRAYER_PROMPTED_LOCATION] = updated.hasPromptedLocationPermission
+      prefs[Keys.IQAMA_FAJR] = updated.iqamaIntervals.fajrMinutes
+        .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES)
+      prefs[Keys.IQAMA_DHUHR] = updated.iqamaIntervals.dhuhrMinutes
+        .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES)
+      prefs[Keys.IQAMA_ASR] = updated.iqamaIntervals.asrMinutes
+        .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES)
+      prefs[Keys.IQAMA_MAGHRIB] = updated.iqamaIntervals.maghribMinutes
+        .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES)
+      prefs[Keys.IQAMA_ISHA] = updated.iqamaIntervals.ishaMinutes
+        .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES)
     }
   }
 
@@ -396,6 +438,9 @@ class AdhkarRepository(private val context: Context) {
     context.azkarDataStore.edit { prefs ->
       prefs[Keys.NOTIF_PRE_PRAYER] = updated.prePrayerEnabled
       prefs[Keys.NOTIF_ADHAN] = updated.adhanEnabled
+      prefs[Keys.NOTIF_IQAMA] = updated.iqamaEnabled
+      prefs[Keys.NOTIF_ADHAN_PRAYERS] = encodePrayerIdSet(updated.adhanPrayers)
+      prefs[Keys.NOTIF_IQAMA_PRAYERS] = encodePrayerIdSet(updated.iqamaPrayers)
       prefs[Keys.NOTIF_AFTER_PRAYER] = updated.afterPrayerEnabled
       prefs[Keys.NOTIF_MORNING] = updated.morningAdhkarEnabled
       prefs[Keys.NOTIF_EVENING] = updated.eveningAdhkarEnabled
@@ -513,12 +558,23 @@ class AdhkarRepository(private val context: Context) {
       put("gpsLongitude", prayer.gpsLongitude)
       put("gpsUpdatedAtMillis", prayer.gpsUpdatedAtMillis)
       put("hasPromptedLocationPermission", prayer.hasPromptedLocationPermission)
+      val iqamaObj = JSONObject().apply {
+        put("fajrMinutes", prayer.iqamaIntervals.fajrMinutes)
+        put("dhuhrMinutes", prayer.iqamaIntervals.dhuhrMinutes)
+        put("asrMinutes", prayer.iqamaIntervals.asrMinutes)
+        put("maghribMinutes", prayer.iqamaIntervals.maghribMinutes)
+        put("ishaMinutes", prayer.iqamaIntervals.ishaMinutes)
+      }
+      put("iqamaIntervals", iqamaObj)
     }
     root.put("prayer", prayerObj)
 
     val notifObj = JSONObject().apply {
       put("prePrayerEnabled", notifications.prePrayerEnabled)
       put("adhanEnabled", notifications.adhanEnabled)
+      put("iqamaEnabled", notifications.iqamaEnabled)
+      put("adhanPrayers", JSONArray(notifications.adhanPrayers.map { it.id }))
+      put("iqamaPrayers", JSONArray(notifications.iqamaPrayers.map { it.id }))
       put("afterPrayerEnabled", notifications.afterPrayerEnabled)
       put("morningAdhkarEnabled", notifications.morningAdhkarEnabled)
       put("eveningAdhkarEnabled", notifications.eveningAdhkarEnabled)
@@ -675,6 +731,28 @@ class AdhkarRepository(private val context: Context) {
           if (prayerObj.has("hasPromptedLocationPermission")) {
             prefs[Keys.PRAYER_PROMPTED_LOCATION] = prayerObj.getBoolean("hasPromptedLocationPermission")
           }
+          prayerObj.optJSONObject("iqamaIntervals")?.let { iqamaObj ->
+            if (iqamaObj.has("fajrMinutes")) {
+              prefs[Keys.IQAMA_FAJR] = iqamaObj.getInt("fajrMinutes")
+                .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES)
+            }
+            if (iqamaObj.has("dhuhrMinutes")) {
+              prefs[Keys.IQAMA_DHUHR] = iqamaObj.getInt("dhuhrMinutes")
+                .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES)
+            }
+            if (iqamaObj.has("asrMinutes")) {
+              prefs[Keys.IQAMA_ASR] = iqamaObj.getInt("asrMinutes")
+                .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES)
+            }
+            if (iqamaObj.has("maghribMinutes")) {
+              prefs[Keys.IQAMA_MAGHRIB] = iqamaObj.getInt("maghribMinutes")
+                .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES)
+            }
+            if (iqamaObj.has("ishaMinutes")) {
+              prefs[Keys.IQAMA_ISHA] = iqamaObj.getInt("ishaMinutes")
+                .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES)
+            }
+          }
         }
 
         if (notifObj != null) {
@@ -683,6 +761,15 @@ class AdhkarRepository(private val context: Context) {
           }
           if (notifObj.has("adhanEnabled")) {
             prefs[Keys.NOTIF_ADHAN] = notifObj.getBoolean("adhanEnabled")
+          }
+          if (notifObj.has("iqamaEnabled")) {
+            prefs[Keys.NOTIF_IQAMA] = notifObj.getBoolean("iqamaEnabled")
+          }
+          notifObj.optJSONArray("adhanPrayers")?.let { arr ->
+            prefs[Keys.NOTIF_ADHAN_PRAYERS] = encodePrayerIdSet(parsePrayerIdArray(arr))
+          }
+          notifObj.optJSONArray("iqamaPrayers")?.let { arr ->
+            prefs[Keys.NOTIF_IQAMA_PRAYERS] = encodePrayerIdSet(parsePrayerIdArray(arr))
           }
           if (notifObj.has("afterPrayerEnabled")) {
             prefs[Keys.NOTIF_AFTER_PRAYER] = notifObj.getBoolean("afterPrayerEnabled")
@@ -784,6 +871,28 @@ class AdhkarRepository(private val context: Context) {
       .sortedByDescending { it.key }
       .take(maxCyclesToKeep)
       .associate { it.key to it.value }
+  }
+  private fun encodePrayerIdSet(prayers: Set<PrayerId>): String =
+    prayers.filter { it in DefaultObligatoryPrayerIds }.joinToString(",") { it.id }
+
+  private fun parsePrayerIdSet(raw: String): Set<PrayerId> {
+    if (raw.isBlank()) return emptySet()
+    return raw.split(',')
+      .mapNotNull { token ->
+        val trimmed = token.trim()
+        PrayerId.entries.firstOrNull { it in DefaultObligatoryPrayerIds && it.id == trimmed }
+      }
+      .toSet()
+  }
+
+  private fun parsePrayerIdArray(arr: JSONArray): Set<PrayerId> {
+    return buildSet {
+      for (i in 0 until arr.length()) {
+        val raw = arr.optString(i, "")
+        val match = PrayerId.entries.firstOrNull { it in DefaultObligatoryPrayerIds && it.id == raw }
+        if (match != null) add(match)
+      }
+    }
   }
 }
 

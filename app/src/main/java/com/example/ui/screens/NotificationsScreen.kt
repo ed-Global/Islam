@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.NotificationSettings
 import com.example.model.NotificationType
+import com.example.model.PrayerId
 import com.example.ui.components.ArabesqueHeaderBackground
 import com.example.ui.theme.LocalAzkarColors
 
@@ -78,6 +81,7 @@ fun NotificationsScreen(
   canScheduleExactAlarms: Boolean,
   isBatteryUnrestricted: Boolean,
   onToggleType: (NotificationType, Boolean) -> Unit,
+  onTogglePrayerNotification: (NotificationType, PrayerId, Boolean) -> Unit,
   onSendTestNotification: () -> Boolean,
   onRequestNotificationPermission: () -> Unit,
   onRequestExactAlarmPermission: () -> Unit,
@@ -217,12 +221,23 @@ fun NotificationsScreen(
                   modifier = Modifier.padding(vertical = 8.dp),
                 )
               }
-              NotificationToggleRow(
-                type = type,
-                icon = iconForNotificationType(type),
-                checked = notificationSettings.isEnabled(type),
-                onCheckedChange = { enabled -> onToggleType(type, enabled) },
-              )
+              if (type == NotificationType.ADHAN || type == NotificationType.IQAMA) {
+                PerPrayerNotificationGroup(
+                  type = type,
+                  icon = iconForNotificationType(type),
+                  notificationSettings = notificationSettings,
+                  onTogglePrayer = { prayerId, enabled ->
+                    onTogglePrayerNotification(type, prayerId, enabled)
+                  },
+                )
+              } else {
+                NotificationToggleRow(
+                  type = type,
+                  icon = iconForNotificationType(type),
+                  checked = notificationSettings.isEnabled(type),
+                  onCheckedChange = { enabled -> onToggleType(type, enabled) },
+                )
+              }
             }
           }
         }
@@ -493,9 +508,137 @@ private fun PermissionAlertBanner(
   }
 }
 
+@Composable
+private fun PerPrayerNotificationGroup(
+  type: NotificationType,
+  icon: ImageVector,
+  notificationSettings: NotificationSettings,
+  onTogglePrayer: (PrayerId, Boolean) -> Unit,
+) {
+  val obligatoryPrayers = remember {
+    listOf(
+      PrayerId.FAJR,
+      PrayerId.DHUHR,
+      PrayerId.ASR,
+      PrayerId.MAGHRIB,
+      PrayerId.ISHA,
+    )
+  }
+  val isChecked: (PrayerId) -> Boolean = { prayerId ->
+    if (type == NotificationType.ADHAN) {
+      notificationSettings.isAdhanEnabledFor(prayerId)
+    } else {
+      notificationSettings.isIqamaEnabledFor(prayerId)
+    }
+  }
+  val enabledCount = obligatoryPrayers.count { isChecked(it) }
+
+  Column(modifier = Modifier.fillMaxWidth()) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(vertical = 6.dp, horizontal = 4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = LocalAzkarColors.current.softPrimaryContainer,
+        modifier = Modifier.size(38.dp),
+      ) {
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+          )
+        }
+      }
+      Spacer(modifier = Modifier.width(12.dp))
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = type.titleAr,
+          style = MaterialTheme.typography.bodyLarge,
+          fontWeight = FontWeight.SemiBold,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          text = type.scheduleHintAr,
+          style = MaterialTheme.typography.bodySmall,
+          color = LocalAzkarColors.current.mutedText,
+        )
+      }
+      Spacer(modifier = Modifier.width(8.dp))
+      Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (enabledCount > 0) {
+          LocalAzkarColors.current.softPrimaryContainer
+        } else {
+          MaterialTheme.colorScheme.surfaceVariant
+        },
+      ) {
+        Text(
+          text = "$enabledCount / 5",
+          style = MaterialTheme.typography.labelMedium,
+          fontWeight = FontWeight.Bold,
+          color = if (enabledCount > 0) {
+            MaterialTheme.colorScheme.primary
+          } else {
+            LocalAzkarColors.current.mutedText
+          },
+          modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+      }
+    }
+
+    Spacer(modifier = Modifier.height(4.dp))
+
+    Surface(
+      shape = RoundedCornerShape(14.dp),
+      color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+      border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+        obligatoryPrayers.forEachIndexed { index, prayerId ->
+          if (index > 0) {
+            HorizontalDivider(color = LocalAzkarColors.current.cardBorder.copy(alpha = 0.7f))
+          }
+          val checked = isChecked(prayerId)
+          val label = if (prayerId == PrayerId.DHUHR) "الظهر (والجمعة)" else prayerId.labelAr
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 48.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .clickable { onTogglePrayer(prayerId, !checked) }
+              .padding(vertical = 4.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Text(
+              text = label,
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+              fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal,
+              modifier = Modifier.weight(1f),
+            )
+            Switch(
+              checked = checked,
+              onCheckedChange = { onTogglePrayer(prayerId, it) },
+              modifier = Modifier.testTag("notif_${type.id}_${prayerId.id}"),
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
 private fun iconForNotificationType(type: NotificationType): ImageVector = when (type) {
   NotificationType.PRE_PRAYER -> Icons.Rounded.Schedule
   NotificationType.ADHAN -> Icons.Rounded.NotificationsActive
+  NotificationType.IQAMA -> Icons.Rounded.Timer
   NotificationType.AFTER_PRAYER -> Icons.Rounded.AutoAwesome
   NotificationType.MORNING_ADHKAR -> Icons.Rounded.WbSunny
   NotificationType.EVENING_ADHKAR -> Icons.Rounded.NightsStay

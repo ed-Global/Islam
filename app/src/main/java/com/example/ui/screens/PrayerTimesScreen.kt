@@ -103,6 +103,7 @@ import com.example.model.citiesForCountry
 import com.example.ui.components.ArabesqueHeaderBackground
 import com.example.ui.theme.LocalAzkarColors
 import com.example.util.AdhanCalculator
+import com.example.util.AfterPrayerCycleHelper
 import com.example.util.ArabicDateFormatter
 import com.example.viewmodel.normalizeArabicForSearch
 import java.util.Calendar
@@ -162,6 +163,9 @@ fun PrayerTimesScreen(
 
   val countdown = remember(schedule, nowMillis / 1000L) {
     AdhanCalculator.computeNextPrayer(schedule, nowMillis)
+  }
+  val isFriday = remember(schedule.dateKey, resolvedTimeZone) {
+    AfterPrayerCycleHelper.isFridayDateKey(schedule.dateKey, resolvedTimeZone)
   }
   val gregorianDate = remember(schedule.dateKey) { ArabicDateFormatter.formatGregorianArabic() }
   val hijriDate = remember(schedule.dateKey) { ArabicDateFormatter.formatHijriArabic() }
@@ -335,6 +339,7 @@ fun PrayerTimesScreen(
             }
             NextPrayerHeroCard(
               countdown = countdown,
+              isFriday = isFriday,
               prayerSettings = prayerSettings,
               gpsStatus = gpsStatus,
               onOpenLocation = { showLocationSheet = true },
@@ -361,11 +366,14 @@ fun PrayerTimesScreen(
               key = { it.prayerId.id },
               contentType = { "prayer_row" },
             ) { entry ->
+              val isIqamaActive = countdown.isIqamaCountdown && countdown.nextPrayerId == entry.prayerId
               val isNext = !countdown.isTomorrow && countdown.nextPrayerId == entry.prayerId
               val isPassed = entry.timeMillis <= nowMillis
               PrayerTimeRowCard(
                 entry = entry,
+                isFriday = isFriday,
                 isNext = isNext,
+                isIqamaActive = isIqamaActive,
                 isPassed = isPassed,
               )
             }
@@ -401,6 +409,7 @@ fun PrayerTimesScreen(
           item(key = "prayer_countdown_hero", contentType = "countdown_hero") {
             NextPrayerHeroCard(
               countdown = countdown,
+              isFriday = isFriday,
               prayerSettings = prayerSettings,
               gpsStatus = gpsStatus,
               onOpenLocation = { showLocationSheet = true },
@@ -420,11 +429,14 @@ fun PrayerTimesScreen(
             key = { it.prayerId.id },
             contentType = { "prayer_row" },
           ) { entry ->
+            val isIqamaActive = countdown.isIqamaCountdown && countdown.nextPrayerId == entry.prayerId
             val isNext = !countdown.isTomorrow && countdown.nextPrayerId == entry.prayerId
             val isPassed = entry.timeMillis <= nowMillis
             PrayerTimeRowCard(
               entry = entry,
+              isFriday = isFriday,
               isNext = isNext,
+              isIqamaActive = isIqamaActive,
               isPassed = isPassed,
             )
           }
@@ -593,6 +605,7 @@ private fun GpsStatusFallbackCard(
 @Composable
 private fun NextPrayerHeroCard(
   countdown: NextPrayerCountdown,
+  isFriday: Boolean,
   prayerSettings: PrayerSettings,
   gpsStatus: GpsUiStatus,
   onOpenLocation: () -> Unit,
@@ -600,6 +613,10 @@ private fun NextPrayerHeroCard(
 ) {
   val primary = MaterialTheme.colorScheme.primary
   val accent = LocalAzkarColors.current.accent
+  val prayerDisplayName = displayPrayerName(
+    prayerId = countdown.nextPrayerId,
+    isFriday = isFriday && !countdown.isTomorrow,
+  )
 
   Card(
     shape = MaterialTheme.shapes.large,
@@ -620,24 +637,31 @@ private fun NextPrayerHeroCard(
       ) {
         Surface(
           shape = RoundedCornerShape(10.dp),
-          color = LocalAzkarColors.current.softPrimaryContainer,
+          color = if (countdown.isIqamaCountdown) {
+            accent.copy(alpha = 0.16f)
+          } else {
+            LocalAzkarColors.current.softPrimaryContainer
+          },
         ) {
           Text(
-            text = if (countdown.nextPrayerId == PrayerId.SUNRISE) {
-              "موعد الشروق القادم"
-            } else if (countdown.isTomorrow) {
-              "الصلاة القادمة (غداً)"
-            } else {
-              "الصلاة القادمة"
+            text = when {
+              countdown.isIqamaCountdown -> "موعد الإقامة"
+              countdown.nextPrayerId == PrayerId.SUNRISE -> "موعد الشروق القادم"
+              countdown.isTomorrow -> "الصلاة القادمة (غداً)"
+              else -> "الصلاة القادمة"
             },
             style = MaterialTheme.typography.labelLarge,
-            color = primary,
+            color = if (countdown.isIqamaCountdown) accent else primary,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
           )
         }
 
         Text(
-          text = countdown.nextPrayerTimeFormatted,
+          text = if (countdown.isIqamaCountdown) {
+            "الإقامة ${countdown.nextPrayerTimeFormatted}"
+          } else {
+            countdown.nextPrayerTimeFormatted
+          },
           style = MaterialTheme.typography.titleMedium,
           color = accent,
           fontWeight = FontWeight.Bold,
@@ -653,34 +677,41 @@ private fun NextPrayerHeroCard(
       ) {
         Column(modifier = Modifier.weight(1f)) {
           Text(
-            text = countdown.nextPrayerId.labelAr,
+            text = prayerDisplayName,
             style = MaterialTheme.typography.headlineMedium,
             color = MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.Bold,
           )
           Spacer(modifier = Modifier.height(4.dp))
           Text(
-            text = if (countdown.nextPrayerId == PrayerId.SUNRISE) {
-              "متبقي حتى الشروق"
-            } else {
-              "متبقي حتى الأذان"
+            text = when {
+              countdown.isIqamaCountdown -> "متبقي حتى إقامة الصلاة"
+              countdown.nextPrayerId == PrayerId.SUNRISE -> "متبقي حتى الشروق"
+              else -> "متبقي حتى الأذان"
             },
             style = MaterialTheme.typography.bodySmall,
             color = LocalAzkarColors.current.mutedText,
           )
         }
 
+        Spacer(modifier = Modifier.width(8.dp))
+
         Surface(
           shape = RoundedCornerShape(16.dp),
           color = primary.copy(alpha = 0.1f),
         ) {
           Text(
-            text = AdhanCalculator.formatCountdown(countdown.remainingMillis),
+            text = if (countdown.isIqamaCountdown) {
+              "الإقامة بعد ${AdhanCalculator.formatIqamaCountdown(countdown.remainingMillis)}"
+            } else {
+              AdhanCalculator.formatCountdown(countdown.remainingMillis)
+            },
             style = TextStyle(
-              fontSize = 26.sp,
+              fontSize = if (countdown.isIqamaCountdown) 19.sp else 26.sp,
               fontWeight = FontWeight.Bold,
               fontFeatureSettings = "tnum",
             ),
+            maxLines = 1,
             color = primary,
             modifier = Modifier
               .padding(horizontal = 14.dp, vertical = 10.dp)
@@ -759,10 +790,14 @@ private fun NextPrayerHeroCard(
 @Composable
 private fun PrayerTimeRowCard(
   entry: PrayerTimeEntry,
+  isFriday: Boolean,
   isNext: Boolean,
+  isIqamaActive: Boolean,
   isPassed: Boolean,
 ) {
   val primary = MaterialTheme.colorScheme.primary
+  val accent = LocalAzkarColors.current.accent
+  val prayerLabel = displayPrayerName(entry.prayerId, isFriday)
 
   Card(
     shape = MaterialTheme.shapes.medium,
@@ -785,7 +820,7 @@ private fun PrayerTimeRowCard(
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 16.dp, vertical = 14.dp),
+        .padding(horizontal = 14.dp, vertical = 12.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Surface(
@@ -797,12 +832,12 @@ private fun PrayerTimeRowCard(
         } else {
           LocalAzkarColors.current.softPrimaryContainer
         },
-        modifier = Modifier.size(44.dp),
+        modifier = Modifier.size(42.dp),
       ) {
         Box(contentAlignment = Alignment.Center) {
           Icon(
             imageVector = prayerIcon(entry.prayerId),
-            contentDescription = entry.prayerId.labelAr,
+            contentDescription = prayerLabel,
             tint = if (isNext) {
               Color.White
             } else if (isPassed) {
@@ -810,20 +845,19 @@ private fun PrayerTimeRowCard(
             } else {
               primary
             },
-            modifier = Modifier.size(22.dp),
+            modifier = Modifier.size(21.dp),
           )
         }
       }
 
-      Spacer(modifier = Modifier.width(14.dp))
+      Spacer(modifier = Modifier.width(12.dp))
 
-      Row(
+      Column(
         modifier = Modifier.weight(1f),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
       ) {
         Text(
-          text = entry.prayerId.labelAr,
+          text = prayerLabel,
           style = MaterialTheme.typography.titleMedium,
           color = if (isPassed && !isNext) {
             LocalAzkarColors.current.mutedText
@@ -831,8 +865,23 @@ private fun PrayerTimeRowCard(
             MaterialTheme.colorScheme.onSurface
           },
           fontWeight = if (isNext) FontWeight.Bold else FontWeight.SemiBold,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
         )
-        if (isNext) {
+        if (isIqamaActive) {
+          Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = accent.copy(alpha = 0.16f),
+          ) {
+            Text(
+              text = "الإقامة الآن",
+              style = MaterialTheme.typography.labelSmall,
+              color = accent,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+          }
+        } else if (isNext) {
           Surface(
             shape = RoundedCornerShape(8.dp),
             color = primary.copy(alpha = 0.16f),
@@ -847,21 +896,78 @@ private fun PrayerTimeRowCard(
         }
       }
 
-      Text(
-        text = entry.formattedTime,
-        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-        fontWeight = FontWeight.Bold,
-        color = if (isNext) {
-          primary
-        } else if (isPassed) {
-          LocalAzkarColors.current.mutedText
-        } else {
-          MaterialTheme.colorScheme.onSurface
-        },
-      )
+      Spacer(modifier = Modifier.width(8.dp))
+
+      if (entry.iqamaFormattedTime != null) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Column(horizontalAlignment = Alignment.End) {
+            Text(
+              text = "الأذان",
+              style = MaterialTheme.typography.labelSmall,
+              color = LocalAzkarColors.current.mutedText,
+            )
+            Text(
+              text = entry.formattedTime,
+              style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+              fontWeight = FontWeight.Bold,
+              maxLines = 1,
+              softWrap = false,
+              color = if (isNext && !isIqamaActive) {
+                primary
+              } else if (isPassed && !isNext) {
+                LocalAzkarColors.current.mutedText
+              } else {
+                MaterialTheme.colorScheme.onSurface
+              },
+            )
+          }
+
+          Column(horizontalAlignment = Alignment.End) {
+            Text(
+              text = "الإقامة",
+              style = MaterialTheme.typography.labelSmall,
+              color = if (isIqamaActive) accent else LocalAzkarColors.current.mutedText,
+            )
+            Text(
+              text = entry.iqamaFormattedTime,
+              style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+              fontWeight = FontWeight.SemiBold,
+              maxLines = 1,
+              softWrap = false,
+              color = when {
+                isIqamaActive -> primary
+                isNext -> primary
+                isPassed -> LocalAzkarColors.current.mutedText
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+              },
+            )
+          }
+        }
+      } else {
+        Text(
+          text = entry.formattedTime,
+          style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+          fontWeight = FontWeight.Bold,
+          maxLines = 1,
+          softWrap = false,
+          color = if (isNext) {
+            primary
+          } else if (isPassed) {
+            LocalAzkarColors.current.mutedText
+          } else {
+            MaterialTheme.colorScheme.onSurface
+          },
+        )
+      }
     }
   }
 }
+
+private fun displayPrayerName(prayerId: PrayerId, isFriday: Boolean): String =
+  if (prayerId == PrayerId.DHUHR && isFriday) "الجمعة" else prayerId.labelAr
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

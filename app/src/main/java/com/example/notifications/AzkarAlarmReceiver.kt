@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import com.example.data.AdhkarRepository
 import com.example.model.NotificationType
+import com.example.model.PrayerId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -21,6 +22,9 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
     val targetTab = intent.getStringExtra(NotificationScheduler.EXTRA_TARGET_TAB) ?: "HOME"
     val targetCategoryId = intent.getStringExtra(NotificationScheduler.EXTRA_TARGET_CATEGORY_ID)
     val targetCycleKey = intent.getStringExtra(NotificationScheduler.EXTRA_TARGET_CYCLE_KEY)
+    val prayerId = intent.getStringExtra(NotificationScheduler.EXTRA_PRAYER_ID)?.let { raw ->
+      PrayerId.entries.firstOrNull { it.id == raw }
+    }
 
     val appContext = context.applicationContext
     val pendingResult = goAsync()
@@ -32,7 +36,7 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
         val prayerSettings = repo.prayerSettingsFlow.first()
         val notificationSettings = repo.notificationSettingsFlow.first()
 
-        if (notificationSettings.isEnabled(type)) {
+        if (notificationSettings.isEnabledFor(type, prayerId)) {
           notificationAttempted = true
           AzkarNotificationManager.showNotification(
             context = appContext,

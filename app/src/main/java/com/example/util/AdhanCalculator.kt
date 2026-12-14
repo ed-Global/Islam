@@ -91,37 +91,26 @@ object AdhanCalculator {
       this.timeZone = timeZone
     }
 
+    fun buildEntry(prayerId: PrayerId, timeMillis: Long): PrayerTimeEntry {
+      val iqamaMillis = settings.iqamaIntervals.minutesFor(prayerId)?.let { minutes ->
+        timeMillis + minutes * 60_000L
+      }
+      return PrayerTimeEntry(
+        prayerId = prayerId,
+        timeMillis = timeMillis,
+        formattedTime = formatPrayerTime(formatter, timeMillis),
+        iqamaTimeMillis = iqamaMillis,
+        iqamaFormattedTime = iqamaMillis?.let { formatPrayerTime(formatter, it) },
+      )
+    }
+
     val entries = listOf(
-      PrayerTimeEntry(
-        prayerId = PrayerId.FAJR,
-        timeMillis = todayRaw.fajr,
-        formattedTime = formatPrayerTime(formatter, todayRaw.fajr),
-      ),
-      PrayerTimeEntry(
-        prayerId = PrayerId.SUNRISE,
-        timeMillis = todayRaw.sunrise,
-        formattedTime = formatPrayerTime(formatter, todayRaw.sunrise),
-      ),
-      PrayerTimeEntry(
-        prayerId = PrayerId.DHUHR,
-        timeMillis = todayRaw.dhuhr,
-        formattedTime = formatPrayerTime(formatter, todayRaw.dhuhr),
-      ),
-      PrayerTimeEntry(
-        prayerId = PrayerId.ASR,
-        timeMillis = todayRaw.asr,
-        formattedTime = formatPrayerTime(formatter, todayRaw.asr),
-      ),
-      PrayerTimeEntry(
-        prayerId = PrayerId.MAGHRIB,
-        timeMillis = todayRaw.maghrib,
-        formattedTime = formatPrayerTime(formatter, todayRaw.maghrib),
-      ),
-      PrayerTimeEntry(
-        prayerId = PrayerId.ISHA,
-        timeMillis = todayRaw.isha,
-        formattedTime = formatPrayerTime(formatter, todayRaw.isha),
-      ),
+      buildEntry(PrayerId.FAJR, todayRaw.fajr),
+      buildEntry(PrayerId.SUNRISE, todayRaw.sunrise),
+      buildEntry(PrayerId.DHUHR, todayRaw.dhuhr),
+      buildEntry(PrayerId.ASR, todayRaw.asr),
+      buildEntry(PrayerId.MAGHRIB, todayRaw.maghrib),
+      buildEntry(PrayerId.ISHA, todayRaw.isha),
     )
 
     val tomorrowFajrMillis = maxOf(tomorrowRaw.fajr, todayRaw.isha + 60_000L)
@@ -137,6 +126,26 @@ object AdhanCalculator {
     schedule: PrayerSchedule,
     nowMillis: Long,
   ): NextPrayerCountdown {
+    for (index in schedule.entries.indices) {
+      val entry = schedule.entries[index]
+      val iqamaMillis = entry.iqamaTimeMillis ?: continue
+      val nextBoundary = if (index < schedule.entries.lastIndex) {
+        schedule.entries[index + 1].timeMillis
+      } else {
+        schedule.tomorrowFajrMillis
+      }
+      val effectiveIqamaEnd = minOf(iqamaMillis, nextBoundary)
+      if (nowMillis >= entry.timeMillis && nowMillis < effectiveIqamaEnd) {
+        return NextPrayerCountdown(
+          nextPrayerId = entry.prayerId,
+          nextPrayerTimeFormatted = entry.iqamaFormattedTime ?: entry.formattedTime,
+          remainingMillis = (iqamaMillis - nowMillis).coerceAtLeast(0L),
+          isTomorrow = false,
+          isIqamaCountdown = true,
+        )
+      }
+    }
+
     val upcoming = schedule.entries.firstOrNull { it.timeMillis > nowMillis }
     return if (upcoming != null) {
       NextPrayerCountdown(
@@ -144,6 +153,7 @@ object AdhanCalculator {
         nextPrayerTimeFormatted = upcoming.formattedTime,
         remainingMillis = (upcoming.timeMillis - nowMillis).coerceAtLeast(0L),
         isTomorrow = false,
+        isIqamaCountdown = false,
       )
     } else {
       NextPrayerCountdown(
@@ -151,6 +161,7 @@ object AdhanCalculator {
         nextPrayerTimeFormatted = schedule.tomorrowFajrFormatted,
         remainingMillis = (schedule.tomorrowFajrMillis - nowMillis).coerceAtLeast(0L),
         isTomorrow = true,
+        isIqamaCountdown = false,
       )
     }
   }
@@ -161,6 +172,13 @@ object AdhanCalculator {
     val minutes = (totalSeconds % 3600L) / 60L
     val seconds = totalSeconds % 60L
     return String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
+  }
+
+  fun formatIqamaCountdown(remainingMillis: Long): String {
+    val totalSeconds = (remainingMillis.coerceAtLeast(0L) / 1000L)
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return String.format(Locale.US, "%02d:%02d", minutes, seconds)
   }
 
   private fun formatPrayerTime(formatter: SimpleDateFormat, millis: Long): String {

@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -43,11 +44,13 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -55,6 +58,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -96,10 +100,12 @@ import com.example.model.AppSettings
 import com.example.model.AppThemeId
 import com.example.model.DhikrFontChoice
 import com.example.model.HapticStrength
+import com.example.model.IqamaIntervals
 import com.example.model.NotificationSettings
 import com.example.model.NotificationType
 import com.example.model.PrayerCalculationMethod
 import com.example.model.PrayerCountry
+import com.example.model.PrayerId
 import com.example.model.PrayerMadhab
 import com.example.model.PrayerSettings
 import com.example.model.ThemeMode
@@ -135,6 +141,8 @@ fun SettingsScreen(
   onEnableGpsLocation: () -> Unit,
   onSelectPrayerMethod: (PrayerCalculationMethod) -> Unit,
   onSelectPrayerMadhab: (PrayerMadhab) -> Unit,
+  onAdjustIqamaInterval: (PrayerId, Int) -> Unit,
+  onRestoreDefaultIqamaIntervals: () -> Unit,
   onResetTodayProgress: (() -> Unit) -> Unit,
   onResetLifetimeTasbeeh: (() -> Unit) -> Unit,
   onExportBackupJson: ((String) -> Unit) -> Unit,
@@ -913,6 +921,123 @@ fun SettingsScreen(
         }
       }
 
+      val iqamaSection: @Composable (Modifier) -> Unit = { sectionModifier ->
+        val intervals = prayerSettings.iqamaIntervals
+        val isDefaultIntervals = intervals == IqamaIntervals()
+        val obligatoryPrayers = remember {
+          listOf(
+            PrayerId.FAJR,
+            PrayerId.DHUHR,
+            PrayerId.ASR,
+            PrayerId.MAGHRIB,
+            PrayerId.ISHA,
+          )
+        }
+        SettingsSectionCard(
+          title = "الإقامة",
+          icon = Icons.Rounded.Timer,
+          modifier = sectionModifier,
+        ) {
+          Text(
+            text = "تحديد مدة الإقامة بعد الأذان لكل صلاة (٥ إلى ٦٠ دقيقة)، دون أي تغيير في أوقات الأذان.",
+            style = MaterialTheme.typography.bodySmall,
+            color = LocalAzkarColors.current.mutedText,
+          )
+          Spacer(modifier = Modifier.height(12.dp))
+
+          obligatoryPrayers.forEachIndexed { index, prayerId ->
+            if (index > 0) {
+              HorizontalDivider(
+                color = LocalAzkarColors.current.cardBorder,
+                modifier = Modifier.padding(vertical = 8.dp),
+              )
+            }
+            val currentMinutes = intervals.minutesFor(prayerId) ?: IqamaIntervals.DEFAULT_FAJR_MINUTES
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = prayerId.labelAr,
+                  style = MaterialTheme.typography.bodyLarge,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  fontWeight = FontWeight.Medium,
+                )
+                if (prayerId == PrayerId.DHUHR) {
+                  Text(
+                    text = "يُطبّق أيضاً لصلاة الجمعة",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LocalAzkarColors.current.mutedText,
+                  )
+                }
+              }
+
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                FilledTonalIconButton(
+                  onClick = { onAdjustIqamaInterval(prayerId, -1) },
+                  enabled = currentMinutes > IqamaIntervals.MIN_MINUTES,
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("iqama_dec_${prayerId.id}"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Remove,
+                    contentDescription = "إنقاص مدة إقامة ${prayerId.labelAr}",
+                  )
+                }
+
+                Text(
+                  text = "$currentMinutes د",
+                  style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.primary,
+                  textAlign = TextAlign.Center,
+                  modifier = Modifier
+                    .widthIn(min = 50.dp)
+                    .testTag("iqama_value_${prayerId.id}"),
+                )
+
+                FilledTonalIconButton(
+                  onClick = { onAdjustIqamaInterval(prayerId, 1) },
+                  enabled = currentMinutes < IqamaIntervals.MAX_MINUTES,
+                  modifier = Modifier
+                    .size(48.dp)
+                    .testTag("iqama_inc_${prayerId.id}"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "زيادة مدة إقامة ${prayerId.labelAr}",
+                  )
+                }
+              }
+            }
+          }
+
+          Spacer(modifier = Modifier.height(14.dp))
+          OutlinedButton(
+            onClick = onRestoreDefaultIqamaIntervals,
+            enabled = !isDefaultIntervals,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(48.dp)
+              .testTag("iqama_restore_defaults_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.RestartAlt,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("استعادة الافتراضي")
+          }
+        }
+      }
+
       val enabledNotificationCount = NotificationType.entries.count {
         notificationSettings.isEnabled(it)
       }
@@ -1295,7 +1420,13 @@ fun SettingsScreen(
               verticalAlignment = Alignment.Top,
             ) {
               notificationsSection(Modifier.weight(1f))
-              prayerSection(Modifier.weight(1f))
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+              ) {
+                prayerSection(Modifier.fillMaxWidth())
+                iqamaSection(Modifier.fillMaxWidth())
+              }
             }
           }
           item(key = "settings_row_bottom", contentType = "settings_row") {
@@ -1316,6 +1447,9 @@ fun SettingsScreen(
           }
           item(key = "settings_prayer", contentType = "settings_prayer") {
             prayerSection(Modifier.padding(horizontal = 16.dp))
+          }
+          item(key = "settings_iqama", contentType = "settings_iqama") {
+            iqamaSection(Modifier.padding(horizontal = 16.dp))
           }
           item(key = "settings_appearance", contentType = "settings_appearance") {
             appearanceSection(Modifier.padding(horizontal = 16.dp))

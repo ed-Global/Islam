@@ -11,7 +11,7 @@ import java.util.TimeZone
 object NotificationPlanner {
 
   const val DAYS_TO_SCHEDULE = 7
-  const val SLOTS_PER_DAY = 20
+  const val SLOTS_PER_DAY = 25
   const val BASE_REQUEST_CODE = 2000
   const val TOTAL_SLOTS = DAYS_TO_SCHEDULE * SLOTS_PER_DAY
 
@@ -61,9 +61,10 @@ object NotificationPlanner {
 
       val isFriday = dayCal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY
 
-      // 1-3: Pre-prayer (-10m), Adhan (exact), After-prayer (+10m) for the 5 prayers
+      // 1-4: Pre-prayer (-10m), Adhan (exact), After-prayer (+10m), and Iqama for the 5 prayers
       fivePrayers.forEachIndexed { prayerIndex, prayerId ->
-        val prayerMillis = byId[prayerId]?.timeMillis ?: return@forEachIndexed
+        val entry = byId[prayerId] ?: return@forEachIndexed
+        val prayerMillis = entry.timeMillis
         val prayerDisplayName = if (prayerId == PrayerId.DHUHR && isFriday) "الجمعة" else prayerId.labelAr
 
         if (notificationSettings.prePrayerEnabled) {
@@ -78,12 +79,13 @@ object NotificationPlanner {
                 body = "باقي 10 دقائق على أذان $prayerDisplayName",
                 targetTab = "PRAYER_TIMES",
                 targetCategoryId = null,
+                targetPrayerId = prayerId,
               ),
             )
           }
         }
 
-        if (notificationSettings.adhanEnabled) {
+        if (notificationSettings.isAdhanEnabledFor(prayerId)) {
           if (prayerMillis > nowMillis + 2_000L) {
             results.add(
               ScheduledNotificationSpec(
@@ -91,9 +93,28 @@ object NotificationPlanner {
                 triggerAtMillis = prayerMillis,
                 type = NotificationType.ADHAN,
                 title = "أذان $prayerDisplayName",
-                body = "حان الآن موعد صلاة $prayerDisplayName",
+                body = "حان الآن موعد أذان $prayerDisplayName",
                 targetTab = "PRAYER_TIMES",
                 targetCategoryId = null,
+                targetPrayerId = prayerId,
+              ),
+            )
+          }
+        }
+
+        if (notificationSettings.isIqamaEnabledFor(prayerId)) {
+          val iqamaMillis = entry.iqamaTimeMillis
+          if (iqamaMillis != null && iqamaMillis > nowMillis + 2_000L) {
+            results.add(
+              ScheduledNotificationSpec(
+                requestCode = dayBaseCode + 20 + prayerIndex,
+                triggerAtMillis = iqamaMillis,
+                type = NotificationType.IQAMA,
+                title = "إقامة صلاة $prayerDisplayName",
+                body = "حان الآن موعد إقامة صلاة $prayerDisplayName",
+                targetTab = "PRAYER_TIMES",
+                targetCategoryId = null,
+                targetPrayerId = prayerId,
               ),
             )
           }
@@ -112,6 +133,7 @@ object NotificationPlanner {
                 targetTab = "HOME",
                 targetCategoryId = "after_prayer",
                 targetCycleKey = AfterPrayerCycleHelper.buildCycleKey(schedule.dateKey, prayerId),
+                targetPrayerId = prayerId,
               ),
             )
           }

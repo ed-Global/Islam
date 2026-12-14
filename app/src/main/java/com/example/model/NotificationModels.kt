@@ -26,7 +26,16 @@ enum class NotificationType(
     channelNameAr = "إشعار الأذان",
     channelDescAr = "إشعار عند دخول وقت كل صلاة من الصلوات الخمس",
     titleAr = "عند الأذان",
-    scheduleHintAr = "إشعار عند دخول وقت الفجر والظهر والعصر والمغرب والعشاء",
+    scheduleHintAr = "إشعار عند دخول وقت الصلاة — تفعيل لكل صلاة",
+    isHighImportance = true,
+  ),
+  IQAMA(
+    id = "iqama",
+    channelId = "azkari_iqama",
+    channelNameAr = "إشعار الإقامة",
+    channelDescAr = "إشعار عند دخول موعد إقامة الصلوات الخمس",
+    titleAr = "عند الإقامة",
+    scheduleHintAr = "إشعار عند موعد إقامة الصلاة بعد الأذان — تفعيل لكل صلاة",
     isHighImportance = true,
   ),
   AFTER_PRAYER(
@@ -83,6 +92,14 @@ enum class NotificationType(
   }
 }
 
+val DefaultObligatoryPrayerIds: Set<PrayerId> = setOf(
+  PrayerId.FAJR,
+  PrayerId.DHUHR,
+  PrayerId.ASR,
+  PrayerId.MAGHRIB,
+  PrayerId.ISHA,
+)
+
 @Immutable
 data class NotificationSettings(
   val prePrayerEnabled: Boolean = true,
@@ -94,10 +111,20 @@ data class NotificationSettings(
   val fridayKahfEnabled: Boolean = true,
   val fastingEnabled: Boolean = true,
   val hasPromptedNotificationPermissions: Boolean = false,
+  val iqamaEnabled: Boolean = false,
+  val adhanPrayers: Set<PrayerId> = DefaultObligatoryPrayerIds,
+  val iqamaPrayers: Set<PrayerId> = emptySet(),
 ) {
+  fun isAdhanEnabledFor(prayerId: PrayerId): Boolean =
+    prayerId in DefaultObligatoryPrayerIds && adhanEnabled && prayerId in adhanPrayers
+
+  fun isIqamaEnabledFor(prayerId: PrayerId): Boolean =
+    prayerId in DefaultObligatoryPrayerIds && iqamaEnabled && prayerId in iqamaPrayers
+
   fun isEnabled(type: NotificationType): Boolean = when (type) {
     NotificationType.PRE_PRAYER -> prePrayerEnabled
-    NotificationType.ADHAN -> adhanEnabled
+    NotificationType.ADHAN -> adhanEnabled && adhanPrayers.any { it in DefaultObligatoryPrayerIds }
+    NotificationType.IQAMA -> iqamaEnabled && iqamaPrayers.any { it in DefaultObligatoryPrayerIds }
     NotificationType.AFTER_PRAYER -> afterPrayerEnabled
     NotificationType.MORNING_ADHKAR -> morningAdhkarEnabled
     NotificationType.EVENING_ADHKAR -> eveningAdhkarEnabled
@@ -106,9 +133,47 @@ data class NotificationSettings(
     NotificationType.FASTING -> fastingEnabled
   }
 
+  fun isEnabledFor(type: NotificationType, prayerId: PrayerId?): Boolean = when {
+    type == NotificationType.ADHAN && prayerId != null -> isAdhanEnabledFor(prayerId)
+    type == NotificationType.IQAMA && prayerId != null -> isIqamaEnabledFor(prayerId)
+    else -> isEnabled(type)
+  }
+
+  fun withPrayerEnabled(
+    type: NotificationType,
+    prayerId: PrayerId,
+    enabled: Boolean,
+  ): NotificationSettings {
+    if (prayerId !in DefaultObligatoryPrayerIds) return this
+    return when (type) {
+      NotificationType.ADHAN -> {
+        val updated = if (enabled) adhanPrayers + prayerId else adhanPrayers - prayerId
+        copy(
+          adhanPrayers = updated,
+          adhanEnabled = updated.isNotEmpty(),
+        )
+      }
+      NotificationType.IQAMA -> {
+        val updated = if (enabled) iqamaPrayers + prayerId else iqamaPrayers - prayerId
+        copy(
+          iqamaPrayers = updated,
+          iqamaEnabled = updated.isNotEmpty(),
+        )
+      }
+      else -> withEnabled(type, enabled)
+    }
+  }
+
   fun withEnabled(type: NotificationType, enabled: Boolean): NotificationSettings = when (type) {
     NotificationType.PRE_PRAYER -> copy(prePrayerEnabled = enabled)
-    NotificationType.ADHAN -> copy(adhanEnabled = enabled)
+    NotificationType.ADHAN -> {
+      val updatedPrayers = if (enabled && adhanPrayers.isEmpty()) DefaultObligatoryPrayerIds else adhanPrayers
+      copy(adhanEnabled = enabled, adhanPrayers = updatedPrayers)
+    }
+    NotificationType.IQAMA -> {
+      val updatedPrayers = if (enabled && iqamaPrayers.isEmpty()) DefaultObligatoryPrayerIds else iqamaPrayers
+      copy(iqamaEnabled = enabled, iqamaPrayers = updatedPrayers)
+    }
     NotificationType.AFTER_PRAYER -> copy(afterPrayerEnabled = enabled)
     NotificationType.MORNING_ADHKAR -> copy(morningAdhkarEnabled = enabled)
     NotificationType.EVENING_ADHKAR -> copy(eveningAdhkarEnabled = enabled)
@@ -119,7 +184,8 @@ data class NotificationSettings(
 
   val anyEnabled: Boolean
     get() = prePrayerEnabled ||
-      adhanEnabled ||
+      isEnabled(NotificationType.ADHAN) ||
+      isEnabled(NotificationType.IQAMA) ||
       afterPrayerEnabled ||
       morningAdhkarEnabled ||
       eveningAdhkarEnabled ||
@@ -138,6 +204,7 @@ data class ScheduledNotificationSpec(
   val targetTab: String,
   val targetCategoryId: String?,
   val targetCycleKey: String? = null,
+  val targetPrayerId: PrayerId? = null,
 )
 
 @Immutable

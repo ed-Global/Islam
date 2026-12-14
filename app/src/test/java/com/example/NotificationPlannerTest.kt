@@ -64,7 +64,9 @@ class NotificationPlannerTest {
     assertTrue(preDhuhr.body.contains("10"))
 
     val adhanDhuhr = specs.first { it.type == NotificationType.ADHAN && it.triggerAtMillis == dhuhrTime }
-    assertTrue(adhanDhuhr.body.contains("الظهر"))
+    assertEquals("أذان الظهر", adhanDhuhr.title)
+    assertEquals("حان الآن موعد أذان الظهر", adhanDhuhr.body)
+    assertEquals(0, specs.count { it.type == NotificationType.IQAMA })
 
     val afterDhuhr = specs.first { it.type == NotificationType.AFTER_PRAYER && it.triggerAtMillis == dhuhrTime + 10 * 60_000L }
     assertEquals("after_prayer", afterDhuhr.targetCategoryId)
@@ -314,5 +316,95 @@ class NotificationPlannerTest {
 
     val thursdayAfterDhuhr = afterPrayerSpecs.first { it.targetCycleKey == "2026-12-10:dhuhr" }
     assertEquals("أذكار بعد صلاة الظهر", thursdayAfterDhuhr.title)
+  }
+
+  @Test
+  fun adhanCopyUsesAdhanWordAcrossAllFivePrayersAndFriday() {
+    // 2026-12-10 Thu..Wed window includes Friday 2026-12-11
+    val startCal = Calendar.getInstance(cairoTz).apply {
+      clear()
+      set(2026, Calendar.DECEMBER, 10, 0, 5, 0)
+    }
+    val specs = NotificationPlanner.build7DaySchedule(
+      prayerSettings = defaultPrayerSettings,
+      notificationSettings = NotificationSettings(),
+      nowMillis = startCal.timeInMillis,
+      timeZone = cairoTz,
+    )
+    val adhanSpecs = specs.filter { it.type == NotificationType.ADHAN }
+    assertEquals(35, adhanSpecs.size)
+    assertTrue(adhanSpecs.all { it.body.startsWith("حان الآن موعد أذان ") })
+    assertFalse(adhanSpecs.any { it.body.contains("موعد صلاة") })
+
+    val fridayAdhanDhuhr = adhanSpecs.firstOrNull {
+      it.title == "أذان الجمعة" && it.body == "حان الآن موعد أذان الجمعة"
+    }
+    assertTrue(fridayAdhanDhuhr != null)
+  }
+
+  @Test
+  fun iqamaNotificationsAreDisabledByDefaultAndRespectPerPrayerTogglesAndIntervals() {
+    val defaults = NotificationSettings()
+    assertFalse(defaults.isEnabled(NotificationType.IQAMA))
+    assertTrue(defaults.isEnabled(NotificationType.ADHAN))
+
+    // Disable FAJR Adhan, enable FAJR & DHUHR Iqama with custom intervals
+    val customNotif = defaults
+      .withPrayerEnabled(NotificationType.ADHAN, PrayerId.FAJR, false)
+      .withPrayerEnabled(NotificationType.IQAMA, PrayerId.FAJR, true)
+      .withPrayerEnabled(NotificationType.IQAMA, PrayerId.DHUHR, true)
+
+    assertFalse(customNotif.isAdhanEnabledFor(PrayerId.FAJR))
+    assertTrue(customNotif.isAdhanEnabledFor(PrayerId.DHUHR))
+    assertTrue(customNotif.isIqamaEnabledFor(PrayerId.FAJR))
+    assertTrue(customNotif.isIqamaEnabledFor(PrayerId.DHUHR))
+    assertFalse(customNotif.isIqamaEnabledFor(PrayerId.ASR))
+
+    val customPrayerSettings = defaultPrayerSettings.copy(
+      iqamaIntervals = defaultPrayerSettings.iqamaIntervals
+        .withMinutes(PrayerId.FAJR, 25)
+        .withMinutes(PrayerId.DHUHR, 15),
+    )
+
+    val startCal = Calendar.getInstance(cairoTz).apply {
+      clear()
+      set(2026, Calendar.DECEMBER, 10, 0, 5, 0)
+    }
+    val specs = NotificationPlanner.build7DaySchedule(
+      prayerSettings = customPrayerSettings,
+      notificationSettings = customNotif,
+      nowMillis = startCal.timeInMillis,
+      timeZone = cairoTz,
+    )
+
+    // 4 Adhan prayers * 7 days = 28, no Fajr Adhan
+    val adhanSpecs = specs.filter { it.type == NotificationType.ADHAN }
+    assertEquals(28, adhanSpecs.size)
+    assertFalse(adhanSpecs.any { it.targetPrayerId == PrayerId.FAJR })
+
+    // 2 Iqama prayers * 7 days = 14
+    val iqamaSpecs = specs.filter { it.type == NotificationType.IQAMA }
+    assertEquals(14, iqamaSpecs.size)
+
+    val firstDay = AdhanCalculator.calculateSchedule(customPrayerSettings, startCal.timeInMillis, cairoTz)
+    val fajrAdhan = firstDay.entries.first { it.prayerId == PrayerId.FAJR }.timeMillis
+    val dhuhrAdhan = firstDay.entries.first { it.prayerId == PrayerId.DHUHR }.timeMillis
+
+    val firstFajrIqama = iqamaSpecs.first { it.targetPrayerId == PrayerId.FAJR }
+    assertEquals(fajrAdhan + 25 * 60_000L, firstFajrIqama.triggerAtMillis)
+    assertEquals("إقامة صلاة الفجر", firstFajrIqama.title)
+    assertEquals("حان الآن موعد إقامة صلاة الفجر", firstFajrIqama.body)
+
+    val thursdayDhuhrIqama = iqamaSpecs.first {
+      it.targetPrayerId == PrayerId.DHUHR && it.triggerAtMillis == dhuhrAdhan + 15 * 60_000L
+    }
+    assertEquals("إقامة صلاة الظهر", thursdayDhuhrIqama.title)
+    assertEquals("حان الآن موعد إقامة صلاة الظهر", thursdayDhuhrIqama.body)
+
+    val fridayIqama = iqamaSpecs.firstOrNull {
+      it.targetPrayerId == PrayerId.DHUHR && it.body == "حان الآن موعد إقامة صلاة الجمعة"
+    }
+    assertTrue(fridayIqama != null)
+    assertEquals("إقامة صلاة الجمعة", fridayIqama!!.title)
   }
 }

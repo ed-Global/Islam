@@ -23,6 +23,24 @@ object WhatsNewReleases {
 
   val releases: List<WhatsNewRelease> = listOf(
     WhatsNewRelease(
+      versionName = "2.1.7",
+      headline = "إقامة الصلاة وتخصيص تنبيهات الصلوات",
+      features = listOf(
+        WhatsNewFeature(
+          title = "مواقيت الإقامة والعدّاد الحي",
+          description = "عرض وقت الإقامة لكل صلاة من الخمس، مع عدّاد حي من لحظة الأذان حتى الإقامة.",
+        ),
+        WhatsNewFeature(
+          title = "تخصيص مدة الإقامة وإشعاراتها",
+          description = "تحكم بمدة الإقامة من ٥ إلى ٦٠ دقيقة لكل صلاة، مع مفاتيح مستقلة لإشعار الأذان والإقامة لكل صلاة.",
+        ),
+        WhatsNewFeature(
+          title = "تحسين نصوص إشعار الأذان",
+          description = "تحديث نص إشعار الأذان لصيغة «حان الآن موعد أذان ...» ودعم صلاة الجمعة في المواقيت والإشعارات.",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
       versionName = "2.1.6",
       headline = "معلومات الذكر بالضغط المطوّل",
       features = listOf(

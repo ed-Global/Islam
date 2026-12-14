@@ -367,6 +367,46 @@ private fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double):
 }
 
 @Immutable
+data class IqamaIntervals(
+  val fajrMinutes: Int = DEFAULT_FAJR_MINUTES,
+  val dhuhrMinutes: Int = DEFAULT_DHUHR_MINUTES,
+  val asrMinutes: Int = DEFAULT_ASR_MINUTES,
+  val maghribMinutes: Int = DEFAULT_MAGHRIB_MINUTES,
+  val ishaMinutes: Int = DEFAULT_ISHA_MINUTES,
+) {
+  fun minutesFor(prayerId: PrayerId): Int? = when (prayerId) {
+    PrayerId.FAJR -> fajrMinutes.coerceIn(MIN_MINUTES, MAX_MINUTES)
+    PrayerId.SUNRISE -> null
+    PrayerId.DHUHR -> dhuhrMinutes.coerceIn(MIN_MINUTES, MAX_MINUTES)
+    PrayerId.ASR -> asrMinutes.coerceIn(MIN_MINUTES, MAX_MINUTES)
+    PrayerId.MAGHRIB -> maghribMinutes.coerceIn(MIN_MINUTES, MAX_MINUTES)
+    PrayerId.ISHA -> ishaMinutes.coerceIn(MIN_MINUTES, MAX_MINUTES)
+  }
+
+  fun withMinutes(prayerId: PrayerId, minutes: Int): IqamaIntervals {
+    val clamped = minutes.coerceIn(MIN_MINUTES, MAX_MINUTES)
+    return when (prayerId) {
+      PrayerId.FAJR -> copy(fajrMinutes = clamped)
+      PrayerId.SUNRISE -> this
+      PrayerId.DHUHR -> copy(dhuhrMinutes = clamped)
+      PrayerId.ASR -> copy(asrMinutes = clamped)
+      PrayerId.MAGHRIB -> copy(maghribMinutes = clamped)
+      PrayerId.ISHA -> copy(ishaMinutes = clamped)
+    }
+  }
+
+  companion object {
+    const val MIN_MINUTES = 5
+    const val MAX_MINUTES = 60
+    const val DEFAULT_FAJR_MINUTES = 20
+    const val DEFAULT_DHUHR_MINUTES = 20
+    const val DEFAULT_ASR_MINUTES = 20
+    const val DEFAULT_MAGHRIB_MINUTES = 10
+    const val DEFAULT_ISHA_MINUTES = 20
+  }
+}
+
+@Immutable
 data class PrayerSettings(
   val selectedCountry: PrayerCountry = PrayerCountry.EGYPT,
   val calculationMethod: PrayerCalculationMethod = PrayerCalculationMethod.EGYPTIAN,
@@ -379,6 +419,7 @@ data class PrayerSettings(
   val gpsLongitude: Double = 31.2357,
   val gpsUpdatedAtMillis: Long = 0L,
   val hasPromptedLocationPermission: Boolean = false,
+  val iqamaIntervals: IqamaIntervals = IqamaIntervals(),
 ) {
   fun resolvedCity(): PrayerCity {
     val exact = AllPrayerCities.firstOrNull { it.id == selectedCityId }
@@ -430,6 +471,8 @@ data class PrayerTimeEntry(
   val prayerId: PrayerId,
   val timeMillis: Long,
   val formattedTime: String,
+  val iqamaTimeMillis: Long? = null,
+  val iqamaFormattedTime: String? = null,
 )
 
 @Immutable
@@ -446,4 +489,5 @@ data class NextPrayerCountdown(
   val nextPrayerTimeFormatted: String,
   val remainingMillis: Long,
   val isTomorrow: Boolean,
+  val isIqamaCountdown: Boolean = false,
 )

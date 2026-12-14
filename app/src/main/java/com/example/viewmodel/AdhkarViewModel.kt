@@ -14,12 +14,14 @@ import com.example.model.AppSettings
 import com.example.model.AppTab
 import com.example.model.AppThemeId
 import com.example.model.DailyAdhkarProgress
+import com.example.model.DefaultObligatoryPrayerIds
 import com.example.model.DefaultTasbeehPresets
 import com.example.model.DhikrFontChoice
 import com.example.model.DhikrInfo
 import com.example.model.DhikrItem
 import com.example.model.GpsUiStatus
 import com.example.model.HapticStrength
+import com.example.model.IqamaIntervals
 import com.example.model.MushafBookmark
 import com.example.model.MushafReadingPosition
 import com.example.model.NotificationSettings
@@ -27,6 +29,7 @@ import com.example.model.NotificationType
 import com.example.model.OnboardingFlags
 import com.example.model.PrayerCalculationMethod
 import com.example.model.PrayerCountry
+import com.example.model.PrayerId
 import com.example.model.PrayerMadhab
 import com.example.model.PrayerSchedule
 import com.example.model.PrayerSettings
@@ -442,13 +445,10 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  private fun recalculatePrayerSchedule() {
+  private fun recalculatePrayerSchedule(nowMillis: Long = System.currentTimeMillis()) {
     val snapshot = _prayerSettings.value
-    viewModelScope.launch(Dispatchers.Default) {
-      val now = System.currentTimeMillis()
-      _prayerSchedule.value = AdhanCalculator.calculateSchedule(snapshot, now)
-      _currentAfterPrayerCycle.value = AfterPrayerCycleHelper.resolveCurrentCycle(snapshot, now)
-    }
+    _prayerSchedule.value = AdhanCalculator.calculateSchedule(snapshot, nowMillis)
+    _currentAfterPrayerCycle.value = AfterPrayerCycleHelper.resolveCurrentCycle(snapshot, nowMillis)
   }
 
   fun flushPendingWrites() {
@@ -602,10 +602,19 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     rescheduleNotifications()
   }
 
+  fun togglePrayerNotification(type: NotificationType, prayerId: PrayerId, enabled: Boolean) {
+    _notificationSettings.value = _notificationSettings.value.withPrayerEnabled(type, prayerId, enabled)
+    scheduleSaveNotificationSettings()
+    rescheduleNotifications()
+  }
+
   fun enableAllDefaultNotifications() {
     val allEnabled = _notificationSettings.value.copy(
       prePrayerEnabled = true,
       adhanEnabled = true,
+      adhanPrayers = DefaultObligatoryPrayerIds,
+      iqamaEnabled = false,
+      iqamaPrayers = emptySet(),
       afterPrayerEnabled = true,
       morningAdhkarEnabled = true,
       eveningAdhkarEnabled = true,
@@ -1271,6 +1280,17 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun selectPrayerCity(cityId: String) =
     updatePrayerState { current -> selectCityForPrayerSettings(current, cityId) }
+
+  fun adjustIqamaInterval(prayerId: PrayerId, deltaMinutes: Int) =
+    updatePrayerState { current ->
+      val existing = current.iqamaIntervals.minutesFor(prayerId) ?: return@updatePrayerState current
+      current.copy(iqamaIntervals = current.iqamaIntervals.withMinutes(prayerId, existing + deltaMinutes))
+    }
+
+  fun restoreDefaultIqamaIntervals() =
+    updatePrayerState { current ->
+      current.copy(iqamaIntervals = IqamaIntervals())
+    }
 
   fun markLocationPermissionPrompted() {
     if (_prayerSettings.value.hasPromptedLocationPermission) return
