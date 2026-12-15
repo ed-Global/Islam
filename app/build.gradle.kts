@@ -1,4 +1,6 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.File
+import java.security.MessageDigest
 
 plugins {
   alias(libs.plugins.android.application)
@@ -16,8 +18,8 @@ android {
     applicationId = "com.aistudio.azkari.rkmqvw"
     minSdk = 24
     targetSdk = 36
-    versionCode = 11
-    versionName = "2.1.7"
+    versionCode = 13
+    versionName = "2.1.9"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -80,6 +82,95 @@ secrets {
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+
+abstract class GenerateAssetIntegrityTask : DefaultTask() {
+  @get:InputFiles
+  @get:PathSensitive(PathSensitivity.RELATIVE)
+  abstract val assetFiles: ConfigurableFileCollection
+
+  @get:InputDirectory
+  @get:PathSensitive(PathSensitivity.RELATIVE)
+  abstract val assetsRootDir: DirectoryProperty
+
+  @get:OutputDirectory
+  abstract val outputDir: DirectoryProperty
+
+  @TaskAction
+  fun generate() {
+    val root = assetsRootDir.get().asFile
+    fun sha256File(file: File): String {
+      val digest = MessageDigest.getInstance("SHA-256")
+      file.inputStream().use { input ->
+        val buffer = ByteArray(16 * 1024)
+        var read = input.read(buffer)
+        while (read > 0) {
+          digest.update(buffer, 0, read)
+          read = input.read(buffer)
+        }
+      }
+      return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    val coreAssets = listOf(
+      "adhkar.json",
+      "data/adhkar-info.json",
+      "data/quran.json",
+      "data/pages.json",
+    ).associateWith { rel ->
+      val f = File(root, rel)
+      if (!f.isFile) error("Missing required core asset: $rel")
+      sha256File(f)
+    }
+
+    val tafsirDir = File(root, "data/tafsir/ar-tafsir-muyassar")
+    val tafsirFiles = tafsirDir.listFiles()
+      ?.filter { it.isFile && it.extension == "json" }
+      ?.sortedBy { it.name }
+      ?: emptyList()
+    if (tafsirFiles.size != 114) {
+      error("Expected 114 tafsir JSON files, found ${tafsirFiles.size}")
+    }
+    val tafsirDigest = MessageDigest.getInstance("SHA-256")
+    for (file in tafsirFiles) {
+      val fileHash = sha256File(file)
+      tafsirDigest.update("${file.name}:$fileHash\n".toByteArray(Charsets.UTF_8))
+    }
+    val tafsirManifestHash = tafsirDigest.digest().joinToString("") { "%02x".format(it) }
+
+    val outFile = File(outputDir.get().asFile, "com/example/security/AssetIntegrityManifest.kt")
+    outFile.parentFile.mkdirs()
+    outFile.writeText(
+      """
+      package com.example.security
+
+      internal object AssetIntegrityManifest {
+        val coreAssetSha256: Map<String, String> = mapOf(
+          ${coreAssets.entries.joinToString(",\n          ") { (k, v) -> "\"$k\" to \"$v\"" }},
+        )
+        const val TAFSIR_MUYASSAR_MANIFEST_SHA256: String = "$tafsirManifestHash"
+        const val TAFSIR_MUYASSAR_FILE_COUNT: Int = ${tafsirFiles.size}
+      }
+      """.trimIndent() + "\n",
+      Charsets.UTF_8,
+    )
+  }
+}
+
+androidComponents {
+  onVariants { variant ->
+    val capName = variant.name.replaceFirstChar { it.uppercase() }
+    val taskProvider = tasks.register<GenerateAssetIntegrityTask>(
+      "generate${capName}AssetIntegrityManifest",
+    ) {
+      assetsRootDir.set(layout.projectDirectory.dir("src/main/assets"))
+      assetFiles.from(fileTree("src/main/assets"))
+    }
+    variant.sources.kotlin?.addGeneratedSourceDirectory(
+      taskProvider,
+      GenerateAssetIntegrityTask::outputDir,
+    )
+  }
+}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.

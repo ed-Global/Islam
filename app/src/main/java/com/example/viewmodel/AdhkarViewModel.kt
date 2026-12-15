@@ -45,6 +45,9 @@ import com.example.model.findNearestCity
 import com.example.model.findPrayerCity
 import com.example.notifications.AzkarNotificationManager
 import com.example.notifications.NotificationScheduler
+import com.example.security.AppIntegrityGuard
+import com.example.security.BackupIntegrityHelper
+import com.example.security.IntentSecurityHelper
 import com.example.util.AFTER_PRAYER_CATEGORY_ID
 import com.example.util.AdhanCalculator
 import com.example.util.AfterPrayerCycle
@@ -86,7 +89,7 @@ fun normalizeArabicForSearch(input: String): String {
     .replace('آ', 'ا')
     .replace('ة', 'ه')
     .replace('ى', 'ي')
-    .lowercase()
+    .lowercase(Locale.ROOT)
     .trim()
 }
 
@@ -185,6 +188,85 @@ fun selectCityForPrayerSettings(
   )
 }
 
+data class ExactAlarmSyncOutcome(
+  val updatedSettings: NotificationSettings,
+  val settingsChanged: Boolean,
+  val shouldReschedule: Boolean,
+  val feedbackMessage: String?,
+  val clearPendingRequest: Boolean,
+)
+
+fun resolveExactAlarmStateOnSync(
+  current: NotificationSettings,
+  sdkInt: Int,
+  canScheduleExactNow: Boolean,
+  prevCanScheduleExact: Boolean,
+  awaitingPermissionGrant: Boolean,
+): ExactAlarmSyncOutcome {
+  if (awaitingPermissionGrant) {
+    return if (canScheduleExactNow) {
+      val updated = current.copy(
+        exactAlarmEnabled = true,
+        exactAlarmUserDisabled = false,
+      )
+      ExactAlarmSyncOutcome(
+        updatedSettings = updated,
+        settingsChanged = updated != current,
+        shouldReschedule = true,
+        feedbackMessage = null,
+        clearPendingRequest = true,
+      )
+    } else {
+      val updated = current.copy(
+        exactAlarmEnabled = false,
+      )
+      ExactAlarmSyncOutcome(
+        updatedSettings = updated,
+        settingsChanged = updated != current,
+        shouldReschedule = prevCanScheduleExact != canScheduleExactNow || current.exactAlarmEnabled,
+        feedbackMessage = "لم يُمنح الإذن",
+        clearPendingRequest = true,
+      )
+    }
+  }
+
+  if (!canScheduleExactNow && current.exactAlarmEnabled) {
+    val updated = current.copy(exactAlarmEnabled = false)
+    return ExactAlarmSyncOutcome(
+      updatedSettings = updated,
+      settingsChanged = true,
+      shouldReschedule = true,
+      feedbackMessage = null,
+      clearPendingRequest = false,
+    )
+  }
+
+  val osNewlyGranted = !prevCanScheduleExact && canScheduleExactNow
+  val preGrantedOnAndroid13Plus = sdkInt >= Build.VERSION_CODES.TIRAMISU && canScheduleExactNow
+  if (
+    (osNewlyGranted || preGrantedOnAndroid13Plus) &&
+    !current.exactAlarmEnabled &&
+    !current.exactAlarmUserDisabled
+  ) {
+    val updated = current.copy(exactAlarmEnabled = true)
+    return ExactAlarmSyncOutcome(
+      updatedSettings = updated,
+      settingsChanged = true,
+      shouldReschedule = true,
+      feedbackMessage = null,
+      clearPendingRequest = false,
+    )
+  }
+
+  return ExactAlarmSyncOutcome(
+    updatedSettings = current,
+    settingsChanged = false,
+    shouldReschedule = prevCanScheduleExact != canScheduleExactNow,
+    feedbackMessage = null,
+    clearPendingRequest = false,
+  )
+}
+
 class AdhkarViewModel(application: Application) : AndroidViewModel(application) {
 
   private val repository = AdhkarRepository(application)
@@ -247,6 +329,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val _notificationSettingsLoaded = MutableStateFlow(false)
   val notificationSettingsLoaded: StateFlow<Boolean> = _notificationSettingsLoaded.asStateFlow()
 
+  private val _exactAlarmFeedback = MutableStateFlow<String?>(null)
+  val exactAlarmFeedback: StateFlow<String?> = _exactAlarmFeedback.asStateFlow()
+
   private val _currentTab = MutableStateFlow(AppTab.HOME)
   val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
 
@@ -302,6 +387,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val _onboardingFlagsLoaded = MutableStateFlow(false)
   val onboardingFlagsLoaded: StateFlow<Boolean> = _onboardingFlagsLoaded.asStateFlow()
 
+  private val _integrityWarning = MutableStateFlow<String?>(null)
+  val integrityWarning: StateFlow<String?> = _integrityWarning.asStateFlow()
+
   private var autoAdvanceJob: Job? = null
   private var saveSettingsJob: Job? = null
   private var saveProgressJob: Job? = null
@@ -312,6 +400,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private var saveReadingPosJob: Job? = null
   private var openSurahJob: Job? = null
   private var openPageJob: Job? = null
+  private var tafsirLoadJob: Job? = null
   private var rescheduleJob: Job? = null
   private var gpsRefreshJob: Job? = null
 
@@ -323,6 +412,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private var hasDirtyPrayerSettings = false
   private var hasDirtyNotificationSettings = false
   private var hasDirtyReadingPosition = false
+  private var awaitingExactAlarmPermissionGrant = false
 
   init {
     viewModelScope.launch {
@@ -348,6 +438,10 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     viewModelScope.launch(Dispatchers.IO) {
+      repository.ensureInternalIntentSecret()
+      val integrityReport = AppIntegrityGuard.verifyAppIntegrity(getApplication())
+      _integrityWarning.value = integrityReport.warningMessageAr
+
       val initialSettings = repository.settingsFlow.first()
       val initialProgress = repository.progressFlow.first()
       val initialAfterPrayer = repository.afterPrayerProgressFlow.first()
@@ -640,6 +734,71 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     scheduleSaveNotificationSettings()
   }
 
+  fun onExactAlarmSwitchChanged(
+    enabled: Boolean,
+    canScheduleExactNow: Boolean,
+    onNeedSystemPermission: () -> Unit,
+  ) {
+    if (!enabled) {
+      awaitingExactAlarmPermissionGrant = false
+      _exactAlarmFeedback.value = null
+      _notificationSettings.value = _notificationSettings.value.copy(
+        exactAlarmEnabled = false,
+        exactAlarmUserDisabled = true,
+      )
+      scheduleSaveNotificationSettings()
+      rescheduleNotifications()
+      return
+    }
+
+    if (canScheduleExactNow) {
+      awaitingExactAlarmPermissionGrant = false
+      _exactAlarmFeedback.value = null
+      _notificationSettings.value = _notificationSettings.value.copy(
+        exactAlarmEnabled = true,
+        exactAlarmUserDisabled = false,
+      )
+      scheduleSaveNotificationSettings()
+      rescheduleNotifications()
+    } else {
+      awaitingExactAlarmPermissionGrant = true
+      _exactAlarmFeedback.value = null
+      onNeedSystemPermission()
+    }
+  }
+
+  fun syncExactAlarmPermission(
+    sdkInt: Int,
+    canScheduleExactNow: Boolean,
+    prevCanScheduleExact: Boolean,
+  ) {
+    if (!_notificationSettingsLoaded.value) return
+    val outcome = resolveExactAlarmStateOnSync(
+      current = _notificationSettings.value,
+      sdkInt = sdkInt,
+      canScheduleExactNow = canScheduleExactNow,
+      prevCanScheduleExact = prevCanScheduleExact,
+      awaitingPermissionGrant = awaitingExactAlarmPermissionGrant,
+    )
+    if (outcome.clearPendingRequest) {
+      awaitingExactAlarmPermissionGrant = false
+      _exactAlarmFeedback.value = outcome.feedbackMessage
+    } else if (outcome.updatedSettings.exactAlarmEnabled) {
+      _exactAlarmFeedback.value = null
+    }
+    if (outcome.settingsChanged) {
+      _notificationSettings.value = outcome.updatedSettings
+      scheduleSaveNotificationSettings()
+    }
+    if (outcome.shouldReschedule) {
+      rescheduleNotifications()
+    }
+  }
+
+  fun clearExactAlarmFeedback() {
+    _exactAlarmFeedback.value = null
+  }
+
   fun sendTestNotification(): Boolean {
     return AzkarNotificationManager.sendTestNotification(getApplication())
   }
@@ -734,6 +893,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     openSurahJob?.cancel()
+    tafsirLoadJob?.cancel()
     _isSurahLoading.value = true
     _isTafsirLoading.value = true
     _selectedAyahId.value = null
@@ -759,7 +919,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
         } catch (_: Exception) {
           emptyMap()
         }
-        _activeTafsirMap.value = tafsir
+        if (_activeSurahContent.value?.summary?.id == surahId && _activeTafsirSlug.value == slug) {
+          _activeTafsirMap.value = tafsir
+        }
       } else {
         _activeTafsirMap.value = emptyMap()
       }
@@ -781,6 +943,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   fun closeSurah() {
     openPageJob?.cancel()
     openSurahJob?.cancel()
+    tafsirLoadJob?.cancel()
+    _isSurahLoading.value = false
+    _isTafsirLoading.value = false
     _selectedAyahId.value = null
     _pendingScrollToAyahId.value = null
     _activeSurahContent.value = null
@@ -820,6 +985,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     openSurahJob?.cancel()
+    tafsirLoadJob?.cancel()
     _isTafsirLoading.value = true
     val slug = _activeTafsirSlug.value
     openSurahJob = viewModelScope.launch {
@@ -833,7 +999,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
         val targetAyah = target.ayahId.coerceIn(1, nextContent.summary.totalVerses)
         val targetPage = nextContent.verses.firstOrNull { it.id == targetAyah }?.page ?: 0
         _activeSurahContent.value = nextContent
-        _activeTafsirMap.value = nextTafsir
+        if (_activeTafsirSlug.value == slug) {
+          _activeTafsirMap.value = nextTafsir
+        }
         _pendingScrollToAyahId.value = targetAyah
         _selectedAyahId.value = targetAyah
         updateMushafReadingPosition(
@@ -856,18 +1024,22 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun selectTafsirSource(slug: String) {
+    if (TafsirSources.entries.none { it.slug == slug }) return
     if (_activeTafsirSlug.value == slug) return
     _activeTafsirSlug.value = slug
     val surahId = _activeSurahContent.value?.summary?.id ?: return
+    tafsirLoadJob?.cancel()
     _isTafsirLoading.value = true
-    viewModelScope.launch {
+    tafsirLoadJob = viewModelScope.launch {
       val tafsir = try {
         mushafRepository.loadSurahTafsir(slug, surahId)
       } catch (_: Exception) {
         emptyMap()
       }
-      _activeTafsirMap.value = tafsir
-      _isTafsirLoading.value = false
+      if (_activeSurahContent.value?.summary?.id == surahId && _activeTafsirSlug.value == slug) {
+        _activeTafsirMap.value = tafsir
+        _isTafsirLoading.value = false
+      }
     }
   }
 
@@ -1189,7 +1361,8 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun updateTasbeehCustomText(text: String) {
-    _tasbeehState.value = _tasbeehState.value.copy(customText = text)
+    val sanitized = BackupIntegrityHelper.sanitizeSingleLineText(text)
+    _tasbeehState.value = _tasbeehState.value.copy(customText = sanitized)
     scheduleSaveTasbeeh()
   }
 
@@ -1431,9 +1604,39 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun exportBackupJson(onResult: (String) -> Unit) {
+  suspend fun isVerifiedNotificationIntent(
+    targetTab: String?,
+    targetCategoryId: String?,
+    targetCycleKey: String?,
+    suppliedAuthTag: String?,
+  ): Boolean {
+    val secret = withContext(Dispatchers.IO) { repository.ensureInternalIntentSecret() }
+    return IntentSecurityHelper.verifyNavigationPayload(
+      secretToken = secret,
+      suppliedTag = suppliedAuthTag,
+      targetTab = targetTab,
+      targetCategoryId = targetCategoryId,
+      targetCycleKey = targetCycleKey,
+    )
+  }
+
+  fun refreshIntegrityStatus() {
+    viewModelScope.launch(Dispatchers.IO) {
+      val report = AppIntegrityGuard.verifyAppIntegrity(getApplication())
+      _integrityWarning.value = report.warningMessageAr
+    }
+  }
+
+  fun exportBackupJson(onResult: (Result<String>) -> Unit) {
     viewModelScope.launch {
-      val json = withContext(Dispatchers.IO) {
+      val result = withContext(Dispatchers.IO) {
+        val integrity = AppIntegrityGuard.verifyAppIntegrity(getApplication())
+        if (!integrity.isTrusted) {
+          _integrityWarning.value = integrity.warningMessageAr
+          return@withContext Result.failure(
+            SecurityException("تعذر التصدير: تم رصد تعديل غير مصرح به في ملفات التطبيق"),
+          )
+        }
         if (hasDirtySettings) {
           hasDirtySettings = false
           repository.saveSettings(_settings.value)
@@ -1458,9 +1661,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
           hasDirtyNotificationSettings = false
           repository.saveNotificationSettings(_notificationSettings.value)
         }
-        repository.exportBackupJson()
+        Result.success(repository.exportBackupJson())
       }
-      onResult(json)
+      onResult(result)
     }
   }
 

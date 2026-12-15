@@ -16,6 +16,7 @@ import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.model.NotificationType
+import com.example.security.IntentSecurityHelper
 
 object AzkarNotificationManager {
 
@@ -83,14 +84,29 @@ object AzkarNotificationManager {
     if (!hasNotificationPermission(context)) return false
     if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
 
+    val safeTab = targetTab.takeIf { it in IntentSecurityHelper.ALLOWED_NOTIFICATION_TABS } ?: "HOME"
+    val authTag = IntentSecurityHelper.getCachedInstallSecret()?.let { secret ->
+      IntentSecurityHelper.signNavigationPayload(
+        secretToken = secret,
+        targetTab = safeTab,
+        targetCategoryId = targetCategoryId,
+        targetCycleKey = targetCycleKey,
+      )
+    }
+
     val tapIntent = Intent(context, MainActivity::class.java).apply {
+      action = IntentSecurityHelper.ACTION_OPEN_NOTIFICATION
+      setPackage(context.packageName)
       flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-      putExtra(EXTRA_TARGET_TAB, targetTab)
+      putExtra(EXTRA_TARGET_TAB, safeTab)
       if (!targetCategoryId.isNullOrBlank()) {
         putExtra(EXTRA_TARGET_CATEGORY_ID, targetCategoryId)
       }
       if (!targetCycleKey.isNullOrBlank()) {
         putExtra(EXTRA_TARGET_CYCLE_KEY, targetCycleKey)
+      }
+      if (!authTag.isNullOrBlank()) {
+        putExtra(IntentSecurityHelper.EXTRA_INTENT_AUTH_TAG, authTag)
       }
     }
 

@@ -33,7 +33,23 @@ class BootReceiver : BroadcastReceiver() {
       try {
         val repo = AdhkarRepository(appContext)
         val prayerSettings = repo.prayerSettingsFlow.first()
-        val notificationSettings = repo.notificationSettingsFlow.first()
+        var notificationSettings = repo.notificationSettingsFlow.first()
+        if (isExactAlarmStateChanged) {
+          val canExact = AzkarNotificationManager.canScheduleExactAlarms(appContext)
+          val updated = when {
+            !canExact && notificationSettings.exactAlarmEnabled -> {
+              notificationSettings.copy(exactAlarmEnabled = false)
+            }
+            canExact && !notificationSettings.exactAlarmEnabled && !notificationSettings.exactAlarmUserDisabled -> {
+              notificationSettings.copy(exactAlarmEnabled = true)
+            }
+            else -> notificationSettings
+          }
+          if (updated != notificationSettings) {
+            repo.saveNotificationSettings(updated)
+            notificationSettings = updated
+          }
+        }
         val now = System.currentTimeMillis()
         NotificationScheduler.rescheduleAll(
           context = appContext,

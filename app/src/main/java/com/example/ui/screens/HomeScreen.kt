@@ -70,6 +70,7 @@ import com.example.model.AppSettings
 import com.example.model.DailyAdhkarProgress
 import com.example.model.TasbeehState
 import com.example.ui.components.ArabesqueHeaderBackground
+import com.example.ui.components.SecurityIntegrityBanner
 import com.example.ui.components.categoryIcon
 import com.example.ui.theme.LocalAzkarColors
 import com.example.util.AFTER_PRAYER_CATEGORY_ID
@@ -93,6 +94,7 @@ fun HomeScreen(
   onOpenCategory: (String) -> Unit,
   onOpenDhikr: (String, Int) -> Unit,
   onOpenTasbeeh: () -> Unit,
+  integrityWarning: String? = null,
   modifier: Modifier = Modifier,
 ) {
   var resumeTick by remember { mutableIntStateOf(0) }
@@ -268,6 +270,16 @@ fun HomeScreen(
               }
             }
           }
+        }
+      }
+
+      if (!integrityWarning.isNullOrBlank()) {
+        item(key = "home_integrity_banner", contentType = "integrity_banner") {
+          Spacer(modifier = Modifier.height(12.dp))
+          SecurityIntegrityBanner(
+            warningMessage = integrityWarning,
+            modifier = Modifier.padding(horizontal = 16.dp),
+          )
         }
       }
 

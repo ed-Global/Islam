@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -79,12 +78,13 @@ fun NotificationsScreen(
   locationSummary: String,
   hasNotificationPermission: Boolean,
   canScheduleExactAlarms: Boolean,
+  exactAlarmFeedback: String?,
   isBatteryUnrestricted: Boolean,
   onToggleType: (NotificationType, Boolean) -> Unit,
   onTogglePrayerNotification: (NotificationType, PrayerId, Boolean) -> Unit,
+  onToggleExactAlarm: (Boolean) -> Unit,
   onSendTestNotification: () -> Boolean,
   onRequestNotificationPermission: () -> Unit,
-  onRequestExactAlarmPermission: () -> Unit,
   onOpenBatteryGuide: () -> Unit,
   onBack: () -> Unit,
   modifier: Modifier = Modifier,
@@ -176,20 +176,6 @@ fun NotificationsScreen(
         }
       }
 
-      if (Build.VERSION.SDK_INT in Build.VERSION_CODES.S..Build.VERSION_CODES.S_V2 && !canScheduleExactAlarms) {
-        item(key = "exact_alarm_warning") {
-          PermissionAlertBanner(
-            icon = Icons.Rounded.Alarm,
-            title = "إذن المنبهات الدقيقة غير مفعّل",
-            description = "بدونه قد يؤخر النظام وصول تنبيهات الأذان والأذكار عدة دقائق. فعّل إذن التنبيهات الدقيقة لضبط المواعيد بالثانية.",
-            actionLabel = "تفعيل",
-            onAction = onRequestExactAlarmPermission,
-            testTag = "retry_exact_alarm_permission_button",
-            modifier = Modifier.padding(horizontal = 16.dp),
-          )
-        }
-      }
-
       item(key = "notif_types_card") {
         Card(
           shape = MaterialTheme.shapes.large,
@@ -236,6 +222,103 @@ fun NotificationsScreen(
                   icon = iconForNotificationType(type),
                   checked = notificationSettings.isEnabled(type),
                   onCheckedChange = { enabled -> onToggleType(type, enabled) },
+                )
+              }
+            }
+          }
+        }
+      }
+
+      item(key = "notif_accuracy_card") {
+        val exactAlarmChecked = notificationSettings.shouldUseExactAlarms(canScheduleExactAlarms)
+        Card(
+          shape = MaterialTheme.shapes.large,
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+          elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        ) {
+          Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+              text = "دقة الإشعارات",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { onToggleExactAlarm(!exactAlarmChecked) }
+                .padding(vertical = 6.dp, horizontal = 4.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = LocalAzkarColors.current.softPrimaryContainer,
+                modifier = Modifier.size(38.dp),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector = Icons.Rounded.Alarm,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                  )
+                }
+              }
+              Spacer(modifier = Modifier.width(12.dp))
+              Text(
+                text = "تنبيه دقيق",
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+              )
+              if (exactAlarmChecked) {
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = LocalAzkarColors.current.softPrimaryContainer,
+                ) {
+                  Text(
+                    text = "مفعّل",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                  )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+              }
+              Switch(
+                checked = exactAlarmChecked,
+                onCheckedChange = onToggleExactAlarm,
+                modifier = Modifier.testTag("notif_exact_alarm_switch"),
+              )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+              text = "يضمن وصول الإشعار في وقته بالضبط. يتطلب منحه إذنًا من إعدادات النظام، وقد يستهلك بطارية أكثر قليلًا. إن تركته مغلقًا قد يتأخر الإشعار بضع دقائق أحيانًا",
+              style = MaterialTheme.typography.bodySmall,
+              color = LocalAzkarColors.current.mutedText,
+            )
+            if (!exactAlarmFeedback.isNullOrBlank()) {
+              Spacer(modifier = Modifier.height(10.dp))
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.75f),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  text = exactAlarmFeedback,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onErrorContainer,
+                  modifier = Modifier
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("notif_exact_alarm_feedback"),
                 )
               }
             }

@@ -11,6 +11,8 @@ import com.example.model.MushafPageTarget
 import com.example.model.MushafReadingPosition
 import com.example.model.SurahContent
 import com.example.model.SurahSummary
+import com.example.model.TafsirSources
+import com.example.security.BackupIntegrityHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -91,11 +93,15 @@ class MushafRepository(private val context: Context) {
 
   suspend fun loadSurahTafsir(editionSlug: String, surahId: Int): Map<Int, String> =
     withContext(Dispatchers.IO) {
-      val cacheKey = "$editionSlug:$surahId"
+      val allowedSlug = TafsirSources.entries.firstOrNull { it.slug == editionSlug }?.slug
+        ?: return@withContext emptyMap()
+      if (surahId !in 1..114) return@withContext emptyMap()
+
+      val cacheKey = "$allowedSlug:$surahId"
       cacheMutex.withLock {
         tafsirCache[cacheKey]?.let { return@withContext it }
       }
-      val assetPath = "data/tafsir/$editionSlug/$surahId.json"
+      val assetPath = "data/tafsir/$allowedSlug/$surahId.json"
       val raw = context.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use {
         it.readText()
       }
@@ -133,39 +139,64 @@ class MushafRepository(private val context: Context) {
     }.distinctUntilChanged()
 
   suspend fun saveReadingPosition(position: MushafReadingPosition) {
-    val pageToSave = if (position.pageNumber > 0) {
+    val safeSurahId = position.surahId.coerceIn(1, 114)
+    val safeAyahId = position.ayahId.coerceIn(1, 286)
+    val safeName = BackupIntegrityHelper.sanitizeSingleLineText(position.surahNameAr, 80)
+    val pageToSave = if (position.pageNumber in 1..604) {
       position.pageNumber
     } else {
-      findPageForAyah(position.surahId, position.ayahId)
+      findPageForAyah(safeSurahId, safeAyahId)
     }
     context.mushafDataStore.edit { prefs ->
-      prefs[Keys.LAST_SURAH_ID] = position.surahId
-      prefs[Keys.LAST_SURAH_NAME] = position.surahNameAr
-      prefs[Keys.LAST_AYAH_ID] = position.ayahId.coerceAtLeast(1)
-      prefs[Keys.LAST_PAGE_NUMBER] = pageToSave
-      prefs[Keys.LAST_UPDATED_AT] = position.updatedAtMillis
+      prefs[Keys.LAST_SURAH_ID] = safeSurahId
+      prefs[Keys.LAST_SURAH_NAME] = safeName
+      prefs[Keys.LAST_AYAH_ID] = safeAyahId
+      prefs[Keys.LAST_PAGE_NUMBER] = pageToSave.coerceIn(0, 604)
+      prefs[Keys.LAST_UPDATED_AT] = position.updatedAtMillis.coerceAtLeast(0L)
     }
   }
 
   suspend fun saveBookmarks(bookmarks: List<MushafBookmark>) {
+    val sanitized = bookmarks
+      .filter { it.surahId in 1..114 && it.ayahId in 1..286 }
+      .take(500)
+      .map { bm ->
+        bm.copy(
+          surahNameAr = BackupIntegrityHelper.sanitizeSingleLineText(bm.surahNameAr, 80),
+          versePreview = BackupIntegrityHelper.sanitizeSingleLineText(bm.versePreview, 300),
+          savedAtMillis = bm.savedAtMillis.coerceAtLeast(0L),
+        )
+      }
     context.mushafDataStore.edit { prefs ->
-      prefs[Keys.BOOKMARKS_JSON] = encodeBookmarks(bookmarks)
+      prefs[Keys.BOOKMARKS_JSON] = encodeBookmarks(sanitized)
     }
   }
 
   private fun parseBookmarks(raw: String): List<MushafBookmark> {
     return try {
       val array = JSONArray(raw)
-      buildList(array.length()) {
-        for (i in 0 until array.length()) {
-          val obj = array.getJSONObject(i)
+      val maxCount = array.length().coerceAtMost(500)
+      buildList(maxCount) {
+        for (i in 0 until maxCount) {
+          val obj = array.optJSONObject(i) ?: continue
+          val surahId = obj.optInt("surahId", -1)
+          val ayahId = obj.optInt("ayahId", -1)
+          if (surahId !in 1..114 || ayahId !in 1..286) continue
+          val surahNameAr = BackupIntegrityHelper.sanitizeSingleLineText(
+            obj.optString("surahNameAr", ""),
+            80,
+          )
+          if (surahNameAr.isBlank()) continue
           add(
             MushafBookmark(
-              surahId = obj.getInt("surahId"),
-              surahNameAr = obj.getString("surahNameAr"),
-              ayahId = obj.getInt("ayahId"),
-              versePreview = obj.optString("versePreview", ""),
-              savedAtMillis = obj.optLong("savedAtMillis", 0L),
+              surahId = surahId,
+              surahNameAr = surahNameAr,
+              ayahId = ayahId,
+              versePreview = BackupIntegrityHelper.sanitizeSingleLineText(
+                obj.optString("versePreview", ""),
+                300,
+              ),
+              savedAtMillis = obj.optLong("savedAtMillis", 0L).coerceAtLeast(0L),
             ),
           )
         }

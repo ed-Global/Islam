@@ -12,10 +12,21 @@
 #   public *;
 #}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# R8 Hardening & Obfuscation Rules
+-repackageclasses 'o'
+-allowaccessmodification
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Strip verbose/debug/info logs from release bytecode
+-assumenosideeffects class android.util.Log {
+  public static boolean isLoggable(java.lang.String, int);
+  public static int v(...);
+  public static int d(...);
+  public static int i(...);
+}
+
+# Explicit keeps for Android Manifest entry points
+-keep public class com.example.MainActivity { *; }
+-keep public class com.example.notifications.AzkarAlarmReceiver { *; }
+-keep public class com.example.notifications.BootReceiver { *; }

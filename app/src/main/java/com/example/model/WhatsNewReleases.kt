@@ -23,6 +23,34 @@ object WhatsNewReleases {
 
   val releases: List<WhatsNewRelease> = listOf(
     WhatsNewRelease(
+      versionName = "2.1.9",
+      headline = "تعزيز الحماية وموثوقية النصوص وإصلاحات شاملة",
+      features = listOf(
+        WhatsNewFeature(
+          title = "حماية النصوص القرآنية والأذكار",
+          description = "تحقق تلقائي من سلامة نصوص المصحف والتفسير والأذكار المدمجة لضمان عدم العبث أو التعديل عليها داخل التطبيق.",
+        ),
+        WhatsNewFeature(
+          title = "تأمين النسخ الاحتياطي والإشعارات",
+          description = "توقيع رقمي لملفات النسخ الاحتياطي والتحقق من صحة الإشعارات والروابط الداخلية ضد أي تعديل أو تزوير.",
+        ),
+        WhatsNewFeature(
+          title = "تحسين الاستقرار والأداء",
+          description = "إصلاح تزامن تحميل التفسير، وتحسين دقة جلب الموقع على مختلف الأجهزة، وضبط تنسيق التواريخ والبحث.",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
+      versionName = "2.1.8",
+      headline = "تحسين خيارات دقة الإشعارات",
+      features = listOf(
+        WhatsNewFeature(
+          title = "خيار «تنبيه دقيق» اختياريًا من الإعدادات",
+          description = "يعتمد التطبيق افتراضيًا على المنبهات العادية دون طلب أي إذن إضافي، ويمكنك تفعيل «تنبيه دقيق» اختياريًا من الإعدادات ← الإشعارات لوصول التنبيهات في وقتها بالضبط.",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
       versionName = "2.1.7",
       headline = "إقامة الصلاة وتخصيص تنبيهات الصلوات",
       features = listOf(

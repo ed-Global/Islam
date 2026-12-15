@@ -110,6 +110,7 @@ import com.example.model.PrayerMadhab
 import com.example.model.PrayerSettings
 import com.example.model.ThemeMode
 import com.example.ui.components.ArabesqueHeaderBackground
+import com.example.ui.components.SecurityIntegrityBanner
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.CairoFontFamily
 import com.example.ui.theme.LocalAzkarColors
@@ -145,8 +146,9 @@ fun SettingsScreen(
   onRestoreDefaultIqamaIntervals: () -> Unit,
   onResetTodayProgress: (() -> Unit) -> Unit,
   onResetLifetimeTasbeeh: (() -> Unit) -> Unit,
-  onExportBackupJson: ((String) -> Unit) -> Unit,
+  onExportBackupJson: ((Result<String>) -> Unit) -> Unit,
   onImportBackupJson: (String, (Result<Unit>) -> Unit) -> Unit,
+  integrityWarning: String? = null,
   modifier: Modifier = Modifier,
 ) {
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -162,6 +164,7 @@ fun SettingsScreen(
   var statusMessage by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
   var telegramOpenFailed by remember { mutableStateOf(false) }
   var telegramCopied by remember { mutableStateOf(false) }
+  var aboutShareError by remember { mutableStateOf(false) }
 
   if (showCountryDialog) {
     AlertDialog(
@@ -642,14 +645,18 @@ fun SettingsScreen(
 
         Button(
           onClick = {
-            onExportBackupJson { json ->
-              try {
-                clipboardManager.setText(AnnotatedString(json))
-                backupInput = json
-                statusMessage = "تم نسخ النسخة الاحتياطية JSON للحافظة" to false
-              } catch (_: Exception) {
-                backupInput = json
-                statusMessage = "تم تجهيز النص في الصندوق أدناه" to false
+            onExportBackupJson { result ->
+              result.onSuccess { json ->
+                try {
+                  clipboardManager.setText(AnnotatedString(json))
+                  backupInput = json
+                  statusMessage = "تم نسخ النسخة الاحتياطية الموقّعة JSON للحافظة" to false
+                } catch (_: Exception) {
+                  backupInput = json
+                  statusMessage = "تم تجهيز النص في الصندوق أدناه" to false
+                }
+              }.onFailure { err ->
+                statusMessage = (err.message ?: "تعذر تصدير النسخة الاحتياطية") to true
               }
             }
           },
@@ -715,8 +722,8 @@ fun SettingsScreen(
                 onImportBackupJson(backupInput) { result ->
                   result.onSuccess {
                     statusMessage = "تمت استعادة البيانات والإعدادات بنجاح" to false
-                  }.onFailure {
-                    statusMessage = "فشل التحقق: صيغة JSON غير صالحة" to true
+                  }.onFailure { err ->
+                    statusMessage = (err.message?.takeIf { it.isNotBlank() } ?: "فشل التحقق: صيغة JSON غير صالحة") to true
                   }
                 }
               }
@@ -1248,7 +1255,9 @@ fun SettingsScreen(
                 }
                 try {
                   context.startActivity(Intent.createChooser(shareIntent, "مشاركة تطبيق أذكاري"))
+                  aboutShareError = false
                 } catch (_: Exception) {
+                  aboutShareError = true
                 }
               },
               shape = RoundedCornerShape(14.dp),
@@ -1262,6 +1271,15 @@ fun SettingsScreen(
               Spacer(modifier = Modifier.width(6.dp))
               Text("شارك التطبيق", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+          }
+
+          if (aboutShareError) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+              text = "تعذر فتح قائمة المشاركة على هذا الجهاز.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.error,
+            )
           }
 
           Spacer(modifier = Modifier.height(14.dp))
@@ -1278,14 +1296,19 @@ fun SettingsScreen(
 
           Button(
             onClick = {
-              val telegramIntent = Intent(
-                Intent.ACTION_VIEW,
-                AppLinks.DEVELOPER_TELEGRAM_URL.toUri(),
-              )
-              try {
-                context.startActivity(telegramIntent)
-                telegramOpenFailed = false
-              } catch (_: Exception) {
+              val parsedUri = AppLinks.DEVELOPER_TELEGRAM_URL.toUri()
+              if (parsedUri.scheme == "https" && parsedUri.host == "t.me") {
+                val telegramIntent = Intent(Intent.ACTION_VIEW, parsedUri).apply {
+                  addCategory(Intent.CATEGORY_BROWSABLE)
+                }
+                try {
+                  context.startActivity(telegramIntent)
+                  telegramOpenFailed = false
+                } catch (_: Exception) {
+                  telegramOpenFailed = true
+                  telegramCopied = false
+                }
+              } else {
                 telegramOpenFailed = true
                 telegramCopied = false
               }
@@ -1395,6 +1418,15 @@ fun SettingsScreen(
                 color = Color.White.copy(alpha = 0.88f),
               )
             }
+          }
+        }
+
+        if (!integrityWarning.isNullOrBlank()) {
+          item(key = "settings_integrity_banner") {
+            SecurityIntegrityBanner(
+              warningMessage = integrityWarning,
+              modifier = Modifier.padding(horizontal = 16.dp),
+            )
           }
         }
 

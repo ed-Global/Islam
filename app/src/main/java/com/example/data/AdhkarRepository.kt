@@ -11,12 +11,15 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.BuildConfig
 import com.example.model.AdhkarCategory
 import com.example.model.AfterPrayerCycleProgress
+import com.example.model.AllPrayerCities
 import com.example.model.AppSettings
 import com.example.model.AppThemeId
 import com.example.model.DailyAdhkarProgress
 import com.example.model.DefaultObligatoryPrayerIds
+import com.example.model.DefaultTasbeehPresets
 import com.example.model.DhikrFontChoice
 import com.example.model.DhikrInfo
 import com.example.model.DhikrItem
@@ -32,6 +35,8 @@ import com.example.model.PrayerSettings
 import com.example.model.TasbeehState
 import com.example.model.ThemeMode
 import com.example.model.findPrayerCity
+import com.example.security.BackupIntegrityHelper
+import com.example.security.IntentSecurityHelper
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -102,6 +107,8 @@ class AdhkarRepository(private val context: Context) {
     val NOTIF_FRIDAY = booleanPreferencesKey("notif_friday")
     val NOTIF_FASTING = booleanPreferencesKey("notif_fasting")
     val NOTIF_PROMPTED_PERMS = booleanPreferencesKey("notif_prompted_perms")
+    val NOTIF_EXACT_ALARM = booleanPreferencesKey("notif_exact_alarm")
+    val NOTIF_EXACT_ALARM_USER_DISABLED = booleanPreferencesKey("notif_exact_alarm_user_disabled")
 
     val LAST_SEEN_VERSION_NAME = stringPreferencesKey("last_seen_version_name")
     val HAS_SEEN_DHIKR_INFO_HINT = booleanPreferencesKey("has_seen_dhikr_info_hint")
@@ -114,6 +121,23 @@ class AdhkarRepository(private val context: Context) {
     val ASKED_OS_LOCATION_PERM = booleanPreferencesKey("asked_os_location_perm")
     val LAST_RESCHEDULED_AT = longPreferencesKey("last_rescheduled_at")
     val LAST_RESCHEDULED_INSTALL_TIME = longPreferencesKey("last_rescheduled_install_time")
+    val INTERNAL_INTENT_TOKEN = stringPreferencesKey("internal_intent_token")
+  }
+
+  suspend fun ensureInternalIntentSecret(): String {
+    IntentSecurityHelper.getCachedInstallSecret()?.let { return it }
+    var resolved = ""
+    context.installStateDataStore.edit { prefs ->
+      val existing = prefs[InstallKeys.INTERNAL_INTENT_TOKEN]
+      if (!existing.isNullOrBlank() && BackupIntegrityHelper.decodeBase64Url(existing) != null) {
+        resolved = existing
+      } else {
+        resolved = IntentSecurityHelper.generateSecretToken()
+        prefs[InstallKeys.INTERNAL_INTENT_TOKEN] = resolved
+      }
+    }
+    IntentSecurityHelper.cacheInstallSecret(resolved)
+    return resolved
   }
 
   fun getPackageFirstInstallTimeMillis(): Long {
@@ -314,6 +338,8 @@ class AdhkarRepository(private val context: Context) {
         iqamaEnabled = iqamaEnabled,
         adhanPrayers = adhanPrayers,
         iqamaPrayers = iqamaPrayers,
+        exactAlarmEnabled = prefs[Keys.NOTIF_EXACT_ALARM] ?: false,
+        exactAlarmUserDisabled = prefs[Keys.NOTIF_EXACT_ALARM_USER_DISABLED] ?: false,
       )
     }.distinctUntilChanged()
 
@@ -448,6 +474,8 @@ class AdhkarRepository(private val context: Context) {
       prefs[Keys.NOTIF_FRIDAY] = updated.fridayKahfEnabled
       prefs[Keys.NOTIF_FASTING] = updated.fastingEnabled
       prefs[Keys.NOTIF_PROMPTED_PERMS] = updated.hasPromptedNotificationPermissions
+      prefs[Keys.NOTIF_EXACT_ALARM] = updated.exactAlarmEnabled
+      prefs[Keys.NOTIF_EXACT_ALARM_USER_DISABLED] = updated.exactAlarmUserDisabled
     }
   }
 
@@ -502,7 +530,7 @@ class AdhkarRepository(private val context: Context) {
     val notifications = notificationSettingsFlow.first()
 
     val root = JSONObject()
-    root.put("version", 1)
+    root.put("version", BackupIntegrityHelper.CURRENT_BACKUP_VERSION)
     root.put("exportedAt", currentDateKey())
 
     val settingsObj = JSONObject().apply {
@@ -537,7 +565,7 @@ class AdhkarRepository(private val context: Context) {
 
     val tasbeehObj = JSONObject().apply {
       put("selectedPresetId", tasbeeh.selectedPresetId)
-      put("customText", tasbeeh.customText)
+      put("customText", BackupIntegrityHelper.sanitizeSingleLineText(tasbeeh.customText))
       put("target", tasbeeh.target)
       put("sessionCount", tasbeeh.sessionCount)
       put("todayTotal", tasbeeh.todayTotal)
@@ -584,15 +612,19 @@ class AdhkarRepository(private val context: Context) {
     }
     root.put("notifications", notifObj)
 
-    return root.toString(2)
+    return BackupIntegrityHelper.sealRawBackupJson(root.toString(), BuildConfig.APPLICATION_ID)
   }
 
   suspend fun importBackupJson(rawJson: String): Result<Unit> {
     return try {
-      val root = JSONObject(rawJson.trim())
-      if (!root.has("settings") && !root.has("tasbeeh") && !root.has("progress") && !root.has("prayer") && !root.has("notifications")) {
-        return Result.failure(IllegalArgumentException("بنية ملف النسخة الاحتياطية غير صالحة"))
+      val verification = BackupIntegrityHelper.verifyBackupEnvelope(
+        rawJson = rawJson,
+        appId = BuildConfig.APPLICATION_ID,
+      )
+      if (verification is BackupIntegrityHelper.VerificationResult.Rejected) {
+        return Result.failure(IllegalArgumentException(verification.reasonAr))
       }
+      val root = JSONObject(rawJson.trim())
 
       val settingsObj = root.optJSONObject("settings")
       val progressObj = root.optJSONObject("progress")
@@ -600,7 +632,6 @@ class AdhkarRepository(private val context: Context) {
       val prayerObj = root.optJSONObject("prayer")
       val notifObj = root.optJSONObject("notifications")
 
-      // Validate types before mutating DataStore
       val validatedTheme = settingsObj?.optString("themeId")?.let { AppThemeId.fromId(it) }
       val validatedMode = settingsObj?.optString("themeMode")?.let { ThemeMode.fromId(it) }
       val validatedSize = settingsObj
@@ -615,12 +646,16 @@ class AdhkarRepository(private val context: Context) {
       if (progressObj != null) {
         val pDate = progressObj.optString("date", "")
         val remObj = progressObj.optJSONObject("remainingByItem")
-        if (pDate == today && remObj != null) {
+        if (BackupIntegrityHelper.isValidIsoDate(pDate) && pDate == today && remObj != null) {
           val keys = remObj.keys()
-          while (keys.hasNext()) {
+          while (keys.hasNext() && importedMap.size < BackupIntegrityHelper.MAX_COLLECTION_ENTRIES) {
             val key = keys.next()
-            if (!key.startsWith("p_")) {
-              (remObj.opt(key) as? Number)?.toInt()?.coerceAtLeast(0)?.let {
+            if (
+              key.isNotBlank() &&
+              key.length <= BackupIntegrityHelper.MAX_KEY_LENGTH &&
+              !key.startsWith("p_")
+            ) {
+              (remObj.opt(key) as? Number)?.toInt()?.coerceIn(0, 10_000)?.let {
                 importedMap[key] = it
               }
             }
@@ -629,6 +664,9 @@ class AdhkarRepository(private val context: Context) {
       }
       val cyclesObj = root.optJSONObject("afterPrayerCycles")
       val importedCycles = cyclesObj?.let { parseAfterPrayerCyclesJsonObject(it) }
+
+      val validPresetIds = DefaultTasbeehPresets.map { it.id }.toSet()
+      val validCityIds = AllPrayerCities.map { it.id }.toSet()
 
       context.azkarDataStore.edit { prefs ->
         if (settingsObj != null) {
@@ -639,23 +677,23 @@ class AdhkarRepository(private val context: Context) {
             prefs[Keys.FONT_CHOICE] = DhikrFontChoice.fromId(validatedFont).id
           }
           if (settingsObj.has("hapticEnabled")) {
-            prefs[Keys.HAPTIC_ENABLED] = settingsObj.getBoolean("hapticEnabled")
+            prefs[Keys.HAPTIC_ENABLED] = settingsObj.optBoolean("hapticEnabled", true)
           }
           if (settingsObj.has("hapticStrength")) {
             prefs[Keys.HAPTIC_STRENGTH] =
-              HapticStrength.fromId(settingsObj.getString("hapticStrength")).id
+              HapticStrength.fromId(settingsObj.optString("hapticStrength", "")).id
           }
           if (settingsObj.has("soundEnabled")) {
-            prefs[Keys.SOUND_ENABLED] = settingsObj.getBoolean("soundEnabled")
+            prefs[Keys.SOUND_ENABLED] = settingsObj.optBoolean("soundEnabled", false)
           }
           if (settingsObj.has("autoAdvance")) {
-            prefs[Keys.AUTO_ADVANCE] = settingsObj.getBoolean("autoAdvance")
+            prefs[Keys.AUTO_ADVANCE] = settingsObj.optBoolean("autoAdvance", true)
           }
           if (settingsObj.has("showNote")) {
-            prefs[Keys.SHOW_NOTE] = settingsObj.getBoolean("showNote")
+            prefs[Keys.SHOW_NOTE] = settingsObj.optBoolean("showNote", true)
           }
           if (settingsObj.has("showHijriDate")) {
-            prefs[Keys.SHOW_HIJRI] = settingsObj.getBoolean("showHijriDate")
+            prefs[Keys.SHOW_HIJRI] = settingsObj.optBoolean("showHijriDate", true)
           }
         }
 
@@ -671,51 +709,70 @@ class AdhkarRepository(private val context: Context) {
 
         if (tasbeehObj != null) {
           if (tasbeehObj.has("selectedPresetId")) {
-            prefs[Keys.TASBEEH_PRESET] = tasbeehObj.getString("selectedPresetId")
+            val rawPreset = tasbeehObj.optString("selectedPresetId", "")
+            if (rawPreset in validPresetIds) {
+              prefs[Keys.TASBEEH_PRESET] = rawPreset
+            }
           }
           if (tasbeehObj.has("customText")) {
-            prefs[Keys.TASBEEH_CUSTOM_TEXT] = tasbeehObj.getString("customText")
+            val sanitizedCustom = BackupIntegrityHelper.sanitizeSingleLineText(
+              tasbeehObj.optString("customText", ""),
+            )
+            if (sanitizedCustom.isNotBlank()) {
+              prefs[Keys.TASBEEH_CUSTOM_TEXT] = sanitizedCustom
+            }
           }
           if (tasbeehObj.has("target")) {
-            prefs[Keys.TASBEEH_TARGET] = tasbeehObj.getInt("target").coerceAtLeast(0)
+            prefs[Keys.TASBEEH_TARGET] = tasbeehObj.optInt("target", 33).coerceIn(0, 1_000_000)
           }
           if (tasbeehObj.has("sessionCount")) {
-            prefs[Keys.TASBEEH_SESSION] = tasbeehObj.getInt("sessionCount").coerceAtLeast(0)
+            prefs[Keys.TASBEEH_SESSION] = tasbeehObj.optInt("sessionCount", 0).coerceIn(0, 1_000_000)
           }
           if (tasbeehObj.has("todayTotal")) {
             val tDate = tasbeehObj.optString("lastDate", today)
-            prefs[Keys.TASBEEH_TODAY] =
-              if (tDate == today) tasbeehObj.getInt("todayTotal").coerceAtLeast(0) else 0
+            prefs[Keys.TASBEEH_TODAY] = if (tDate == today) {
+              tasbeehObj.optInt("todayTotal", 0).coerceIn(0, 1_000_000)
+            } else {
+              0
+            }
             prefs[Keys.TASBEEH_DATE] = today
           }
           if (tasbeehObj.has("lifetimeTotal")) {
-            prefs[Keys.TASBEEH_LIFETIME] = tasbeehObj.getLong("lifetimeTotal").coerceAtLeast(0L)
+            prefs[Keys.TASBEEH_LIFETIME] =
+              tasbeehObj.optLong("lifetimeTotal", 0L).coerceIn(0L, 100_000_000L)
           }
         }
 
         if (prayerObj != null) {
+          var resolvedCountry = PrayerCountry.EGYPT
           if (prayerObj.has("selectedCountry")) {
-            prefs[Keys.PRAYER_COUNTRY] =
-              PrayerCountry.fromId(prayerObj.getString("selectedCountry")).id
+            resolvedCountry = PrayerCountry.fromId(prayerObj.optString("selectedCountry", ""))
+            prefs[Keys.PRAYER_COUNTRY] = resolvedCountry.id
           }
           if (prayerObj.has("calculationMethod")) {
             prefs[Keys.PRAYER_METHOD] =
-              PrayerCalculationMethod.fromId(prayerObj.getString("calculationMethod")).id
+              PrayerCalculationMethod.fromId(prayerObj.optString("calculationMethod", "")).id
           }
           if (prayerObj.has("isMethodManuallyOverridden")) {
-            prefs[Keys.PRAYER_METHOD_OVERRIDDEN] = prayerObj.getBoolean("isMethodManuallyOverridden")
+            prefs[Keys.PRAYER_METHOD_OVERRIDDEN] =
+              prayerObj.optBoolean("isMethodManuallyOverridden", false)
           }
           if (prayerObj.has("madhab")) {
-            prefs[Keys.PRAYER_MADHAB] = PrayerMadhab.fromId(prayerObj.getString("madhab")).id
+            prefs[Keys.PRAYER_MADHAB] = PrayerMadhab.fromId(prayerObj.optString("madhab", "")).id
           }
           if (prayerObj.has("selectedCityId")) {
-            prefs[Keys.PRAYER_CITY_ID] = prayerObj.getString("selectedCityId")
+            val cityCandidate = prayerObj.optString("selectedCityId", "")
+            prefs[Keys.PRAYER_CITY_ID] = if (cityCandidate in validCityIds) {
+              cityCandidate
+            } else {
+              resolvedCountry.defaultCityId
+            }
           }
           if (prayerObj.has("useGpsLocation")) {
-            prefs[Keys.PRAYER_USE_GPS] = prayerObj.getBoolean("useGpsLocation")
+            prefs[Keys.PRAYER_USE_GPS] = prayerObj.optBoolean("useGpsLocation", true)
           }
           if (prayerObj.has("hasGpsCoordinates")) {
-            prefs[Keys.PRAYER_HAS_GPS] = prayerObj.getBoolean("hasGpsCoordinates")
+            prefs[Keys.PRAYER_HAS_GPS] = prayerObj.optBoolean("hasGpsCoordinates", false)
           }
           if (prayerObj.has("gpsLatitude")) {
             coerceFiniteDouble(prayerObj.optDouble("gpsLatitude", Double.NaN), -89.9, 89.9)
@@ -726,30 +783,32 @@ class AdhkarRepository(private val context: Context) {
               ?.let { prefs[Keys.PRAYER_GPS_LON] = it }
           }
           if (prayerObj.has("gpsUpdatedAtMillis")) {
-            prefs[Keys.PRAYER_GPS_UPDATED_AT] = prayerObj.getLong("gpsUpdatedAtMillis").coerceAtLeast(0L)
+            prefs[Keys.PRAYER_GPS_UPDATED_AT] =
+              prayerObj.optLong("gpsUpdatedAtMillis", 0L).coerceAtLeast(0L)
           }
           if (prayerObj.has("hasPromptedLocationPermission")) {
-            prefs[Keys.PRAYER_PROMPTED_LOCATION] = prayerObj.getBoolean("hasPromptedLocationPermission")
+            prefs[Keys.PRAYER_PROMPTED_LOCATION] =
+              prayerObj.optBoolean("hasPromptedLocationPermission", false)
           }
           prayerObj.optJSONObject("iqamaIntervals")?.let { iqamaObj ->
             if (iqamaObj.has("fajrMinutes")) {
-              prefs[Keys.IQAMA_FAJR] = iqamaObj.getInt("fajrMinutes")
+              prefs[Keys.IQAMA_FAJR] = iqamaObj.optInt("fajrMinutes", IqamaIntervals.DEFAULT_FAJR_MINUTES)
                 .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES)
             }
             if (iqamaObj.has("dhuhrMinutes")) {
-              prefs[Keys.IQAMA_DHUHR] = iqamaObj.getInt("dhuhrMinutes")
+              prefs[Keys.IQAMA_DHUHR] = iqamaObj.optInt("dhuhrMinutes", IqamaIntervals.DEFAULT_DHUHR_MINUTES)
                 .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES)
             }
             if (iqamaObj.has("asrMinutes")) {
-              prefs[Keys.IQAMA_ASR] = iqamaObj.getInt("asrMinutes")
+              prefs[Keys.IQAMA_ASR] = iqamaObj.optInt("asrMinutes", IqamaIntervals.DEFAULT_ASR_MINUTES)
                 .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES)
             }
             if (iqamaObj.has("maghribMinutes")) {
-              prefs[Keys.IQAMA_MAGHRIB] = iqamaObj.getInt("maghribMinutes")
+              prefs[Keys.IQAMA_MAGHRIB] = iqamaObj.optInt("maghribMinutes", IqamaIntervals.DEFAULT_MAGHRIB_MINUTES)
                 .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES)
             }
             if (iqamaObj.has("ishaMinutes")) {
-              prefs[Keys.IQAMA_ISHA] = iqamaObj.getInt("ishaMinutes")
+              prefs[Keys.IQAMA_ISHA] = iqamaObj.optInt("ishaMinutes", IqamaIntervals.DEFAULT_ISHA_MINUTES)
                 .coerceIn(IqamaIntervals.MIN_MINUTES, IqamaIntervals.MAX_MINUTES)
             }
           }
@@ -757,13 +816,13 @@ class AdhkarRepository(private val context: Context) {
 
         if (notifObj != null) {
           if (notifObj.has("prePrayerEnabled")) {
-            prefs[Keys.NOTIF_PRE_PRAYER] = notifObj.getBoolean("prePrayerEnabled")
+            prefs[Keys.NOTIF_PRE_PRAYER] = notifObj.optBoolean("prePrayerEnabled", true)
           }
           if (notifObj.has("adhanEnabled")) {
-            prefs[Keys.NOTIF_ADHAN] = notifObj.getBoolean("adhanEnabled")
+            prefs[Keys.NOTIF_ADHAN] = notifObj.optBoolean("adhanEnabled", true)
           }
           if (notifObj.has("iqamaEnabled")) {
-            prefs[Keys.NOTIF_IQAMA] = notifObj.getBoolean("iqamaEnabled")
+            prefs[Keys.NOTIF_IQAMA] = notifObj.optBoolean("iqamaEnabled", false)
           }
           notifObj.optJSONArray("adhanPrayers")?.let { arr ->
             prefs[Keys.NOTIF_ADHAN_PRAYERS] = encodePrayerIdSet(parsePrayerIdArray(arr))
@@ -772,22 +831,22 @@ class AdhkarRepository(private val context: Context) {
             prefs[Keys.NOTIF_IQAMA_PRAYERS] = encodePrayerIdSet(parsePrayerIdArray(arr))
           }
           if (notifObj.has("afterPrayerEnabled")) {
-            prefs[Keys.NOTIF_AFTER_PRAYER] = notifObj.getBoolean("afterPrayerEnabled")
+            prefs[Keys.NOTIF_AFTER_PRAYER] = notifObj.optBoolean("afterPrayerEnabled", true)
           }
           if (notifObj.has("morningAdhkarEnabled")) {
-            prefs[Keys.NOTIF_MORNING] = notifObj.getBoolean("morningAdhkarEnabled")
+            prefs[Keys.NOTIF_MORNING] = notifObj.optBoolean("morningAdhkarEnabled", true)
           }
           if (notifObj.has("eveningAdhkarEnabled")) {
-            prefs[Keys.NOTIF_EVENING] = notifObj.getBoolean("eveningAdhkarEnabled")
+            prefs[Keys.NOTIF_EVENING] = notifObj.optBoolean("eveningAdhkarEnabled", true)
           }
           if (notifObj.has("sleepAdhkarEnabled")) {
-            prefs[Keys.NOTIF_SLEEP] = notifObj.getBoolean("sleepAdhkarEnabled")
+            prefs[Keys.NOTIF_SLEEP] = notifObj.optBoolean("sleepAdhkarEnabled", true)
           }
           if (notifObj.has("fridayKahfEnabled")) {
-            prefs[Keys.NOTIF_FRIDAY] = notifObj.getBoolean("fridayKahfEnabled")
+            prefs[Keys.NOTIF_FRIDAY] = notifObj.optBoolean("fridayKahfEnabled", true)
           }
           if (notifObj.has("fastingEnabled")) {
-            prefs[Keys.NOTIF_FASTING] = notifObj.getBoolean("fastingEnabled")
+            prefs[Keys.NOTIF_FASTING] = notifObj.optBoolean("fastingEnabled", true)
           }
         }
       }
@@ -802,11 +861,13 @@ class AdhkarRepository(private val context: Context) {
       val obj = JSONObject(raw)
       buildMap {
         val keys = obj.keys()
-        while (keys.hasNext()) {
+        while (keys.hasNext() && size < BackupIntegrityHelper.MAX_COLLECTION_ENTRIES) {
           val k = keys.next()
-          val num = obj.opt(k) as? Number
-          if (num != null) {
-            put(k, num.toInt().coerceAtLeast(0))
+          if (k.length <= BackupIntegrityHelper.MAX_KEY_LENGTH) {
+            val num = obj.opt(k) as? Number
+            if (num != null) {
+              put(k, num.toInt().coerceIn(0, 10_000))
+            }
           }
         }
       }
@@ -832,16 +893,19 @@ class AdhkarRepository(private val context: Context) {
   private fun parseAfterPrayerCyclesJsonObject(obj: JSONObject): Map<String, Map<String, Int>> {
     return buildMap {
       val cycleKeys = obj.keys()
-      while (cycleKeys.hasNext()) {
+      while (cycleKeys.hasNext() && size < BackupIntegrityHelper.MAX_AFTER_PRAYER_CYCLES) {
         val cycleKey = cycleKeys.next()
+        if (!BackupIntegrityHelper.isValidCycleKey(cycleKey)) continue
         val itemObj = obj.optJSONObject(cycleKey) ?: continue
         val itemMap = buildMap {
           val itemKeys = itemObj.keys()
-          while (itemKeys.hasNext()) {
+          while (itemKeys.hasNext() && size < 50) {
             val itemKey = itemKeys.next()
-            val num = itemObj.opt(itemKey) as? Number
-            if (num != null) {
-              put(itemKey, num.toInt().coerceAtLeast(0))
+            if (itemKey.length <= BackupIntegrityHelper.MAX_KEY_LENGTH) {
+              val num = itemObj.opt(itemKey) as? Number
+              if (num != null) {
+                put(itemKey, num.toInt().coerceIn(0, 10_000))
+              }
             }
           }
         }

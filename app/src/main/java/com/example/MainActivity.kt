@@ -89,6 +89,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.AppTab
 import com.example.notifications.AzkarNotificationManager
+import com.example.security.IntentSecurityHelper
+import com.example.util.AfterPrayerCycleHelper
 import com.example.ui.screens.BatteryGuideScreen
 import com.example.ui.screens.CountryCityPickerSection
 import com.example.ui.screens.DhikrScreen
@@ -170,6 +172,7 @@ class MainActivity : ComponentActivity() {
       val prayerSettingsLoaded by viewModel.prayerSettingsLoaded.collectAsStateWithLifecycle()
       val notificationSettings by viewModel.notificationSettings.collectAsStateWithLifecycle()
       val notificationSettingsLoaded by viewModel.notificationSettingsLoaded.collectAsStateWithLifecycle()
+      val exactAlarmFeedback by viewModel.exactAlarmFeedback.collectAsStateWithLifecycle()
       val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
       val activeCategoryId by viewModel.activeCategoryId.collectAsStateWithLifecycle()
       val currentDhikrIndex by viewModel.currentDhikrIndex.collectAsStateWithLifecycle()
@@ -189,6 +192,7 @@ class MainActivity : ComponentActivity() {
       val onboardingFlagsLoaded by viewModel.onboardingFlagsLoaded.collectAsStateWithLifecycle()
       val dhikrInfoMap by viewModel.dhikrInfoMap.collectAsStateWithLifecycle()
       val hasSeenDhikrInfoHint by viewModel.hasSeenDhikrInfoHint.collectAsStateWithLifecycle()
+      val integrityWarning by viewModel.integrityWarning.collectAsStateWithLifecycle()
 
       val snackbarHostState = remember { SnackbarHostState() }
       val scope = rememberCoroutineScope()
@@ -375,27 +379,53 @@ class MainActivity : ComponentActivity() {
         val targetCatId = launchIntent.getStringExtra(AzkarNotificationManager.EXTRA_TARGET_CATEGORY_ID)
         val targetCycleKey = launchIntent.getStringExtra(AzkarNotificationManager.EXTRA_TARGET_CYCLE_KEY)
         val targetTab = launchIntent.getStringExtra(AzkarNotificationManager.EXTRA_TARGET_TAB)
+        val authTag = launchIntent.getStringExtra(IntentSecurityHelper.EXTRA_INTENT_AUTH_TAG)
 
-        if (!targetCatId.isNullOrBlank()) {
-          if (categories.isEmpty()) return@LaunchedEffect
+        fun clearLaunchExtras() {
           launchIntent.removeExtra(AzkarNotificationManager.EXTRA_TARGET_CATEGORY_ID)
           launchIntent.removeExtra(AzkarNotificationManager.EXTRA_TARGET_CYCLE_KEY)
           launchIntent.removeExtra(AzkarNotificationManager.EXTRA_TARGET_TAB)
+          launchIntent.removeExtra(IntentSecurityHelper.EXTRA_INTENT_AUTH_TAG)
           pendingLaunchIntent = null
+        }
+
+        if (launchIntent.action != IntentSecurityHelper.ACTION_OPEN_NOTIFICATION) {
+          clearLaunchExtras()
+          return@LaunchedEffect
+        }
+
+        if (!targetCatId.isNullOrBlank() && categories.isEmpty()) {
+          return@LaunchedEffect
+        }
+
+        val isAuthentic = viewModel.isVerifiedNotificationIntent(
+          targetTab = targetTab,
+          targetCategoryId = targetCatId,
+          targetCycleKey = targetCycleKey,
+          suppliedAuthTag = authTag,
+        )
+        clearLaunchExtras()
+        if (!isAuthentic) {
+          return@LaunchedEffect
+        }
+
+        val validatedCatId = targetCatId?.takeIf { id -> categories.any { it.id == id } }
+        val validatedCycleKey = targetCycleKey?.takeIf { key ->
+          AfterPrayerCycleHelper.parseCycleKey(key, prayerSettings.resolvedTimeZone()) != null
+        }
+
+        if (!validatedCatId.isNullOrBlank()) {
           viewModel.selectTab(AppTab.HOME)
-          viewModel.openCategory(targetCatId, targetCycleKey)
+          viewModel.openCategory(validatedCatId, validatedCycleKey)
         } else if (!targetTab.isNullOrBlank()) {
-          launchIntent.removeExtra(AzkarNotificationManager.EXTRA_TARGET_TAB)
-          pendingLaunchIntent = null
           val destTab = when (targetTab) {
             "PRAYER_TIMES" -> AppTab.PRAYER_TIMES
+            "MUSHAF" -> AppTab.MUSHAF
             "TASBEEH" -> AppTab.TASBEEH
             "SETTINGS" -> AppTab.SETTINGS
             else -> AppTab.HOME
           }
           viewModel.selectTab(destTab)
-        } else {
-          pendingLaunchIntent = null
         }
       }
 
@@ -423,6 +453,7 @@ class MainActivity : ComponentActivity() {
 
       LaunchedEffect(currentTab) {
         if (currentTab != AppTab.SETTINGS) {
+          viewModel.clearExactAlarmFeedback()
           settingsSubScreen = SettingsSubScreen.MAIN
         }
       }
@@ -436,6 +467,13 @@ class MainActivity : ComponentActivity() {
           viewModel.refreshGpsIfEnabled()
         }
         if (prayerSettingsLoaded && notificationSettingsLoaded) {
+          val nowCanExact = AzkarNotificationManager.canScheduleExactAlarms(context)
+          canExactAlarms = nowCanExact
+          viewModel.syncExactAlarmPermission(
+            sdkInt = Build.VERSION.SDK_INT,
+            canScheduleExactNow = nowCanExact,
+            prevCanScheduleExact = nowCanExact,
+          )
           viewModel.rescheduleNotifications()
         }
       }
@@ -493,9 +531,19 @@ class MainActivity : ComponentActivity() {
       LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         hasNotifPermission = AzkarNotificationManager.hasNotificationPermission(context)
         hasLocationPermission = LocationHelper.hasLocationPermission(context)
-        canExactAlarms = AzkarNotificationManager.canScheduleExactAlarms(context)
+        val prevCanExact = canExactAlarms
+        val nowCanExact = AzkarNotificationManager.canScheduleExactAlarms(context)
+        canExactAlarms = nowCanExact
+        if (notificationSettingsLoaded) {
+          viewModel.syncExactAlarmPermission(
+            sdkInt = Build.VERSION.SDK_INT,
+            canScheduleExactNow = nowCanExact,
+            prevCanScheduleExact = prevCanExact,
+          )
+        }
         isBatteryUnrestricted = AzkarNotificationManager.isIgnoringBatteryOptimizations(context)
         viewModel.refreshDateIfNeeded()
+        viewModel.refreshIntegrityStatus()
       }
 
       LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) {
@@ -751,6 +799,7 @@ class MainActivity : ComponentActivity() {
                 onOpenCategory = { catId -> viewModel.openCategory(catId) },
                 onOpenDhikr = viewModel::openCategoryAtItem,
                 onOpenTasbeeh = { viewModel.selectTab(AppTab.TASBEEH) },
+                integrityWarning = integrityWarning,
                 modifier = modifier,
               )
 
@@ -761,6 +810,7 @@ class MainActivity : ComponentActivity() {
                 onOpenSurah = viewModel::openSurah,
                 onOpenPage = viewModel::openPage,
                 onRemoveBookmark = viewModel::removeMushafBookmark,
+                integrityWarning = integrityWarning,
                 modifier = modifier,
               )
 
@@ -821,6 +871,7 @@ class MainActivity : ComponentActivity() {
                   onResetLifetimeTasbeeh = viewModel::resetLifetimeTasbeeh,
                   onExportBackupJson = viewModel::exportBackupJson,
                   onImportBackupJson = viewModel::importBackupJson,
+                  integrityWarning = integrityWarning,
                   modifier = modifier,
                 )
 
@@ -829,14 +880,24 @@ class MainActivity : ComponentActivity() {
                   locationSummary = prayerSettings.resolvedLocationTitle(),
                   hasNotificationPermission = hasNotifPermission,
                   canScheduleExactAlarms = canExactAlarms,
+                  exactAlarmFeedback = exactAlarmFeedback,
                   isBatteryUnrestricted = isBatteryUnrestricted,
                   onToggleType = viewModel::toggleNotificationType,
                   onTogglePrayerNotification = viewModel::togglePrayerNotification,
+                  onToggleExactAlarm = { enabled ->
+                    viewModel.onExactAlarmSwitchChanged(
+                      enabled = enabled,
+                      canScheduleExactNow = AzkarNotificationManager.canScheduleExactAlarms(context),
+                      onNeedSystemPermission = openExactAlarmSettings,
+                    )
+                  },
                   onSendTestNotification = viewModel::sendTestNotification,
                   onRequestNotificationPermission = requestNotificationPermissionOrOpenSettings,
-                  onRequestExactAlarmPermission = openExactAlarmSettings,
                   onOpenBatteryGuide = { settingsSubScreen = SettingsSubScreen.BATTERY_GUIDE },
-                  onBack = { settingsSubScreen = SettingsSubScreen.MAIN },
+                  onBack = {
+                    viewModel.clearExactAlarmFeedback()
+                    settingsSubScreen = SettingsSubScreen.MAIN
+                  },
                   modifier = modifier,
                 )
 

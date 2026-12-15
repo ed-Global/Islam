@@ -114,7 +114,12 @@ data class NotificationSettings(
   val iqamaEnabled: Boolean = false,
   val adhanPrayers: Set<PrayerId> = DefaultObligatoryPrayerIds,
   val iqamaPrayers: Set<PrayerId> = emptySet(),
+  val exactAlarmEnabled: Boolean = false,
+  val exactAlarmUserDisabled: Boolean = false,
 ) {
+  fun shouldUseExactAlarms(canScheduleExact: Boolean): Boolean =
+    exactAlarmEnabled && canScheduleExact
+
   fun isAdhanEnabledFor(prayerId: PrayerId): Boolean =
     prayerId in DefaultObligatoryPrayerIds && adhanEnabled && prayerId in adhanPrayers
 

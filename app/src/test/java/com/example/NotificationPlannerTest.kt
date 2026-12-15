@@ -12,9 +12,11 @@ import com.example.util.UmmAlQuraCalendarHelper
 import java.util.Calendar
 import java.util.TimeZone
 import com.example.notifications.NotificationScheduler
+import com.example.viewmodel.resolveExactAlarmStateOnSync
 import com.example.viewmodel.selectCityForPrayerSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -218,14 +220,33 @@ class NotificationPlannerTest {
   }
 
   @Test
-  fun schedulingUsesExactWhenPermittedAndFallsBackWithoutCrashWhenUnavailable() {
+  fun schedulingUsesExactOnlyWhenOptedInAndPermittedAndFallsBackWithoutCrash() {
     val targetMillis = 1_800_000_000_000L
 
-    // Case 1: exact alarm permitted -> calls scheduleExact only
+    // Default preference is OFF -> uses normal alarm (setAndAllowWhileIdle) even if OS would allow exact
+    val defaultSettings = NotificationSettings()
+    assertFalse(defaultSettings.exactAlarmEnabled)
+    assertFalse(defaultSettings.shouldUseExactAlarms(canScheduleExact = true))
+
     var exactCalled = 0
     var fallbackCalled = 0
+    val defaultResult = NotificationScheduler.scheduleAlarmWithExactCheck(
+      triggerAtMillis = targetMillis,
+      exactAlarmEnabled = defaultSettings.exactAlarmEnabled,
+      canScheduleExact = { true },
+      scheduleExact = { exactCalled++ },
+      scheduleFallback = { fallbackCalled++ },
+    )
+    assertFalse(defaultResult)
+    assertEquals(0, exactCalled)
+    assertEquals(1, fallbackCalled)
+
+    // Case 2: Switch enabled AND exact alarm permitted -> calls scheduleExact only
+    exactCalled = 0
+    fallbackCalled = 0
     val exactResult = NotificationScheduler.scheduleAlarmWithExactCheck(
       triggerAtMillis = targetMillis,
+      exactAlarmEnabled = true,
       canScheduleExact = { true },
       scheduleExact = { exactCalled++ },
       scheduleFallback = { fallbackCalled++ },
@@ -234,11 +255,12 @@ class NotificationPlannerTest {
     assertEquals(1, exactCalled)
     assertEquals(0, fallbackCalled)
 
-    // Case 2: exact alarm unavailable -> calls scheduleFallback without exception
+    // Case 3: Switch enabled BUT OS permission revoked/unavailable -> falls back to normal alarm without crash
     exactCalled = 0
     fallbackCalled = 0
     val fallbackResult = NotificationScheduler.scheduleAlarmWithExactCheck(
       triggerAtMillis = targetMillis,
+      exactAlarmEnabled = true,
       canScheduleExact = { false },
       scheduleExact = { exactCalled++ },
       scheduleFallback = { fallbackCalled++ },
@@ -247,16 +269,72 @@ class NotificationPlannerTest {
     assertEquals(0, exactCalled)
     assertEquals(1, fallbackCalled)
 
-    // Case 3: SecurityException thrown on exact attempt -> falls back cleanly without crash
+    // Case 4: SecurityException thrown on exact attempt -> falls back cleanly without crash
     fallbackCalled = 0
     val securityFallbackResult = NotificationScheduler.scheduleAlarmWithExactCheck(
       triggerAtMillis = targetMillis,
+      exactAlarmEnabled = true,
       canScheduleExact = { true },
       scheduleExact = { throw SecurityException("Exact alarm revoked") },
       scheduleFallback = { fallbackCalled++ },
     )
     assertFalse(securityFallbackResult)
     assertEquals(1, fallbackCalled)
+  }
+
+  @Test
+  fun exactAlarmPermissionSyncHandlesGrantDenialRevocationAndPreGrant() {
+    val defaults = NotificationSettings()
+    assertFalse(defaults.exactAlarmEnabled)
+
+    // 1. User returned from system screen after granting permission -> switch enabled + reschedule
+    val grantedOutcome = resolveExactAlarmStateOnSync(
+      current = defaults,
+      sdkInt = 34,
+      canScheduleExactNow = true,
+      prevCanScheduleExact = false,
+      awaitingPermissionGrant = true,
+    )
+    assertTrue(grantedOutcome.updatedSettings.exactAlarmEnabled)
+    assertTrue(grantedOutcome.shouldReschedule)
+    assertNull(grantedOutcome.feedbackMessage)
+    assertTrue(grantedOutcome.clearPendingRequest)
+
+    // 2. User returned from system screen WITHOUT granting permission -> switch stays OFF + message shown
+    val deniedOutcome = resolveExactAlarmStateOnSync(
+      current = defaults,
+      sdkInt = 34,
+      canScheduleExactNow = false,
+      prevCanScheduleExact = false,
+      awaitingPermissionGrant = true,
+    )
+    assertFalse(deniedOutcome.updatedSettings.exactAlarmEnabled)
+    assertEquals("لم يُمنح الإذن", deniedOutcome.feedbackMessage)
+    assertTrue(deniedOutcome.clearPendingRequest)
+
+    // 3. Permission later revoked by system -> reverts to normal alarm silently and reschedules
+    val revokedOutcome = resolveExactAlarmStateOnSync(
+      current = defaults.copy(exactAlarmEnabled = true),
+      sdkInt = 34,
+      canScheduleExactNow = false,
+      prevCanScheduleExact = true,
+      awaitingPermissionGrant = false,
+    )
+    assertFalse(revokedOutcome.updatedSettings.exactAlarmEnabled)
+    assertTrue(revokedOutcome.settingsChanged)
+    assertTrue(revokedOutcome.shouldReschedule)
+    assertNull(revokedOutcome.feedbackMessage)
+
+    // 4. Already granted by OS on Android 13+ -> shows switch enabled
+    val preGrantedOutcome = resolveExactAlarmStateOnSync(
+      current = defaults,
+      sdkInt = 33,
+      canScheduleExactNow = true,
+      prevCanScheduleExact = true,
+      awaitingPermissionGrant = false,
+    )
+    assertTrue(preGrantedOutcome.updatedSettings.exactAlarmEnabled)
+    assertTrue(preGrantedOutcome.shouldReschedule)
   }
 
   @Test

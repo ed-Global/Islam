@@ -6,6 +6,8 @@ import android.content.Intent
 import com.example.data.AdhkarRepository
 import com.example.model.NotificationType
 import com.example.model.PrayerId
+import com.example.security.BackupIntegrityHelper
+import com.example.security.IntentSecurityHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -14,14 +16,26 @@ import kotlinx.coroutines.launch
 class AzkarAlarmReceiver : BroadcastReceiver() {
 
   override fun onReceive(context: Context, intent: Intent) {
+    if (
+      intent.action != null &&
+      intent.action != NotificationScheduler.ACTION_TRIGGER_AZKARI_ALARM
+    ) {
+      return
+    }
     val typeId = intent.getStringExtra(NotificationScheduler.EXTRA_TYPE_ID) ?: return
     val type = NotificationType.fromId(typeId) ?: return
-    val title = intent.getStringExtra(NotificationScheduler.EXTRA_TITLE) ?: type.titleAr
-    val body = intent.getStringExtra(NotificationScheduler.EXTRA_BODY) ?: type.channelDescAr
+    val rawTitle = intent.getStringExtra(NotificationScheduler.EXTRA_TITLE) ?: type.titleAr
+    val rawBody = intent.getStringExtra(NotificationScheduler.EXTRA_BODY) ?: type.channelDescAr
+    val title = BackupIntegrityHelper.sanitizeSingleLineText(rawTitle, 140).ifBlank { type.titleAr }
+    val body = BackupIntegrityHelper.sanitizeSingleLineText(rawBody, 400).ifBlank { type.channelDescAr }
     val notifId = intent.getIntExtra(NotificationScheduler.EXTRA_NOTIF_ID, 2000)
-    val targetTab = intent.getStringExtra(NotificationScheduler.EXTRA_TARGET_TAB) ?: "HOME"
+      .coerceIn(1000, 99_999)
+    val rawTab = intent.getStringExtra(NotificationScheduler.EXTRA_TARGET_TAB) ?: "HOME"
+    val targetTab = rawTab.takeIf { it in IntentSecurityHelper.ALLOWED_NOTIFICATION_TABS } ?: "HOME"
     val targetCategoryId = intent.getStringExtra(NotificationScheduler.EXTRA_TARGET_CATEGORY_ID)
+      ?.takeIf { it.isNotBlank() && it.length <= 64 }
     val targetCycleKey = intent.getStringExtra(NotificationScheduler.EXTRA_TARGET_CYCLE_KEY)
+      ?.takeIf { BackupIntegrityHelper.isValidCycleKey(it) }
     val prayerId = intent.getStringExtra(NotificationScheduler.EXTRA_PRAYER_ID)?.let { raw ->
       PrayerId.entries.firstOrNull { it.id == raw }
     }
@@ -33,6 +47,7 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
       var notificationAttempted = false
       try {
         val repo = AdhkarRepository(appContext)
+        repo.ensureInternalIntentSecret()
         val prayerSettings = repo.prayerSettingsFlow.first()
         val notificationSettings = repo.notificationSettingsFlow.first()
 

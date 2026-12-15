@@ -72,10 +72,12 @@ import com.example.model.MushafReadingPosition
 import com.example.model.SurahSummary
 import com.example.model.toArabicIndicDigits
 import com.example.ui.components.ArabesqueHeaderBackground
+import com.example.ui.components.SecurityIntegrityBanner
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.AmiriQuranFontFamily
 import com.example.ui.theme.LocalAzkarColors
 import com.example.viewmodel.normalizeArabicForSearch
+import java.util.Locale
 
 @Composable
 fun MushafScreen(
@@ -85,6 +87,7 @@ fun MushafScreen(
   onOpenSurah: (surahId: Int, initialAyahId: Int?) -> Unit,
   onOpenPage: (Int) -> Unit,
   onRemoveBookmark: (surahId: Int, ayahId: Int) -> Unit,
+  integrityWarning: String? = null,
   modifier: Modifier = Modifier,
 ) {
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -110,7 +113,7 @@ fun MushafScreen(
     } else {
       surahs.filter { surah ->
         normalizeArabicForSearch(surah.nameAr).contains(q) ||
-          surah.transliteration.lowercase().contains(q) ||
+          surah.transliteration.lowercase(Locale.ROOT).contains(q) ||
           surah.id.toString() == q ||
           toArabicIndicDigits(surah.id) == q
       }
@@ -157,6 +160,15 @@ fun MushafScreen(
               color = Color.White.copy(alpha = 0.88f),
             )
           }
+        }
+      }
+
+      if (!integrityWarning.isNullOrBlank()) {
+        item(key = "mushaf_integrity_banner") {
+          SecurityIntegrityBanner(
+            warningMessage = integrityWarning,
+            modifier = Modifier.padding(horizontal = 16.dp),
+          )
         }
       }
 

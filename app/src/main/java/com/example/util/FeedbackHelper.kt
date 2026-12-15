@@ -169,56 +169,68 @@ object ArabicDateFormatter {
     "ذو الحجة",
   )
 
-  @Volatile
-  private var cachedDayKey: String = ""
-  @Volatile
-  private var cachedGregorian: String = ""
-  @Volatile
-  private var cachedHijri: String = ""
+  private data class DateCacheSnapshot(
+    val key: String,
+    val gregorian: String,
+    val hijri: String,
+  )
 
-  private fun ensureCache(date: Date) {
+  @Volatile
+  private var cachedSnapshot: DateCacheSnapshot? = null
+
+  private fun computeOrGetSnapshot(date: Date): DateCacheSnapshot {
     val tz = java.util.TimeZone.getDefault()
     val dayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
       timeZone = tz
     }.format(date)
     val key = "$dayKey@${tz.id}"
-    if (key == cachedDayKey && cachedGregorian.isNotEmpty()) return
 
-    val gregorian = try {
-      SimpleDateFormat("EEEE، d MMMM yyyy", Locale.forLanguageTag("ar")).apply {
+    val existing = cachedSnapshot
+    if (existing != null && existing.key == key && existing.gregorian.isNotEmpty()) {
+      return existing
+    }
+
+    return synchronized(this) {
+      val doubleCheck = cachedSnapshot
+      if (doubleCheck != null && doubleCheck.key == key && doubleCheck.gregorian.isNotEmpty()) {
+        return@synchronized doubleCheck
+      }
+
+      val gregorian = try {
+        SimpleDateFormat("EEEE، d MMMM yyyy", Locale.forLanguageTag("ar")).apply {
+          timeZone = tz
+        }.format(date)
+      } catch (_: Exception) {
+        dayKey
+      }
+
+      val hijri = try {
+        val calendar = IslamicCalendar(ULocale("ar-SA@calendar=islamic-umalqura"))
+        calendar.timeZone = android.icu.util.TimeZone.getTimeZone(tz.id)
+        calendar.time = date
+        val day = calendar.get(IslamicCalendar.DAY_OF_MONTH)
+        val monthIndex = calendar.get(IslamicCalendar.MONTH)
+        val year = calendar.get(IslamicCalendar.YEAR)
+        val monthName = islamicMonths.getOrElse(monthIndex) { "" }
+        "$day $monthName $year هـ"
+      } catch (_: Exception) {
+        ""
+      }
+
+      val fresh = DateCacheSnapshot(key = key, gregorian = gregorian, hijri = hijri)
+      val todayDayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
         timeZone = tz
-      }.format(date)
-    } catch (_: Exception) {
-      dayKey
+      }.format(Date())
+      if (dayKey == todayDayKey) {
+        cachedSnapshot = fresh
+      }
+      fresh
     }
-
-    val hijri = try {
-      val calendar = IslamicCalendar(ULocale("ar-SA@calendar=islamic-umalqura"))
-      calendar.timeZone = android.icu.util.TimeZone.getTimeZone(tz.id)
-      calendar.time = date
-      val day = calendar.get(IslamicCalendar.DAY_OF_MONTH)
-      val monthIndex = calendar.get(IslamicCalendar.MONTH)
-      val year = calendar.get(IslamicCalendar.YEAR)
-      val monthName = islamicMonths.getOrElse(monthIndex) { "" }
-      "$day $monthName $year هـ"
-    } catch (_: Exception) {
-      ""
-    }
-
-    cachedGregorian = gregorian
-    cachedHijri = hijri
-    cachedDayKey = key
   }
 
-  fun formatGregorianArabic(date: Date = Date()): String {
-    ensureCache(date)
-    return cachedGregorian
-  }
+  fun formatGregorianArabic(date: Date = Date()): String = computeOrGetSnapshot(date).gregorian
 
-  fun formatHijriArabic(date: Date = Date()): String {
-    ensureCache(date)
-    return cachedHijri
-  }
+  fun formatHijriArabic(date: Date = Date()): String = computeOrGetSnapshot(date).hijri
 
   fun smartRecommendedCategoryId(): String {
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)

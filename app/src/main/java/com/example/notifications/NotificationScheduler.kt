@@ -11,6 +11,7 @@ import com.example.util.NotificationPlanner
 
 object NotificationScheduler {
 
+  const val ACTION_TRIGGER_AZKARI_ALARM = "com.aistudio.azkari.action.TRIGGER_ALARM"
   const val EXTRA_TYPE_ID = "extra_type_id"
   const val EXTRA_TITLE = "extra_title"
   const val EXTRA_BODY = "extra_body"
@@ -41,19 +42,31 @@ object NotificationScheduler {
     )
 
     for (spec in specs) {
-      scheduleSingle(context, alarmManager, spec)
+      scheduleSingle(
+        context = context,
+        alarmManager = alarmManager,
+        spec = spec,
+        exactAlarmEnabled = notificationSettings.exactAlarmEnabled,
+      )
     }
   }
 
   private fun cancelAllScheduledAlarms(context: Context, alarmManager: AlarmManager) {
-    val baseIntent = Intent(context, AzkarAlarmReceiver::class.java)
+    val baseIntent = Intent(context, AzkarAlarmReceiver::class.java).apply {
+      action = ACTION_TRIGGER_AZKARI_ALARM
+      setPackage(context.packageName)
+    }
+    val legacyIntent = Intent(context, AzkarAlarmReceiver::class.java)
     val flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
     for (offset in 0 until NotificationPlanner.TOTAL_SLOTS) {
       val code = NotificationPlanner.BASE_REQUEST_CODE + offset
-      val existing = PendingIntent.getBroadcast(context, code, baseIntent, flags)
-      if (existing != null) {
+      PendingIntent.getBroadcast(context, code, baseIntent, flags)?.let { existing ->
         alarmManager.cancel(existing)
         existing.cancel()
+      }
+      PendingIntent.getBroadcast(context, code, legacyIntent, flags)?.let { legacyExisting ->
+        alarmManager.cancel(legacyExisting)
+        legacyExisting.cancel()
       }
     }
   }
@@ -62,8 +75,11 @@ object NotificationScheduler {
     context: Context,
     alarmManager: AlarmManager,
     spec: ScheduledNotificationSpec,
+    exactAlarmEnabled: Boolean,
   ) {
     val intent = Intent(context, AzkarAlarmReceiver::class.java).apply {
+      action = ACTION_TRIGGER_AZKARI_ALARM
+      setPackage(context.packageName)
       putExtra(EXTRA_TYPE_ID, spec.type.id)
       putExtra(EXTRA_TITLE, spec.title)
       putExtra(EXTRA_BODY, spec.body)
@@ -89,6 +105,7 @@ object NotificationScheduler {
 
     scheduleAlarmWithExactCheck(
       triggerAtMillis = spec.triggerAtMillis,
+      exactAlarmEnabled = exactAlarmEnabled,
       canScheduleExact = { AzkarNotificationManager.canScheduleExactAlarms(context) },
       scheduleExact = { triggerAt ->
         alarmManager.setExactAndAllowWhileIdle(
@@ -109,12 +126,13 @@ object NotificationScheduler {
 
   internal fun scheduleAlarmWithExactCheck(
     triggerAtMillis: Long,
+    exactAlarmEnabled: Boolean = false,
     canScheduleExact: () -> Boolean,
     scheduleExact: (Long) -> Unit,
     scheduleFallback: (Long) -> Unit,
   ): Boolean {
     return try {
-      if (canScheduleExact()) {
+      if (exactAlarmEnabled && canScheduleExact()) {
         scheduleExact(triggerAtMillis)
         true
       } else {

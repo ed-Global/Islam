@@ -55,24 +55,26 @@ object LocationHelper {
       return GpsFetchResult.GpsDisabled
     }
 
-    // Check fresh fix first using coarse-friendly Network provider, then GPS/Fused
+    // Check fresh fix first using coarse-friendly Network/Fused provider, then GPS
     val providersToTry = buildList {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-        manager.isProviderEnabled(LocationManager.FUSED_PROVIDER)
+        safeIsProviderEnabled(manager, LocationManager.FUSED_PROVIDER)
       ) {
         add(LocationManager.FUSED_PROVIDER)
       }
-      if (manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+      if (safeIsProviderEnabled(manager, LocationManager.NETWORK_PROVIDER)) {
         add(LocationManager.NETWORK_PROVIDER)
       }
-      if (manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+      if (safeIsProviderEnabled(manager, LocationManager.GPS_PROVIDER)) {
         add(LocationManager.GPS_PROVIDER)
       }
     }
 
-    val freshLocation = withTimeoutOrNull(6_500L) {
+    val freshLocation = withTimeoutOrNull(7_500L) {
       for (provider in providersToTry) {
-        val loc = requestSingleLocation(context, manager, provider)
+        val loc = withTimeoutOrNull(2_800L) {
+          requestSingleLocation(context, manager, provider)
+        }
         if (loc != null && isValidCoord(loc)) {
           return@withTimeoutOrNull loc
         }
@@ -144,9 +146,21 @@ object LocationHelper {
       .maxByOrNull { it.time }
   }
 
+  private fun safeIsProviderEnabled(manager: LocationManager, provider: String): Boolean {
+    return try {
+      manager.isProviderEnabled(provider)
+    } catch (_: IllegalArgumentException) {
+      false
+    } catch (_: SecurityException) {
+      false
+    }
+  }
+
   private fun isValidCoord(location: Location): Boolean {
     return !location.latitude.isNaN() &&
       !location.longitude.isNaN() &&
+      location.latitude in -90.0..90.0 &&
+      location.longitude in -180.0..180.0 &&
       (location.latitude != 0.0 || location.longitude != 0.0)
   }
 }
