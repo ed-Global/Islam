@@ -101,6 +101,7 @@ import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.PrayerTimesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SurahReaderScreen
+import com.example.ui.screens.TahfeezScreen
 import com.example.ui.screens.TasbeehScreen
 import com.example.ui.screens.WhatsNewDialog
 import com.example.ui.theme.AzkariTheme
@@ -161,6 +162,7 @@ class MainActivity : ComponentActivity() {
       val dailyProgress by viewModel.dailyProgress.collectAsStateWithLifecycle()
       val afterPrayerProgress by viewModel.afterPrayerProgress.collectAsStateWithLifecycle()
       val tasbeehState by viewModel.tasbeehState.collectAsStateWithLifecycle()
+      val tahfeezState by viewModel.tahfeezState.collectAsStateWithLifecycle()
       val prayerSettings by viewModel.prayerSettings.collectAsStateWithLifecycle()
       val prayerSchedule by viewModel.prayerSchedule.collectAsStateWithLifecycle()
       val currentAfterPrayerCycle by viewModel.currentAfterPrayerCycle.collectAsStateWithLifecycle()
@@ -420,6 +422,7 @@ class MainActivity : ComponentActivity() {
           when (targetTab) {
             "PRAYER_TIMES" -> viewModel.openPrayerTimes()
             "TASBEEH" -> viewModel.openTasbeeh()
+            "TAHFEEZ" -> viewModel.openTahfeez()
             "ADHKAR" -> viewModel.selectTab(AppTab.ADHKAR)
             "MUSHAF" -> viewModel.selectTab(AppTab.MUSHAF)
             "SETTINGS" -> viewModel.selectTab(AppTab.SETTINGS)
@@ -727,6 +730,7 @@ class MainActivity : ComponentActivity() {
         } else if (activeSurahContent != null || isSurahLoading) {
           SurahReaderScreen(
             surahContent = activeSurahContent,
+            surahs = surahSummaries,
             isSurahLoading = isSurahLoading,
             tafsirMap = activeTafsirMap,
             activeTafsirSlug = activeTafsirSlug,
@@ -749,6 +753,7 @@ class MainActivity : ComponentActivity() {
               viewModel.updateMushafReadingPosition(surahId, surahNameAr, ayahId)
             },
             onClearPendingScroll = viewModel::clearPendingScrollToAyah,
+            onOpenSurah = { surahId -> viewModel.openSurah(surahId, null) },
             onOpenPage = viewModel::openPage,
             onBack = viewModel::closeSurah,
           )
@@ -776,6 +781,17 @@ class MainActivity : ComponentActivity() {
             onUpdateCustomText = viewModel::updateTasbeehCustomText,
             onSelectTarget = viewModel::selectTasbeehTarget,
             onResetSession = viewModel::resetTasbeehSession,
+            onBack = viewModel::closeHomeSubScreen,
+          )
+        } else if (currentTab == AppTab.HOME && homeSubScreen == HomeSubScreen.TAHFEEZ) {
+          TahfeezScreen(
+            tahfeezState = tahfeezState,
+            surahs = surahSummaries,
+            readingPosition = mushafReadingPosition,
+            onSavePlan = viewModel::saveTahfeezPlan,
+            onToggleDayCompleted = viewModel::toggleTahfeezDayCompleted,
+            onResetPlan = viewModel::resetTahfeezPlan,
+            onOpenPageInMushaf = viewModel::openPage,
             onBack = viewModel::closeHomeSubScreen,
           )
         } else {
@@ -821,12 +837,14 @@ class MainActivity : ComponentActivity() {
                 prayerSchedule = prayerSchedule,
                 prayerSettings = prayerSettings,
                 tasbeehState = tasbeehState,
+                tahfeezState = tahfeezState,
                 mushafReadingPosition = mushafReadingPosition,
                 settings = settings,
                 onOpenCategory = { catId -> viewModel.openCategory(catId) },
                 onOpenAllAdhkar = { viewModel.selectTab(AppTab.ADHKAR) },
                 onOpenPrayerTimes = viewModel::openPrayerTimes,
                 onOpenTasbeeh = viewModel::openTasbeeh,
+                onOpenTahfeez = viewModel::openTahfeez,
                 onOpenSurah = viewModel::openSurah,
                 onResumeReading = viewModel::openResumeReading,
                 onCheckDateRollover = viewModel::recalculatePrayerScheduleIfDateChanged,

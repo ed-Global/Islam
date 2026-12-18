@@ -38,6 +38,9 @@ import com.example.model.QuranVerse
 import com.example.model.SurahContent
 import com.example.model.SurahSummary
 import com.example.model.TafsirSources
+import com.example.model.TahfeezPersistedState
+import com.example.model.TahfeezPlanConfig
+import com.example.model.TahfeezPlanSummary
 import com.example.model.TasbeehState
 import com.example.model.ThemeMode
 import com.example.model.computeNextAyahRef
@@ -56,6 +59,7 @@ import com.example.util.AfterPrayerCycleHelper
 import com.example.util.FeedbackHelper
 import com.example.util.GpsFetchResult
 import com.example.util.LocationHelper
+import com.example.util.TahfeezPlanner
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -382,6 +386,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val _mushafBookmarks = MutableStateFlow<List<MushafBookmark>>(emptyList())
   val mushafBookmarks: StateFlow<List<MushafBookmark>> = _mushafBookmarks.asStateFlow()
 
+  private val _tahfeezState = MutableStateFlow(TahfeezPersistedState())
+  val tahfeezState: StateFlow<TahfeezPersistedState> = _tahfeezState.asStateFlow()
+
   private val _showWhatsNew = MutableStateFlow(false)
   val showWhatsNew: StateFlow<Boolean> = _showWhatsNew.asStateFlow()
 
@@ -486,12 +493,14 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch(Dispatchers.IO) {
       val initialReadingPos = mushafRepository.readingPositionFlow.first()
       val initialBookmarks = mushafRepository.bookmarksFlow.first()
+      val initialTahfeez = mushafRepository.tahfeezStateFlow.first()
       val surahs = mushafRepository.loadSurahSummaries()
       val headerAyah = mushafRepository.getSurahAyahText(33, 41).orEmpty()
       if (!hasDirtyReadingPosition) {
         _mushafReadingPosition.value = initialReadingPos
       }
       _mushafBookmarks.value = initialBookmarks
+      _tahfeezState.value = initialTahfeez
       _surahSummaries.value = surahs
       _dhikrHeaderAyahText.value = headerAyah
     }
@@ -895,8 +904,75 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     _homeSubScreen.value = HomeSubScreen.TASBEEH
   }
 
+  fun openTahfeez() {
+    selectTab(AppTab.HOME)
+    _homeSubScreen.value = HomeSubScreen.TAHFEEZ
+  }
+
   fun closeHomeSubScreen() {
     _homeSubScreen.value = HomeSubScreen.NONE
+  }
+
+  fun saveTahfeezPlan(config: TahfeezPlanConfig) {
+    val currentState = _tahfeezState.value
+    val fallbackReadingPage = _mushafReadingPosition.value?.pageNumber ?: 0
+    val resolvedStartPage = TahfeezPlanner.resolveStartPageForConfig(
+      config = config,
+      lastMemorizedPage = currentState.lastMemorizedPage,
+      fallbackReadingPage = fallbackReadingPage,
+      useFrozenOverrideIfSaved = false,
+    )
+    val frozenConfig = config.copy(
+      startPageOverride = resolvedStartPage,
+      breakWeekdays = TahfeezPlanner.sanitizeBreakWeekdays(config.breakWeekdays),
+      createdAtMillis = System.currentTimeMillis(),
+    )
+    val updated = currentState.copy(
+      hasSavedPlan = true,
+      config = frozenConfig,
+      completedDayIndices = emptySet(),
+    )
+    _tahfeezState.value = updated
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      mushafRepository.saveTahfeezState(updated)
+    }
+  }
+
+  fun toggleTahfeezDayCompleted(dayIndex: Int, planSummary: TahfeezPlanSummary) {
+    val currentState = _tahfeezState.value
+    if (!currentState.hasSavedPlan || dayIndex < 1) return
+    val updatedCompleted = if (dayIndex in currentState.completedDayIndices) {
+      currentState.completedDayIndices - dayIndex
+    } else {
+      currentState.completedDayIndices + dayIndex
+    }
+    val highestEndPage = TahfeezPlanner.computeHighestMemorizedEndPage(planSummary, updatedCompleted)
+    val updatedLastMemorized = if (updatedCompleted.isEmpty()) {
+      currentState.lastMemorizedPage
+    } else {
+      maxOf(currentState.lastMemorizedPage, highestEndPage)
+    }
+    val updated = currentState.copy(
+      completedDayIndices = updatedCompleted,
+      lastMemorizedPage = updatedLastMemorized,
+    )
+    _tahfeezState.value = updated
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      mushafRepository.saveTahfeezState(updated)
+    }
+  }
+
+  fun resetTahfeezPlan(clearLastMemorized: Boolean = false) {
+    val currentState = _tahfeezState.value
+    val updated = currentState.copy(
+      hasSavedPlan = false,
+      completedDayIndices = emptySet(),
+      lastMemorizedPage = if (clearLastMemorized) 0 else currentState.lastMemorizedPage,
+    )
+    _tahfeezState.value = updated
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      mushafRepository.saveTahfeezState(updated)
+    }
   }
 
   fun openResumeReading() {

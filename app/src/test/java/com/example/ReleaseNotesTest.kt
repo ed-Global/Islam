@@ -32,7 +32,11 @@ class ReleaseNotesTest {
   }
 
   @Test
-  fun whatsNewReleasesContainVersion220AndTriggerOncePerVersion() {
+  fun whatsNewReleasesContainVersion230AndTriggerOncePerVersion() {
+    val release230 = WhatsNewReleases.forVersion("2.3.0")
+    assertEquals("2.3.0", release230.versionName)
+    assertTrue(release230.features.size >= 2)
+
     val release220 = WhatsNewReleases.forVersion("2.2.0")
     assertEquals("2.2.0", release220.versionName)
     assertTrue(release220.features.size >= 3)
@@ -68,17 +72,17 @@ class ReleaseNotesTest {
     assertEquals("2.1.2", release.versionName)
     assertTrue(release.features.size >= 5)
 
-    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = null, currentVersion = "2.2.0"))
-    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.9", currentVersion = "2.2.0"))
-    assertFalse(shouldShowWhatsNewForVersion(lastSeenVersion = "2.2.0", currentVersion = "2.2.0"))
-    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.8", currentVersion = "2.2.0"))
+    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = null, currentVersion = "2.3.0"))
+    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.2.0", currentVersion = "2.3.0"))
+    assertFalse(shouldShowWhatsNewForVersion(lastSeenVersion = "2.3.0", currentVersion = "2.3.0"))
+    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.8", currentVersion = "2.3.0"))
   }
 
   @Test
   fun visualRedesignDefaultsRoutesAndGreetingMatchContract() {
     assertEquals(ThemeMode.DARK, AppSettings().themeMode)
 
-    val expectedTabs = setOf("HOME", "MUSHAF", "ADHKAR", "PRAYER_TIMES", "TASBEEH", "SETTINGS")
+    val expectedTabs = setOf("HOME", "MUSHAF", "ADHKAR", "PRAYER_TIMES", "TASBEEH", "TAHFEEZ", "SETTINGS")
     assertTrue(IntentSecurityHelper.ALLOWED_NOTIFICATION_TABS.containsAll(expectedTabs))
 
     assertEquals("صباح الخير" to true, greetingForHour(0))

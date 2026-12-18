@@ -20,6 +20,7 @@ object IntentSecurityHelper {
     "ADHKAR",
     "PRAYER_TIMES",
     "TASBEEH",
+    "TAHFEEZ",
     "SETTINGS",
   )
 

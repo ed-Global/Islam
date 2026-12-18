@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -41,7 +43,10 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -56,6 +61,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -92,6 +99,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -109,6 +117,8 @@ import com.example.ui.theme.AmiriQuranFontFamily
 import com.example.ui.theme.AzkarDimens
 import com.example.ui.theme.CairoFontFamily
 import com.example.ui.theme.LocalAzkarColors
+import com.example.viewmodel.normalizeArabicForSearch
+import java.util.Locale
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 private const val AYAH_TAG = "AYAH"
@@ -125,6 +135,7 @@ private data class PageVerseChunk(
 @Composable
 fun SurahReaderScreen(
   surahContent: SurahContent?,
+  surahs: List<SurahSummary>,
   isSurahLoading: Boolean,
   tafsirMap: Map<Int, String>,
   activeTafsirSlug: String,
@@ -141,18 +152,24 @@ fun SurahReaderScreen(
   onToggleBookmark: (QuranVerse) -> Unit,
   onUpdateReadingPosition: (surahId: Int, surahNameAr: String, ayahId: Int) -> Unit,
   onClearPendingScroll: () -> Unit,
+  onOpenSurah: (Int) -> Unit,
   onOpenPage: (Int) -> Unit,
   onBack: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  BackHandler(enabled = selectedAyahId == null, onBack = onBack)
+  var showJumpPageDialog by rememberSaveable { mutableStateOf(false) }
+  var showSurahPickerSheet by rememberSaveable { mutableStateOf(false) }
+
+  BackHandler(
+    enabled = selectedAyahId == null && !showSurahPickerSheet,
+    onBack = onBack,
+  )
 
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   val context = LocalContext.current
   @Suppress("DEPRECATION")
   val clipboardManager = LocalClipboardManager.current
   val listState = rememberLazyListState()
-  var showJumpPageDialog by rememberSaveable { mutableStateOf(false) }
 
   val totalVerses = surahContent?.verses?.size ?: 0
   var loadedVerseCount by remember(surahContent?.summary?.id) {
@@ -221,6 +238,25 @@ fun SurahReaderScreen(
         onOpenPage(page)
       },
     )
+  }
+
+  if (showSurahPickerSheet && surahs.isNotEmpty()) {
+    QuickSurahPickerBottomSheet(
+      surahs = surahs,
+      currentSurahId = surahContent?.summary?.id,
+      onDismiss = { showSurahPickerSheet = false },
+      onSelectSurah = { surahId ->
+        showSurahPickerSheet = false
+        onOpenSurah(surahId)
+      },
+    )
+  }
+
+  // Scroll to top when opening a new Surah without a specific target Ayah
+  LaunchedEffect(surahContent?.summary?.id) {
+    if (surahContent != null && pendingScrollToAyahId == null) {
+      listState.scrollToItem(0)
+    }
   }
 
   // Scroll to bookmarked/resumed ayah once loaded
@@ -314,20 +350,47 @@ fun SurahReaderScreen(
               )
             }
             Spacer(modifier = Modifier.width(4.dp))
-            Column(modifier = Modifier.weight(1f)) {
-              Text(
-                text = surahContent?.summary?.let { "سورة ${it.nameAr}" } ?: "جاري التحميل...",
-                fontFamily = AmiriFontFamily,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White,
-              )
-              if (surahContent != null) {
-                Text(
-                  text = "${surahContent.summary.type.labelAr} • ${toArabicIndicDigits(surahContent.summary.totalVerses)} آية • اضغط على آية للتفسير",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = Color.White.copy(alpha = 0.88f),
-                )
+            Surface(
+              onClick = { if (surahs.isNotEmpty()) showSurahPickerSheet = true },
+              enabled = surahs.isNotEmpty(),
+              shape = RoundedCornerShape(14.dp),
+              color = Color.Transparent,
+              modifier = Modifier
+                .weight(1f)
+                .testTag("reader_header_surah_picker"),
+            ) {
+              Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Text(
+                    text = surahContent?.summary?.let { "سورة ${it.nameAr}" } ?: "جاري التحميل...",
+                    fontFamily = AmiriFontFamily,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  if (surahs.isNotEmpty()) {
+                    Icon(
+                      imageVector = Icons.Rounded.ExpandMore,
+                      contentDescription = "تبديل السورة",
+                      tint = LocalAzkarColors.current.gold,
+                      modifier = Modifier.size(20.dp),
+                    )
+                  }
+                }
+                if (surahContent != null) {
+                  Text(
+                    text = "${surahContent.summary.type.labelAr} • ${toArabicIndicDigits(surahContent.summary.totalVerses)} آية • اضغط على آية للتفسير",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.88f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
               }
             }
             if (currentVisiblePage > 0) {
@@ -488,9 +551,23 @@ fun SurahReaderScreen(
             }
           }
 
+          val currentSurahId = surahContent.summary.id
           SurahReaderFooterBar(
+            surahId = currentSurahId,
             surahName = surahContent.summary.nameAr,
             currentPage = currentVisiblePage,
+            hasSurahList = surahs.isNotEmpty(),
+            onPrevSurah = {
+              if (currentSurahId > 1) {
+                onOpenSurah(currentSurahId - 1)
+              }
+            },
+            onNextSurah = {
+              if (currentSurahId < 114) {
+                onOpenSurah(currentSurahId + 1)
+              }
+            },
+            onOpenSurahPicker = { showSurahPickerSheet = true },
             onJumpPage = { showJumpPageDialog = true },
           )
         }
@@ -960,11 +1037,18 @@ private fun SurahInfoHeaderCard(
 
 @Composable
 private fun SurahReaderFooterBar(
+  surahId: Int,
   surahName: String,
   currentPage: Int,
+  hasSurahList: Boolean,
+  onPrevSurah: () -> Unit,
+  onNextSurah: () -> Unit,
+  onOpenSurahPicker: () -> Unit,
   onJumpPage: () -> Unit,
 ) {
   val extended = LocalAzkarColors.current
+  val canPrev = surahId > 1
+  val canNext = surahId < 114
   Surface(
     color = extended.navBarSurface,
     tonalElevation = 0.dp,
@@ -977,31 +1061,262 @@ private fun SurahReaderFooterBar(
       Row(
         modifier = Modifier
           .fillMaxWidth()
-          .padding(horizontal = 16.dp, vertical = 8.dp),
+          .padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(
-          text = surahName,
-          style = MaterialTheme.typography.labelLarge,
-          color = extended.mutedText,
-        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(4.dp),
+          modifier = Modifier.weight(1f),
+        ) {
+          IconButton(
+            onClick = onPrevSurah,
+            enabled = canPrev,
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("reader_prev_surah_button"),
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+              contentDescription = "السورة السابقة",
+              tint = if (canPrev) MaterialTheme.colorScheme.primary else extended.mutedText.copy(alpha = 0.4f),
+            )
+          }
+
+          Surface(
+            onClick = onOpenSurahPicker,
+            enabled = hasSurahList,
+            shape = RoundedCornerShape(12.dp),
+            color = extended.softPrimaryContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .weight(1f, fill = false)
+              .testTag("reader_bottom_surah_picker"),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+              Text(
+                text = surahName,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+              )
+              if (hasSurahList) {
+                Icon(
+                  imageVector = Icons.Rounded.ExpandMore,
+                  contentDescription = "اختيار سورة",
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(18.dp),
+                )
+              }
+            }
+          }
+
+          IconButton(
+            onClick = onNextSurah,
+            enabled = canNext,
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("reader_next_surah_button"),
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+              contentDescription = "السورة التالية",
+              tint = if (canNext) MaterialTheme.colorScheme.primary else extended.mutedText.copy(alpha = 0.4f),
+            )
+          }
+        }
 
         if (currentPage > 0) {
+          Spacer(modifier = Modifier.width(6.dp))
           Surface(
             onClick = onJumpPage,
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(12.dp),
             color = extended.goldContainer,
             border = BorderStroke(1.dp, extended.gold.copy(alpha = 0.35f)),
-            modifier = Modifier.testTag("reader_bottom_page_button"),
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("reader_bottom_page_button"),
           ) {
-            Text(
-              text = "${toArabicIndicDigits(currentPage)} / ٦٠٤",
-              style = MaterialTheme.typography.labelLarge,
-              color = extended.gold,
-              fontWeight = FontWeight.Bold,
-              modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-            )
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+              Text(
+                text = "${toArabicIndicDigits(currentPage)} / ٦٠٤",
+                style = MaterialTheme.typography.labelLarge,
+                color = extended.gold,
+                fontWeight = FontWeight.Bold,
+              )
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun QuickSurahPickerBottomSheet(
+  surahs: List<SurahSummary>,
+  currentSurahId: Int?,
+  onDismiss: () -> Unit,
+  onSelectSurah: (Int) -> Unit,
+) {
+  val extended = LocalAzkarColors.current
+  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  var query by rememberSaveable { mutableStateOf("") }
+
+  val filteredSurahs = remember(surahs, query) {
+    val q = normalizeArabicForSearch(query)
+    if (q.isEmpty()) {
+      surahs
+    } else {
+      surahs.filter { surah ->
+        normalizeArabicForSearch(surah.nameAr).contains(q) ||
+          surah.transliteration.lowercase(Locale.ROOT).contains(q) ||
+          surah.id.toString() == q ||
+          toArabicIndicDigits(surah.id) == q
+      }
+    }
+  }
+
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = sheetState,
+    containerColor = MaterialTheme.colorScheme.surface,
+    modifier = Modifier.testTag("reader_surah_picker_sheet"),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 18.dp)
+        .padding(bottom = 22.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Text(
+        text = "التنقل السريع بين السور",
+        style = MaterialTheme.typography.titleLarge,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+
+      OutlinedTextField(
+        value = query,
+        onValueChange = { query = it },
+        placeholder = { Text("ابحث باسم السورة أو رقمها...") },
+        leadingIcon = {
+          Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = "بحث",
+          )
+        },
+        trailingIcon = {
+          if (query.isNotEmpty()) {
+            IconButton(
+              onClick = { query = "" },
+              modifier = Modifier.size(48.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "مسح البحث",
+              )
+            }
+          }
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(16.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+          focusedBorderColor = MaterialTheme.colorScheme.primary,
+          unfocusedBorderColor = extended.cardBorder,
+        ),
+        modifier = Modifier
+          .fillMaxWidth()
+          .testTag("reader_surah_picker_search"),
+      )
+
+      LazyColumn(
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(max = 420.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        items(filteredSurahs, key = { it.id }) { surah ->
+          val isCurrent = surah.id == currentSurahId
+          Surface(
+            onClick = { onSelectSurah(surah.id) },
+            shape = RoundedCornerShape(16.dp),
+            color = if (isCurrent) extended.softPrimaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(
+              width = if (isCurrent) 1.5.dp else AzkarDimens.BorderWidth,
+              color = if (isCurrent) MaterialTheme.colorScheme.primary else extended.cardBorder,
+            ),
+            modifier = Modifier
+              .fillMaxWidth()
+              .heightIn(min = 56.dp)
+              .testTag("reader_surah_option_${surah.id}"),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f),
+              ) {
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = if (isCurrent) MaterialTheme.colorScheme.primary else extended.goldContainer,
+                  modifier = Modifier.size(36.dp),
+                ) {
+                  Box(contentAlignment = Alignment.Center) {
+                    Text(
+                      text = toArabicIndicDigits(surah.id),
+                      style = MaterialTheme.typography.labelLarge,
+                      fontWeight = FontWeight.Bold,
+                      color = if (isCurrent) MaterialTheme.colorScheme.onPrimary else extended.gold,
+                    )
+                  }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "سورة ${surah.nameAr}",
+                    fontFamily = AmiriFontFamily,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  Text(
+                    text = "${surah.type.labelAr} • ${toArabicIndicDigits(surah.totalVerses)} آية",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = extended.mutedText,
+                  )
+                }
+              }
+              if (surah.startPage > 0) {
+                Text(
+                  text = "ص ${toArabicIndicDigits(surah.startPage)}",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = extended.gold,
+                  fontWeight = FontWeight.SemiBold,
+                )
+              }
+            }
           }
         }
       }

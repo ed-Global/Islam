@@ -23,6 +23,20 @@ object WhatsNewReleases {
 
   val releases: List<WhatsNewRelease> = listOf(
     WhatsNewRelease(
+      versionName = "2.3.0",
+      headline = "تحفيظ القرآن والتنقل السريع بين السور",
+      features = listOf(
+        WhatsNewFeature(
+          title = "ميزة تحفيظ القرآن الكريم",
+          description = "أنشئ خطتك بالمدة (بالأشهر) أو بالورد اليومي (بالصفحات) مع ملخص فوري وجدول يومي وأيام راحة ومراجعة أسبوعية.",
+        ),
+        WhatsNewFeature(
+          title = "التنقل السريع بين السور",
+          description = "بدّل بين جميع السور الـ ١١٤ فورًا من داخل القارئ عبر الشريط السفلي أو نافذة البحث السريع عن السور.",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
       versionName = "2.2.0",
       headline = "تصميم جديد متكامل وهوية بصرية هادئة ومريحة للعين",
       features = listOf(

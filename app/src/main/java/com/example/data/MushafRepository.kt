@@ -12,7 +12,9 @@ import com.example.model.MushafReadingPosition
 import com.example.model.SurahContent
 import com.example.model.SurahSummary
 import com.example.model.TafsirSources
+import com.example.model.TahfeezPersistedState
 import com.example.security.BackupIntegrityHelper
+import com.example.util.TahfeezPlanner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -34,6 +36,7 @@ class MushafRepository(private val context: Context) {
     val LAST_PAGE_NUMBER = intPreferencesKey("mushaf_last_page_number")
     val LAST_UPDATED_AT = longPreferencesKey("mushaf_last_updated_at")
     val BOOKMARKS_JSON = stringPreferencesKey("mushaf_bookmarks_json")
+    val TAHFEEZ_PLAN_JSON = stringPreferencesKey("tahfeez_plan_json")
   }
 
   private val cacheMutex = Mutex()
@@ -143,6 +146,18 @@ class MushafRepository(private val context: Context) {
     context.mushafDataStore.data.map { prefs ->
       parseBookmarks(prefs[Keys.BOOKMARKS_JSON] ?: "[]")
     }.distinctUntilChanged()
+
+  val tahfeezStateFlow: Flow<TahfeezPersistedState> =
+    context.mushafDataStore.data.map { prefs ->
+      TahfeezPlanner.decodePersistedState(prefs[Keys.TAHFEEZ_PLAN_JSON])
+    }.distinctUntilChanged()
+
+  suspend fun saveTahfeezState(state: TahfeezPersistedState) {
+    val encoded = TahfeezPlanner.encodePersistedState(state)
+    context.mushafDataStore.edit { prefs ->
+      prefs[Keys.TAHFEEZ_PLAN_JSON] = encoded
+    }
+  }
 
   suspend fun saveReadingPosition(position: MushafReadingPosition) {
     val safeSurahId = position.surahId.coerceIn(1, 114)

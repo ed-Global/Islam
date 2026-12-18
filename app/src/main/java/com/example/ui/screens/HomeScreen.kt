@@ -82,7 +82,9 @@ import com.example.model.PrayerId
 import com.example.model.PrayerSchedule
 import com.example.model.PrayerSettings
 import com.example.model.PrayerTimeEntry
+import com.example.model.TahfeezPersistedState
 import com.example.model.TasbeehState
+import com.example.model.toArabicIndicDigits
 import com.example.ui.components.ArabesqueHeaderBackground
 import com.example.ui.components.SecurityIntegrityBanner
 import com.example.ui.components.categoryIcon
@@ -116,12 +118,14 @@ fun HomeScreen(
   prayerSchedule: PrayerSchedule,
   prayerSettings: PrayerSettings,
   tasbeehState: TasbeehState,
+  tahfeezState: TahfeezPersistedState,
   mushafReadingPosition: MushafReadingPosition?,
   settings: AppSettings,
   onOpenCategory: (String) -> Unit,
   onOpenAllAdhkar: () -> Unit,
   onOpenPrayerTimes: () -> Unit,
   onOpenTasbeeh: () -> Unit,
+  onOpenTahfeez: () -> Unit,
   onOpenSurah: (Int, Int?) -> Unit,
   onResumeReading: () -> Unit,
   onCheckDateRollover: () -> Unit,
@@ -443,6 +447,12 @@ fun HomeScreen(
         val resumeSubtitle = mushafReadingPosition?.let { pos ->
           pos.surahNameAr
         } ?: "الفاتحة"
+        val tahfeezSubtitle = if (tahfeezState.hasSavedPlan) {
+          val doneCount = tahfeezState.completedDayIndices.size
+          if (doneCount > 0) "أُنجز ${toArabicIndicDigits(doneCount)} يوم" else "خطة نشطة"
+        } else {
+          "جدول الحفظ"
+        }
 
         Column(
           modifier = Modifier
@@ -465,15 +475,31 @@ fun HomeScreen(
                 .testTag("quick_access_tasbeeh"),
             )
             QuickAccessTile(
+              title = "تحفيظ القرآن",
+              subtitle = tahfeezSubtitle,
+              icon = Icons.Rounded.BookmarkAdded,
+              accentColor = MaterialTheme.colorScheme.primary,
+              onClick = onOpenTahfeez,
+              modifier = Modifier
+                .weight(1f)
+                .testTag("quick_access_tahfeez"),
+            )
+            QuickAccessTile(
               title = "سورة الكهف",
               subtitle = "١١٠ آية",
               icon = Icons.AutoMirrored.Rounded.MenuBook,
-              accentColor = MaterialTheme.colorScheme.primary,
+              accentColor = LocalAzkarColors.current.gold,
               onClick = { onOpenSurah(HomeQuickAccessSurahs.SURAH_AL_KAHF_ID, null) },
               modifier = Modifier
                 .weight(1f)
                 .testTag("quick_access_kahf"),
             )
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
             QuickAccessTile(
               title = "سورة الملك",
               subtitle = "٣٠ آية",
@@ -484,12 +510,6 @@ fun HomeScreen(
                 .weight(1f)
                 .testTag("quick_access_mulk"),
             )
-          }
-
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
             QuickAccessTile(
               title = "سورة البقرة",
               subtitle = "٢٨٦ آية",
