@@ -9,11 +9,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
+import android.view.KeyEvent
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
@@ -59,6 +61,41 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
           override fun onSeekTo(pos: Long) {
             QuranAudioControllerHolder.activeController?.seekTo(pos)
           }
+
+          override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+            val keyEvent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+              mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+            } else {
+              @Suppress("DEPRECATION")
+              mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+            }
+            if (keyEvent == null || keyEvent.action != KeyEvent.ACTION_DOWN) {
+              return super.onMediaButtonEvent(mediaButtonIntent)
+            }
+            val controller = QuranAudioControllerHolder.activeController
+              ?: return super.onMediaButtonEvent(mediaButtonIntent)
+            val command = QuranAudioLogic.resolveMediaButtonCommand(keyEvent.keyCode)
+              ?: return super.onMediaButtonEvent(mediaButtonIntent)
+            when (command) {
+              QuranAudioLogic.MediaButtonCommand.PLAY -> controller.resumePlayback()
+              QuranAudioLogic.MediaButtonCommand.PAUSE -> controller.pausePlayback()
+              QuranAudioLogic.MediaButtonCommand.PLAY_PAUSE -> {
+                if (controller.uiState.value.isPlaying) {
+                  controller.pausePlayback()
+                } else {
+                  controller.resumePlayback()
+                }
+              }
+              QuranAudioLogic.MediaButtonCommand.NEXT -> controller.playNextSurah(manual = true)
+              QuranAudioLogic.MediaButtonCommand.PREVIOUS -> controller.playPreviousSurah()
+              QuranAudioLogic.MediaButtonCommand.STOP -> {
+                controller.persistLastListenNow()
+                controller.stopPlayback()
+                stopServiceGracefully()
+              }
+            }
+            return true
+          }
         },
       )
       isActive = true
@@ -84,6 +121,7 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
       ACTION_PREV -> controller.playPreviousSurah()
       ACTION_NEXT -> controller.playNextSurah(manual = true)
       ACTION_STOP -> {
+        controller.persistLastListenNow()
         controller.stopPlayback()
         stopServiceGracefully()
         return START_NOT_STICKY
@@ -101,6 +139,19 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
   }
 
   override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    val controller = QuranAudioControllerHolder.activeController
+    if (controller != null) {
+      controller.persistLastListenNow()
+      if (!controller.uiState.value.isPlaying && !controller.uiState.value.isBuffering) {
+        stopServiceGracefully()
+      }
+    } else {
+      stopServiceGracefully()
+    }
+    super.onTaskRemoved(rootIntent)
+  }
 
   override fun onPlaybackStateChanged(state: AudioPlayerUiState) {
     if (state.activeSurahId == null) {
@@ -249,28 +300,28 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
       .setStyle(mediaStyle)
       .addAction(
         Notification.Action.Builder(
-          android.R.drawable.ic_media_previous,
+          Icon.createWithResource(this, android.R.drawable.ic_media_previous),
           "السورة السابقة",
           prevPending,
         ).build(),
       )
       .addAction(
         Notification.Action.Builder(
-          playPauseIcon,
+          Icon.createWithResource(this, playPauseIcon),
           playPauseLabel,
           playPausePending,
         ).build(),
       )
       .addAction(
         Notification.Action.Builder(
-          android.R.drawable.ic_media_next,
+          Icon.createWithResource(this, android.R.drawable.ic_media_next),
           "السورة التالية",
           nextPending,
         ).build(),
       )
       .addAction(
         Notification.Action.Builder(
-          android.R.drawable.ic_menu_close_clear_cancel,
+          Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
           "إيقاف",
           stopPending,
         ).build(),
@@ -320,7 +371,10 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
   }
 
   override fun onDestroy() {
-    QuranAudioControllerHolder.activeController?.attachServiceBridge(null)
+    QuranAudioControllerHolder.activeController?.let { controller ->
+      controller.persistLastListenNow()
+      controller.attachServiceBridge(null)
+    }
     mediaSession?.let {
       runCatching { it.isActive = false }
       runCatching { it.release() }

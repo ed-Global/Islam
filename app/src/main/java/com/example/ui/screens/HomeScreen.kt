@@ -130,6 +130,8 @@ fun HomeScreen(
   onResumeReading: () -> Unit,
   onCheckDateRollover: () -> Unit,
   integrityWarning: String? = null,
+  initialScroll: com.example.viewmodel.ListScrollPosition = com.example.viewmodel.ListScrollPosition(),
+  onSaveScroll: (Int, Int) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   var resumeTick by remember { mutableIntStateOf(0) }
@@ -206,7 +208,17 @@ fun HomeScreen(
     completedByCategory.values.sum()
   }
 
-  val listState = rememberLazyListState()
+  val listState = rememberLazyListState(
+    initialFirstVisibleItemIndex = initialScroll.firstVisibleItemIndex,
+    initialFirstVisibleItemScrollOffset = initialScroll.firstVisibleItemScrollOffset,
+  )
+  LaunchedEffect(listState, categories.isNotEmpty()) {
+    if (categories.isEmpty()) return@LaunchedEffect
+    androidx.compose.runtime.snapshotFlow {
+      listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+    }
+      .collect { (index, offset) -> onSaveScroll(index, offset) }
+  }
 
   BoxWithConstraints(
     modifier = modifier.fillMaxSize(),

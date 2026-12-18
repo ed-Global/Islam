@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -39,6 +40,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +48,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,9 +77,11 @@ import com.example.util.AFTER_PRAYER_CATEGORY_ID
 import com.example.util.AfterPrayerCycle
 import com.example.util.AfterPrayerCycleHelper
 import com.example.util.ArabicDateFormatter
+import com.example.viewmodel.ListScrollPosition
 import com.example.viewmodel.SearchableDhikr
 import com.example.viewmodel.normalizeArabicForSearch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -90,6 +95,10 @@ fun AdhkarScreen(
   onOpenCategory: (String) -> Unit,
   onOpenDhikr: (String, Int) -> Unit,
   integrityWarning: String? = null,
+  initialScroll: ListScrollPosition = ListScrollPosition(),
+  initialSearchQuery: String = "",
+  onSaveScroll: (Int, Int) -> Unit = { _, _ -> },
+  onSaveSearchQuery: (String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var resumeTick by remember { mutableIntStateOf(0) }
@@ -102,7 +111,12 @@ fun AdhkarScreen(
   }
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-  var searchQuery by rememberSaveable { mutableStateOf("") }
+  val listState = rememberLazyListState(
+    initialFirstVisibleItemIndex = initialScroll.firstVisibleItemIndex,
+    initialFirstVisibleItemScrollOffset = initialScroll.firstVisibleItemScrollOffset,
+  )
+
+  var searchQuery by rememberSaveable { mutableStateOf(initialSearchQuery) }
   val normalizedQuery = remember(searchQuery) { normalizeArabicForSearch(searchQuery) }
   val searchResults by produceState(
     initialValue = emptyList<SearchableDhikr>(),
@@ -153,7 +167,16 @@ fun AdhkarScreen(
       if (maxWidth >= 680.dp) searchResults.chunked(2) else emptyList()
     }
 
+    val canSaveScroll = categories.isNotEmpty() && (normalizedQuery.isEmpty() || searchResults.isNotEmpty())
+    LaunchedEffect(listState, canSaveScroll) {
+      if (!canSaveScroll) return@LaunchedEffect
+      snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+        .distinctUntilChanged()
+        .collect { (index, offset) -> onSaveScroll(index, offset) }
+    }
+
     LazyColumn(
+      state = listState,
       modifier = Modifier
         .fillMaxSize()
         .widthIn(max = contentMaxWidth),
@@ -217,7 +240,10 @@ fun AdhkarScreen(
         Spacer(modifier = Modifier.height(16.dp))
         OutlinedTextField(
           value = searchQuery,
-          onValueChange = { searchQuery = it },
+          onValueChange = {
+            searchQuery = it
+            onSaveSearchQuery(it)
+          },
           modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = AzkarDimens.ScreenHorizontal)
@@ -243,7 +269,10 @@ fun AdhkarScreen(
           trailingIcon = {
             if (searchQuery.isNotEmpty()) {
               IconButton(
-                onClick = { searchQuery = "" },
+                onClick = {
+                  searchQuery = ""
+                  onSaveSearchQuery("")
+                },
                 modifier = Modifier.testTag("adhkar_search_clear"),
               ) {
                 Icon(

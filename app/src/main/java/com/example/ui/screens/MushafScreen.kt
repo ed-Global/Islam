@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -56,12 +57,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -87,8 +90,10 @@ import com.example.ui.theme.AmiriQuranFontFamily
 import com.example.ui.theme.AzkarDimens
 import com.example.ui.theme.LocalAzkarColors
 import com.example.util.QuranAudioJsonParser
+import com.example.viewmodel.ListScrollPosition
 import com.example.viewmodel.normalizeArabicForSearch
 import java.util.Locale
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 fun MushafScreen(
@@ -108,13 +113,39 @@ fun MushafScreen(
   onResumeAudio: () -> Unit = {},
   onStopAudio: () -> Unit = {},
   onOpenListenScreen: () -> Unit = {},
+  initialSelectedSubTab: Int = 0,
+  initialSearchQuery: String = "",
+  initialSurahsScroll: ListScrollPosition = ListScrollPosition(),
+  initialBookmarksScroll: ListScrollPosition = ListScrollPosition(),
+  initialDownloadsScroll: ListScrollPosition = ListScrollPosition(),
+  pendingScrollToSurahId: Int? = null,
+  onSaveSubTab: (Int) -> Unit = {},
+  onSaveSearchQuery: (String) -> Unit = {},
+  onSaveSurahsScroll: (Int, Int) -> Unit = { _, _ -> },
+  onSaveBookmarksScroll: (Int, Int) -> Unit = { _, _ -> },
+  onSaveDownloadsScroll: (Int, Int) -> Unit = { _, _ -> },
+  onConsumePendingScrollToSurah: () -> Unit = {},
+  onOpenSurahFromList: (surahId: Int) -> Unit = { onOpenSurah(it, null) },
   modifier: Modifier = Modifier,
 ) {
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-  var selectedSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Surahs, 1 = Bookmarks, 2 = Downloads
-  var searchQuery by rememberSaveable { mutableStateOf("") }
+  var selectedSubTab by rememberSaveable { mutableIntStateOf(initialSelectedSubTab) } // 0 = Surahs, 1 = Bookmarks, 2 = Downloads
+  var searchQuery by rememberSaveable { mutableStateOf(initialSearchQuery) }
   var showJumpPageDialog by rememberSaveable { mutableStateOf(false) }
   var confirmClearAllDownloads by rememberSaveable { mutableStateOf(false) }
+
+  val surahsListState = rememberLazyListState(
+    initialFirstVisibleItemIndex = initialSurahsScroll.firstVisibleItemIndex,
+    initialFirstVisibleItemScrollOffset = initialSurahsScroll.firstVisibleItemScrollOffset,
+  )
+  val bookmarksListState = rememberLazyListState(
+    initialFirstVisibleItemIndex = initialBookmarksScroll.firstVisibleItemIndex,
+    initialFirstVisibleItemScrollOffset = initialBookmarksScroll.firstVisibleItemScrollOffset,
+  )
+  val downloadsListState = rememberLazyListState(
+    initialFirstVisibleItemIndex = initialDownloadsScroll.firstVisibleItemIndex,
+    initialFirstVisibleItemScrollOffset = initialDownloadsScroll.firstVisibleItemScrollOffset,
+  )
 
   if (showJumpPageDialog) {
     JumpToPageDialog(
@@ -165,11 +196,75 @@ fun MushafScreen(
     }
   }
 
+  val activeAudioSurahId = audioUiState.activeSurahId
+  val hasActiveAudioBar = activeAudioSurahId != null && (
+    audioUiState.isPlaying || audioUiState.isBuffering || audioUiState.currentPositionMs > 0L
+  )
+
+  val activeListState = when (selectedSubTab) {
+    0 -> surahsListState
+    1 -> bookmarksListState
+    else -> downloadsListState
+  }
+
+  LaunchedEffect(surahsListState, surahs.isNotEmpty(), selectedSubTab) {
+    if (surahs.isEmpty() || selectedSubTab != 0) return@LaunchedEffect
+    snapshotFlow { surahsListState.firstVisibleItemIndex to surahsListState.firstVisibleItemScrollOffset }
+      .distinctUntilChanged()
+      .collect { (index, offset) -> onSaveSurahsScroll(index, offset) }
+  }
+  LaunchedEffect(bookmarksListState, bookmarks.isNotEmpty(), selectedSubTab) {
+    if (bookmarks.isEmpty() || selectedSubTab != 1) return@LaunchedEffect
+    snapshotFlow { bookmarksListState.firstVisibleItemIndex to bookmarksListState.firstVisibleItemScrollOffset }
+      .distinctUntilChanged()
+      .collect { (index, offset) -> onSaveBookmarksScroll(index, offset) }
+  }
+  LaunchedEffect(downloadsListState, downloadedAudios.isNotEmpty(), selectedSubTab) {
+    if (downloadedAudios.isEmpty() || selectedSubTab != 2) return@LaunchedEffect
+    snapshotFlow { downloadsListState.firstVisibleItemIndex to downloadsListState.firstVisibleItemScrollOffset }
+      .distinctUntilChanged()
+      .collect { (index, offset) -> onSaveDownloadsScroll(index, offset) }
+  }
+
+  // Exception: when returning from SurahReader after changing surah via Prev/Next,
+  // scroll the surah list to the surah the reader ended on.
+  LaunchedEffect(pendingScrollToSurahId, surahs, filteredSurahs, selectedSubTab) {
+    val targetId = pendingScrollToSurahId ?: return@LaunchedEffect
+    if (surahs.isEmpty()) return@LaunchedEffect
+    if (selectedSubTab != 0) {
+      selectedSubTab = 0
+      onSaveSubTab(0)
+      return@LaunchedEffect
+    }
+    val idxInFiltered = filteredSurahs.indexOfFirst { it.id == targetId }
+    if (idxInFiltered < 0) {
+      val existsInAll = surahs.any { it.id == targetId }
+      if (existsInAll && searchQuery.isNotEmpty()) {
+        searchQuery = ""
+        onSaveSearchQuery("")
+        return@LaunchedEffect
+      }
+      onConsumePendingScrollToSurah()
+      return@LaunchedEffect
+    }
+    val prefixItems = 1 +
+      (if (!integrityWarning.isNullOrBlank()) 1 else 0) +
+      1 +
+      (if (hasActiveAudioBar) 1 else 0) +
+      (if (readingPosition != null) 1 else 0) +
+      1
+    val targetListIndex = prefixItems + idxInFiltered
+    surahsListState.scrollToItem(targetListIndex, 0)
+    onSaveSurahsScroll(targetListIndex, 0)
+    onConsumePendingScrollToSurah()
+  }
+
   BoxWithConstraints(
     modifier = modifier.fillMaxSize(),
     contentAlignment = Alignment.TopCenter,
   ) {
     LazyColumn(
+      state = activeListState,
       modifier = Modifier
         .fillMaxSize()
         .widthIn(max = 760.dp),
@@ -253,7 +348,10 @@ fun MushafScreen(
         ) {
           FilterChip(
             selected = selectedSubTab == 0,
-            onClick = { selectedSubTab = 0 },
+            onClick = {
+              selectedSubTab = 0
+              onSaveSubTab(0)
+            },
             label = {
               Text(
                 text = if (surahs.isNotEmpty()) {
@@ -278,7 +376,10 @@ fun MushafScreen(
 
           FilterChip(
             selected = selectedSubTab == 1,
-            onClick = { selectedSubTab = 1 },
+            onClick = {
+              selectedSubTab = 1
+              onSaveSubTab(1)
+            },
             label = {
               Text(
                 text = if (bookmarks.isEmpty()) "العلامات"
@@ -300,7 +401,10 @@ fun MushafScreen(
 
           FilterChip(
             selected = selectedSubTab == 2,
-            onClick = { selectedSubTab = 2 },
+            onClick = {
+              selectedSubTab = 2
+              onSaveSubTab(2)
+            },
             label = {
               Text(
                 text = if (downloadedAudios.isEmpty()) "التنزيلات"
@@ -471,7 +575,10 @@ fun MushafScreen(
           ) {
             OutlinedTextField(
               value = searchQuery,
-              onValueChange = { searchQuery = it },
+              onValueChange = {
+                searchQuery = it
+                onSaveSearchQuery(it)
+              },
               placeholder = { Text("ابحث عن اسم السورة أو رقمها...") },
               leadingIcon = {
                 Icon(Icons.Rounded.Search, contentDescription = null)
@@ -479,7 +586,10 @@ fun MushafScreen(
               trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
                   IconButton(
-                    onClick = { searchQuery = "" },
+                    onClick = {
+                      searchQuery = ""
+                      onSaveSearchQuery("")
+                    },
                     modifier = Modifier.size(48.dp),
                   ) {
                     Icon(Icons.Rounded.Close, contentDescription = "مسح البحث")
@@ -574,7 +684,7 @@ fun MushafScreen(
           ) { surah ->
             SurahRowCard(
               surah = surah,
-              onClick = { onOpenSurah(surah.id, null) },
+              onClick = { onOpenSurahFromList(surah.id) },
               modifier = Modifier.padding(horizontal = 16.dp),
             )
           }

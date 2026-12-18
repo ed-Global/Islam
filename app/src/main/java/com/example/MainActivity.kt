@@ -187,6 +187,7 @@ class MainActivity : ComponentActivity() {
       val isTafsirLoading by viewModel.isTafsirLoading.collectAsStateWithLifecycle()
       val selectedAyahId by viewModel.selectedAyahId.collectAsStateWithLifecycle()
       val pendingScrollToAyahId by viewModel.pendingScrollToAyahId.collectAsStateWithLifecycle()
+      val pendingMushafScrollToSurahId by viewModel.pendingMushafScrollToSurahId.collectAsStateWithLifecycle()
       val mushafReadingPosition by viewModel.mushafReadingPosition.collectAsStateWithLifecycle()
       val mushafBookmarks by viewModel.mushafBookmarks.collectAsStateWithLifecycle()
       val showWhatsNew by viewModel.showWhatsNew.collectAsStateWithLifecycle()
@@ -758,8 +759,8 @@ class MainActivity : ComponentActivity() {
               viewModel.updateMushafReadingPosition(surahId, surahNameAr, ayahId)
             },
             onClearPendingScroll = viewModel::clearPendingScrollToAyah,
-            onOpenSurah = { surahId -> viewModel.openSurah(surahId, null) },
-            onOpenPage = viewModel::openPage,
+            onOpenSurah = { surahId -> viewModel.openSurah(surahId, null, fromReaderNavigation = true) },
+            onOpenPage = { page -> viewModel.openPage(page, fromReaderNavigation = true) },
             onBack = viewModel::closeSurah,
             audioUiState = audioUiState,
             downloadedAudios = downloadedAudios,
@@ -815,6 +816,14 @@ class MainActivity : ComponentActivity() {
             onRetryLastPlayback = viewModel::retryLastAudioPlayback,
             onClearMessages = viewModel::clearAudioErrorAndNotice,
             onBack = viewModel::closeQuranListen,
+            initialScroll = viewModel.getListScroll(com.example.viewmodel.ListUiStateMemory.KEY_QURAN_LISTEN),
+            initialSearchQuery = viewModel.getListFilter(com.example.viewmodel.ListUiStateMemory.KEY_QURAN_LISTEN).searchQuery,
+            onSaveScroll = { idx, off ->
+              viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_QURAN_LISTEN, idx, off)
+            },
+            onSaveSearchQuery = { q ->
+              viewModel.saveListSearch(com.example.viewmodel.ListUiStateMemory.KEY_QURAN_LISTEN, q)
+            },
           )
         } else if (currentTab == AppTab.HOME && homeSubScreen == HomeSubScreen.PRAYER_TIMES) {
           PrayerTimesScreen(
@@ -829,6 +838,10 @@ class MainActivity : ComponentActivity() {
             onRequestLocationPermission = { requestGpsWithPermission(false) },
             onCheckDateRollover = viewModel::recalculatePrayerScheduleIfDateChanged,
             onBack = viewModel::closeHomeSubScreen,
+            initialScroll = viewModel.getListScroll(com.example.viewmodel.ListUiStateMemory.KEY_PRAYER_TIMES),
+            onSaveScroll = { idx, off ->
+              viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_PRAYER_TIMES, idx, off)
+            },
           )
         } else if (currentTab == AppTab.HOME && homeSubScreen == HomeSubScreen.TASBEEH) {
           TasbeehScreen(
@@ -852,6 +865,14 @@ class MainActivity : ComponentActivity() {
             onResetPlan = viewModel::resetTahfeezPlan,
             onOpenPageInMushaf = viewModel::openPage,
             onBack = viewModel::closeHomeSubScreen,
+            initialPlanScroll = viewModel.getListScroll(com.example.viewmodel.ListUiStateMemory.KEY_TAHFEEZ_PLAN),
+            initialScheduleScroll = viewModel.getListScroll(com.example.viewmodel.ListUiStateMemory.KEY_TAHFEEZ_SCHEDULE),
+            onSavePlanScroll = { idx, off ->
+              viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_TAHFEEZ_PLAN, idx, off)
+            },
+            onSaveScheduleScroll = { idx, off ->
+              viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_TAHFEEZ_SCHEDULE, idx, off)
+            },
           )
         } else {
           BackHandler(enabled = currentTab != AppTab.HOME) {
@@ -908,28 +929,60 @@ class MainActivity : ComponentActivity() {
                 onResumeReading = viewModel::openResumeReading,
                 onCheckDateRollover = viewModel::recalculatePrayerScheduleIfDateChanged,
                 integrityWarning = integrityWarning,
+                initialScroll = viewModel.getListScroll(com.example.viewmodel.ListUiStateMemory.KEY_HOME_MAIN),
+                onSaveScroll = { idx, off ->
+                  viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_HOME_MAIN, idx, off)
+                },
                 modifier = modifier,
               )
 
-              AppTab.MUSHAF -> MushafScreen(
-                surahs = surahSummaries,
-                readingPosition = mushafReadingPosition,
-                bookmarks = mushafBookmarks,
-                onOpenSurah = viewModel::openSurah,
-                onOpenPage = viewModel::openPage,
-                onRemoveBookmark = viewModel::removeMushafBookmark,
-                integrityWarning = integrityWarning,
-                audioUiState = audioUiState,
-                downloadedAudios = downloadedAudios,
-                onPlayDownloadedAudio = viewModel::playDownloadedSurahAudio,
-                onDeleteDownloadedAudio = viewModel::deleteDownloadedSurahAudio,
-                onClearAllDownloads = viewModel::clearAllDownloadedSurahAudio,
-                onPauseAudio = viewModel::pauseAudioPlayback,
-                onResumeAudio = viewModel::resumeAudioPlayback,
-                onStopAudio = viewModel::stopAudioPlayback,
-                onOpenListenScreen = viewModel::openQuranListen,
-                modifier = modifier,
-              )
+              AppTab.MUSHAF -> {
+                val mushafFilter = viewModel.getListFilter(com.example.viewmodel.ListUiStateMemory.KEY_MUSHAF_FILTER)
+                MushafScreen(
+                  surahs = surahSummaries,
+                  readingPosition = mushafReadingPosition,
+                  bookmarks = mushafBookmarks,
+                  onOpenSurah = viewModel::openSurah,
+                  onOpenPage = viewModel::openPage,
+                  onRemoveBookmark = viewModel::removeMushafBookmark,
+                  integrityWarning = integrityWarning,
+                  audioUiState = audioUiState,
+                  downloadedAudios = downloadedAudios,
+                  onPlayDownloadedAudio = viewModel::playDownloadedSurahAudio,
+                  onDeleteDownloadedAudio = viewModel::deleteDownloadedSurahAudio,
+                  onClearAllDownloads = viewModel::clearAllDownloadedSurahAudio,
+                  onPauseAudio = viewModel::pauseAudioPlayback,
+                  onResumeAudio = viewModel::resumeAudioPlayback,
+                  onStopAudio = viewModel::stopAudioPlayback,
+                  onOpenListenScreen = viewModel::openQuranListen,
+                  initialSelectedSubTab = mushafFilter.selectedSubTab,
+                  initialSearchQuery = mushafFilter.searchQuery,
+                  initialSurahsScroll = viewModel.getListScroll(com.example.viewmodel.ListUiStateMemory.KEY_MUSHAF_SURAHS),
+                  initialBookmarksScroll = viewModel.getListScroll(com.example.viewmodel.ListUiStateMemory.KEY_MUSHAF_BOOKMARKS),
+                  initialDownloadsScroll = viewModel.getListScroll(com.example.viewmodel.ListUiStateMemory.KEY_MUSHAF_DOWNLOADS),
+                  pendingScrollToSurahId = pendingMushafScrollToSurahId,
+                  onSaveSubTab = { tab ->
+                    viewModel.saveListSubTab(com.example.viewmodel.ListUiStateMemory.KEY_MUSHAF_FILTER, tab)
+                  },
+                  onSaveSearchQuery = { q ->
+                    viewModel.saveListSearch(com.example.viewmodel.ListUiStateMemory.KEY_MUSHAF_FILTER, q)
+                  },
+                  onSaveSurahsScroll = { idx, off ->
+                    viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_MUSHAF_SURAHS, idx, off)
+                  },
+                  onSaveBookmarksScroll = { idx, off ->
+                    viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_MUSHAF_BOOKMARKS, idx, off)
+                  },
+                  onSaveDownloadsScroll = { idx, off ->
+                    viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_MUSHAF_DOWNLOADS, idx, off)
+                  },
+                  onConsumePendingScrollToSurah = viewModel::consumePendingMushafScrollToSurah,
+                  onOpenSurahFromList = { surahId ->
+                    viewModel.openSurah(surahId, null, fromSurahList = true)
+                  },
+                  modifier = modifier,
+                )
+              }
 
               AppTab.ADHKAR -> AdhkarScreen(
                 categories = categories,
@@ -941,6 +994,14 @@ class MainActivity : ComponentActivity() {
                 onOpenCategory = { catId -> viewModel.openCategory(catId) },
                 onOpenDhikr = viewModel::openCategoryAtItem,
                 integrityWarning = integrityWarning,
+                initialScroll = viewModel.getListScroll(com.example.viewmodel.ListUiStateMemory.KEY_ADHKAR_MAIN),
+                initialSearchQuery = viewModel.getListFilter(com.example.viewmodel.ListUiStateMemory.KEY_ADHKAR_MAIN).searchQuery,
+                onSaveScroll = { idx, off ->
+                  viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_ADHKAR_MAIN, idx, off)
+                },
+                onSaveSearchQuery = { q ->
+                  viewModel.saveListSearch(com.example.viewmodel.ListUiStateMemory.KEY_ADHKAR_MAIN, q)
+                },
                 modifier = modifier,
               )
 
@@ -976,6 +1037,10 @@ class MainActivity : ComponentActivity() {
                   onExportBackupJson = viewModel::exportBackupJson,
                   onImportBackupJson = viewModel::importBackupJson,
                   integrityWarning = integrityWarning,
+                  initialScroll = viewModel.getListScroll(com.example.viewmodel.ListUiStateMemory.KEY_SETTINGS_MAIN),
+                  onSaveScroll = { idx, off ->
+                    viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_SETTINGS_MAIN, idx, off)
+                  },
                   modifier = modifier,
                 )
 
@@ -1002,12 +1067,20 @@ class MainActivity : ComponentActivity() {
                     viewModel.clearExactAlarmFeedback()
                     settingsSubScreen = SettingsSubScreen.MAIN
                   },
+                  initialScroll = viewModel.getListScroll(com.example.viewmodel.ListUiStateMemory.KEY_SETTINGS_NOTIFICATIONS),
+                  onSaveScroll = { idx, off ->
+                    viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_SETTINGS_NOTIFICATIONS, idx, off)
+                  },
                   modifier = modifier,
                 )
 
                 SettingsSubScreen.BATTERY_GUIDE -> BatteryGuideScreen(
                   isBatteryUnrestricted = isBatteryUnrestricted,
                   onBack = { settingsSubScreen = SettingsSubScreen.NOTIFICATIONS },
+                  initialScroll = viewModel.getListScroll(com.example.viewmodel.ListUiStateMemory.KEY_SETTINGS_BATTERY_GUIDE),
+                  onSaveScroll = { idx, off ->
+                    viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_SETTINGS_BATTERY_GUIDE, idx, off)
+                  },
                   modifier = modifier,
                 )
               }

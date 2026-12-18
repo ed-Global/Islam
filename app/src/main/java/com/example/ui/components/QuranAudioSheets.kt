@@ -26,7 +26,7 @@ import androidx.compose.material.icons.rounded.BookmarkRemove
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Repeat
@@ -159,7 +159,7 @@ fun AyahActionsBottomSheet(
       HorizontalDivider(color = extended.cardBorder.copy(alpha = 0.7f))
 
       AyahActionRow(
-        icon = Icons.Rounded.MenuBook,
+        icon = Icons.AutoMirrored.Rounded.MenuBook,
         title = "التفسير",
         subtitle = "عرض تفسير الآية الميسر",
         accentColor = primary,

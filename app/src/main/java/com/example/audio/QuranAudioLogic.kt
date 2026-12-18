@@ -162,6 +162,46 @@ object QuranAudioLogic {
   }
 
   /**
+   * Decides whether [AdhkarViewModel.onCleared] should release the audio controller.
+   * When audio is actively playing, buffering, or paused in a foreground session,
+   * keep the controller alive so background playback survives Activity.finish() / Back exit.
+   */
+  fun shouldReleaseControllerOnViewModelClear(
+    keepAliveInBackground: Boolean,
+  ): Boolean = !keepAliveInBackground
+
+  /**
+   * Decides whether the last listen position should be persisted when the service stops.
+   */
+  fun shouldSavePositionOnServiceStop(
+    surahId: Int?,
+    surahNameAr: String,
+    positionMs: Long,
+  ): Boolean = surahId != null && surahId in 1..114 && surahNameAr.isNotBlank() && positionMs >= 0L
+
+  /**
+   * Maps Android KeyEvent media key codes (Bluetooth/wired headsets) to logical playback actions.
+   */
+  enum class MediaButtonCommand {
+    PLAY,
+    PAUSE,
+    PLAY_PAUSE,
+    NEXT,
+    PREVIOUS,
+    STOP,
+  }
+
+  fun resolveMediaButtonCommand(keyCode: Int): MediaButtonCommand? = when (keyCode) {
+    126 -> MediaButtonCommand.PLAY         // KeyEvent.KEYCODE_MEDIA_PLAY
+    127 -> MediaButtonCommand.PAUSE        // KeyEvent.KEYCODE_MEDIA_PAUSE
+    85, 79 -> MediaButtonCommand.PLAY_PAUSE // KEYCODE_MEDIA_PLAY_PAUSE, KEYCODE_HEADSETHOOK
+    87 -> MediaButtonCommand.NEXT          // KeyEvent.KEYCODE_MEDIA_NEXT
+    88 -> MediaButtonCommand.PREVIOUS      // KeyEvent.KEYCODE_MEDIA_PREVIOUS
+    86 -> MediaButtonCommand.STOP          // KeyEvent.KEYCODE_MEDIA_STOP
+    else -> null
+  }
+
+  /**
    * Validates a last-listen snapshot before saving or restoring.
    */
   fun isValidLastListenSnapshot(snapshot: LastListenSnapshot?): Boolean {

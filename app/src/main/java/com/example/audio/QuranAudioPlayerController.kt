@@ -35,6 +35,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -55,8 +57,34 @@ interface QuranPlaybackServiceBridge {
  * active [QuranAudioPlayerController] instance for lock-screen & notification controls.
  */
 object QuranAudioControllerHolder {
+  private val lock = Any()
+  private var processScope: CoroutineScope? = null
+
   @Volatile
   var activeController: QuranAudioPlayerController? = null
+
+  fun getOrCreate(
+    application: Application,
+    surahSummariesProvider: () -> List<SurahSummary>,
+  ): QuranAudioPlayerController {
+    synchronized(lock) {
+      val existing = activeController
+      if (existing != null) {
+        existing.updateSurahSummariesProvider(surahSummariesProvider)
+        return existing
+      }
+      val scope = processScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also {
+        processScope = it
+      }
+      return QuranAudioPlayerController(
+        application = application,
+        scope = scope,
+        surahSummariesProvider = surahSummariesProvider,
+      ).also {
+        activeController = it
+      }
+    }
+  }
 }
 
 private sealed class RetryablePlayRequest {
@@ -79,8 +107,32 @@ private sealed class RetryablePlayRequest {
 class QuranAudioPlayerController(
   private val application: Application,
   private val scope: CoroutineScope,
-  private val surahSummariesProvider: () -> List<SurahSummary>,
+  @Volatile private var surahSummariesProvider: () -> List<SurahSummary>,
 ) {
+  fun updateSurahSummariesProvider(provider: () -> List<SurahSummary>) {
+    val previous = surahSummariesProvider
+    surahSummariesProvider = {
+      val latest = provider()
+      if (latest.isNotEmpty()) latest else previous()
+    }
+  }
+
+  fun shouldKeepAliveInBackground(): Boolean {
+    val state = _uiState.value
+    return QuranAudioLogic.shouldKeepServiceAlive(
+      isPlaying = state.isPlaying,
+      isBuffering = state.isBuffering,
+      hasPreparedSession = isPlayerPrepared && state.activeSurahId != null,
+      sleepTimerExpired = currentSessionSleepExpired,
+      stoppedByUser = currentSessionStopByUser,
+      playlistFinished = currentSessionPlaylistFinished,
+    )
+  }
+
+  fun persistLastListenNow() {
+    maybePersistLastListenSnapshot(force = true)
+  }
+
   private val repository = QuranAudioRepository(application)
   private val audioManager = application.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
@@ -1982,9 +2034,18 @@ class QuranAudioPlayerController(
       ayahId = state.activeAyahId,
       updatedAtMillis = now,
     )
+    if (
+      !QuranAudioLogic.shouldSavePositionOnServiceStop(
+        surahId = surahId,
+        surahNameAr = surahName,
+        positionMs = (overridePositionMs ?: state.currentPositionMs).coerceAtLeast(0L),
+      )
+    ) {
+      return
+    }
     if (!QuranAudioLogic.isValidLastListenSnapshot(snapshot)) return
     _uiState.value = state.copy(lastListenSnapshot = snapshot)
-    scope.launch(Dispatchers.IO) {
+    scope.launch(Dispatchers.IO + NonCancellable) {
       repository.saveLastListenSnapshot(snapshot)
     }
   }

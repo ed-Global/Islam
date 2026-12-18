@@ -289,9 +289,8 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val _surahSummaries = MutableStateFlow<List<SurahSummary>>(emptyList())
   val surahSummaries: StateFlow<List<SurahSummary>> = _surahSummaries.asStateFlow()
 
-  private val audioController = QuranAudioPlayerController(
+  private val audioController = com.example.audio.QuranAudioControllerHolder.getOrCreate(
     application = application,
-    scope = viewModelScope,
     surahSummariesProvider = { _surahSummaries.value },
   )
   val audioUiState: StateFlow<AudioPlayerUiState> = audioController.uiState
@@ -400,6 +399,11 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   private val _pendingScrollToAyahId = MutableStateFlow<Int?>(null)
   val pendingScrollToAyahId: StateFlow<Int?> = _pendingScrollToAyahId.asStateFlow()
+
+  val listUiMemory = ListUiStateMemory()
+
+  private val _pendingMushafScrollToSurahId = MutableStateFlow<Int?>(null)
+  val pendingMushafScrollToSurahId: StateFlow<Int?> = _pendingMushafScrollToSurahId.asStateFlow()
 
   private val _mushafReadingPosition = MutableStateFlow<MushafReadingPosition?>(null)
   val mushafReadingPosition: StateFlow<MushafReadingPosition?> = _mushafReadingPosition.asStateFlow()
@@ -643,7 +647,13 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   override fun onCleared() {
     super.onCleared()
-    audioController.release()
+    if (
+      com.example.audio.QuranAudioLogic.shouldReleaseControllerOnViewModelClear(
+        keepAliveInBackground = audioController.shouldKeepAliveInBackground(),
+      )
+    ) {
+      audioController.release()
+    }
     feedback.release()
   }
 
@@ -1109,6 +1119,27 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
+  // In-memory list scroll/filter preservation (NOT persisted to disk/DataStore)
+  fun getListScroll(key: String): ListScrollPosition = listUiMemory.getScroll(key)
+
+  fun saveListScroll(key: String, firstVisibleItemIndex: Int, firstVisibleItemScrollOffset: Int) {
+    listUiMemory.saveScroll(key, firstVisibleItemIndex, firstVisibleItemScrollOffset)
+  }
+
+  fun getListFilter(key: String): ListFilterState = listUiMemory.getFilter(key)
+
+  fun saveListSearch(key: String, query: String) {
+    listUiMemory.saveSearchQuery(key, query)
+  }
+
+  fun saveListSubTab(key: String, tabIndex: Int) {
+    listUiMemory.saveSelectedSubTab(key, tabIndex)
+  }
+
+  fun consumePendingMushafScrollToSurah() {
+    _pendingMushafScrollToSurahId.value = null
+  }
+
   fun openResumeReading() {
     val pos = _mushafReadingPosition.value
     if (pos != null) {
@@ -1119,7 +1150,18 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   // Mushaf actions
-  fun openSurah(surahId: Int, initialAyahId: Int? = null) {
+  fun openSurah(
+    surahId: Int,
+    initialAyahId: Int? = null,
+    fromSurahList: Boolean = false,
+    fromReaderNavigation: Boolean = false,
+  ) {
+    when {
+      fromSurahList -> listUiMemory.recordOpenedSurahFromList(surahId)
+      fromReaderNavigation -> listUiMemory.recordReaderSurahChanged(surahId)
+      else -> listUiMemory.clearSurahListOrigin()
+    }
+
     val existing = _activeSurahContent.value
     if (existing != null && existing.summary.id == surahId && !_isSurahLoading.value) {
       val targetAyah = (initialAyahId ?: 1).coerceIn(1, existing.summary.totalVerses)
@@ -1172,18 +1214,27 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     }
   }
 
-  fun openPage(pageNumber: Int) {
+  fun openPage(pageNumber: Int, fromReaderNavigation: Boolean = false) {
     val clamped = pageNumber.coerceIn(1, 604)
     openPageJob?.cancel()
     openPageJob = viewModelScope.launch {
       val target = mushafRepository.findPageTarget(clamped)
       if (target != null) {
-        openSurah(target.surahId, target.ayahId)
+        openSurah(
+          surahId = target.surahId,
+          initialAyahId = target.ayahId,
+          fromSurahList = false,
+          fromReaderNavigation = fromReaderNavigation,
+        )
       }
     }
   }
 
   fun closeSurah() {
+    val pendingTarget = listUiMemory.consumePendingMushafTargetSurahId()
+    if (pendingTarget != null) {
+      _pendingMushafScrollToSurahId.value = pendingTarget
+    }
     openPageJob?.cancel()
     openSurahJob?.cancel()
     tafsirLoadJob?.cancel()

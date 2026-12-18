@@ -87,12 +87,25 @@ fun NotificationsScreen(
   onRequestNotificationPermission: () -> Unit,
   onOpenBatteryGuide: () -> Unit,
   onBack: () -> Unit,
+  initialScroll: com.example.viewmodel.ListScrollPosition = com.example.viewmodel.ListScrollPosition(),
+  onSaveScroll: (Int, Int) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   BackHandler(onBack = onBack)
 
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   var testFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+
+  val listState = androidx.compose.foundation.lazy.rememberLazyListState(
+    initialFirstVisibleItemIndex = initialScroll.firstVisibleItemIndex,
+    initialFirstVisibleItemScrollOffset = initialScroll.firstVisibleItemScrollOffset,
+  )
+  LaunchedEffect(listState) {
+    androidx.compose.runtime.snapshotFlow {
+      listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+    }
+      .collect { (index, offset) -> onSaveScroll(index, offset) }
+  }
 
   LaunchedEffect(hasNotificationPermission) {
     if (hasNotificationPermission && testFeedback?.second == true) {
@@ -105,6 +118,7 @@ fun NotificationsScreen(
     contentAlignment = Alignment.TopCenter,
   ) {
     LazyColumn(
+      state = listState,
       modifier = Modifier
         .fillMaxSize()
         .widthIn(max = 720.dp),

@@ -149,6 +149,8 @@ fun SettingsScreen(
   onExportBackupJson: ((Result<String>) -> Unit) -> Unit,
   onImportBackupJson: (String, (Result<Unit>) -> Unit) -> Unit,
   integrityWarning: String? = null,
+  initialScroll: com.example.viewmodel.ListScrollPosition = com.example.viewmodel.ListScrollPosition(),
+  onSaveScroll: (Int, Int) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -319,7 +321,16 @@ fun SettingsScreen(
     )
   }
 
-  val listState = rememberLazyListState()
+  val listState = rememberLazyListState(
+    initialFirstVisibleItemIndex = initialScroll.firstVisibleItemIndex,
+    initialFirstVisibleItemScrollOffset = initialScroll.firstVisibleItemScrollOffset,
+  )
+  androidx.compose.runtime.LaunchedEffect(listState) {
+    androidx.compose.runtime.snapshotFlow {
+      listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+    }
+      .collect { (index, offset) -> onSaveScroll(index, offset) }
+  }
 
   BoxWithConstraints(
     modifier = modifier.fillMaxSize(),

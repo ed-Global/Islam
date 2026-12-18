@@ -128,6 +128,8 @@ fun PrayerTimesScreen(
   onRequestLocationPermission: () -> Unit,
   onCheckDateRollover: () -> Unit,
   onBack: (() -> Unit)? = null,
+  initialScroll: com.example.viewmodel.ListScrollPosition = com.example.viewmodel.ListScrollPosition(),
+  onSaveScroll: (Int, Int) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   if (onBack != null) {
@@ -201,7 +203,17 @@ fun PrayerTimesScreen(
     )
   }
 
-  val listState = rememberLazyListState()
+  val listState = rememberLazyListState(
+    initialFirstVisibleItemIndex = initialScroll.firstVisibleItemIndex,
+    initialFirstVisibleItemScrollOffset = initialScroll.firstVisibleItemScrollOffset,
+  )
+  LaunchedEffect(listState, schedule.entries.isNotEmpty()) {
+    if (schedule.entries.isEmpty()) return@LaunchedEffect
+    androidx.compose.runtime.snapshotFlow {
+      listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+    }
+      .collect { (index, offset) -> onSaveScroll(index, offset) }
+  }
 
   BoxWithConstraints(
     modifier = modifier

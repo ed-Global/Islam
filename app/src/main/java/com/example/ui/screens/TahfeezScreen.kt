@@ -126,6 +126,10 @@ fun TahfeezScreen(
   onResetPlan: (clearLastMemorized: Boolean) -> Unit,
   onOpenPageInMushaf: (Int) -> Unit,
   onBack: () -> Unit,
+  initialPlanScroll: com.example.viewmodel.ListScrollPosition = com.example.viewmodel.ListScrollPosition(),
+  initialScheduleScroll: com.example.viewmodel.ListScrollPosition = com.example.viewmodel.ListScrollPosition(),
+  onSavePlanScroll: (Int, Int) -> Unit = { _, _ -> },
+  onSaveScheduleScroll: (Int, Int) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   var isEditMode by rememberSaveable { mutableStateOf(false) }
@@ -532,6 +536,8 @@ fun TahfeezScreen(
               scheduleFilter = TahfeezScheduleFilter.ALL
             },
             onCancelEdit = { isEditMode = false },
+            initialScroll = initialPlanScroll,
+            onSaveScroll = onSavePlanScroll,
             modifier = Modifier
               .fillMaxWidth()
               .weight(1f),
@@ -552,6 +558,8 @@ fun TahfeezScreen(
               isEditMode = true
             },
             onRequestReset = { showResetConfirmDialog = true },
+            initialScroll = initialScheduleScroll,
+            onSaveScroll = onSaveScheduleScroll,
             modifier = Modifier
               .fillMaxWidth()
               .weight(1f),
@@ -591,6 +599,8 @@ private fun TahfeezSetupContent(
   onApplyBreakPreset: (Set<Int>, TahfeezBreakMode) -> Unit,
   onSave: () -> Unit,
   onCancelEdit: () -> Unit,
+  initialScroll: com.example.viewmodel.ListScrollPosition = com.example.viewmodel.ListScrollPosition(),
+  onSaveScroll: (Int, Int) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   val extended = LocalAzkarColors.current
@@ -600,7 +610,19 @@ private fun TahfeezSetupContent(
   val monthsValid = TahfeezPlanner.parsePositiveIntInput(draftMonthsText, 1, TahfeezPlanner.MAX_MONTHS) != null
   val dailyValid = TahfeezPlanner.parsePositiveIntInput(draftDailyPagesText, 1, QuranJuzData.DEFAULT_TOTAL_PAGES) != null
 
+  val planListState = androidx.compose.foundation.lazy.rememberLazyListState(
+    initialFirstVisibleItemIndex = initialScroll.firstVisibleItemIndex,
+    initialFirstVisibleItemScrollOffset = initialScroll.firstVisibleItemScrollOffset,
+  )
+  LaunchedEffect(planListState) {
+    androidx.compose.runtime.snapshotFlow {
+      planListState.firstVisibleItemIndex to planListState.firstVisibleItemScrollOffset
+    }
+      .collect { (index, offset) -> onSaveScroll(index, offset) }
+  }
+
   LazyColumn(
+    state = planListState,
     modifier = modifier.navigationBarsPadding(),
     contentPadding = PaddingValues(horizontal = AzkarDimens.ScreenHorizontal, vertical = 16.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1217,6 +1239,8 @@ private fun TahfeezTrackingContent(
   onOpenPageInMushaf: (Int) -> Unit,
   onEditPlan: () -> Unit,
   onRequestReset: () -> Unit,
+  initialScroll: com.example.viewmodel.ListScrollPosition = com.example.viewmodel.ListScrollPosition(),
+  onSaveScroll: (Int, Int) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   val extended = LocalAzkarColors.current
@@ -1255,7 +1279,20 @@ private fun TahfeezTrackingContent(
     }
   }
 
+  val scheduleListState = androidx.compose.foundation.lazy.rememberLazyListState(
+    initialFirstVisibleItemIndex = initialScroll.firstVisibleItemIndex,
+    initialFirstVisibleItemScrollOffset = initialScroll.firstVisibleItemScrollOffset,
+  )
+  LaunchedEffect(scheduleListState, summary.days.isNotEmpty()) {
+    if (summary.days.isEmpty()) return@LaunchedEffect
+    androidx.compose.runtime.snapshotFlow {
+      scheduleListState.firstVisibleItemIndex to scheduleListState.firstVisibleItemScrollOffset
+    }
+      .collect { (index, offset) -> onSaveScroll(index, offset) }
+  }
+
   LazyColumn(
+    state = scheduleListState,
     modifier = modifier.navigationBarsPadding(),
     contentPadding = PaddingValues(horizontal = AzkarDimens.ScreenHorizontal, vertical = 16.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),

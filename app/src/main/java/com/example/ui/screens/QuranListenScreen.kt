@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -65,11 +66,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -92,8 +95,10 @@ import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.AzkarDimens
 import com.example.ui.theme.LocalAzkarColors
 import com.example.util.QuranAudioJsonParser
+import com.example.viewmodel.ListScrollPosition
 import com.example.viewmodel.normalizeArabicForSearch
 import java.util.Locale
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -121,12 +126,21 @@ fun QuranListenScreen(
   onRetryLastPlayback: () -> Unit,
   onClearMessages: () -> Unit,
   onBack: () -> Unit,
+  initialScroll: ListScrollPosition = ListScrollPosition(),
+  initialSearchQuery: String = "",
+  onSaveScroll: (Int, Int) -> Unit = { _, _ -> },
+  onSaveSearchQuery: (String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
-  var searchQuery by rememberSaveable { mutableStateOf("") }
+  var searchQuery by rememberSaveable { mutableStateOf(initialSearchQuery) }
   var showReciterPicker by rememberSaveable { mutableStateOf(false) }
   var showSleepTimerSheet by rememberSaveable { mutableStateOf(false) }
   var showSpeedRow by rememberSaveable { mutableStateOf(false) }
+
+  val listState = rememberLazyListState(
+    initialFirstVisibleItemIndex = initialScroll.firstVisibleItemIndex,
+    initialFirstVisibleItemScrollOffset = initialScroll.firstVisibleItemScrollOffset,
+  )
 
   BackHandler(
     enabled = !showReciterPicker && !showSleepTimerSheet,
@@ -188,7 +202,15 @@ fun QuranListenScreen(
         .fillMaxWidth(),
       contentAlignment = Alignment.TopCenter,
     ) {
+      LaunchedEffect(listState, surahs.isNotEmpty()) {
+        if (surahs.isEmpty()) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+          .distinctUntilChanged()
+          .collect { (index, offset) -> onSaveScroll(index, offset) }
+      }
+
       LazyColumn(
+        state = listState,
         modifier = Modifier
           .fillMaxSize()
           .widthIn(max = 760.dp),
@@ -379,13 +401,19 @@ fun QuranListenScreen(
         item(key = "listen_search_field") {
           OutlinedTextField(
             value = searchQuery,
-            onValueChange = { searchQuery = it },
+            onValueChange = {
+              searchQuery = it
+              onSaveSearchQuery(it)
+            },
             placeholder = { Text("ابحث باسم السورة أو رقمها...") },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             trailingIcon = if (searchQuery.isNotBlank()) {
               {
                 IconButton(
-                  onClick = { searchQuery = "" },
+                  onClick = {
+                    searchQuery = ""
+                    onSaveSearchQuery("")
+                  },
                   modifier = Modifier.size(48.dp),
                 ) {
                   Icon(Icons.Rounded.Close, contentDescription = "مسح البحث")
