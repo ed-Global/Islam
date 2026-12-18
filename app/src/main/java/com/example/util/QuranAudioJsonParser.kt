@@ -12,15 +12,121 @@ import java.util.Locale
 object QuranAudioJsonParser {
 
   private val ALLOWED_EXACT_OR_SUFFIX_HOSTS = listOf(
+    "quran.com",
+    "qurancdn.com",
+    "quran.foundation",
+    "quranicaudio.com",
     "mp3quran.net",
     "alquran.cloud",
     "islamic.network",
     "everyayah.com",
-    "quranicaudio.com",
   )
+
+  private const val QURAN_FOUNDATION_VERSES_BASE = "https://verses.quran.foundation/"
 
   private val IPV4_REGEX = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
   private val BITRATE_KEY_REGEX = Regex("^\\d{2,3}$")
+  private val ARABIC_DIACRITICS_REGEX = Regex("[\\u0610-\\u061A\\u064B-\\u065F\\u0670\\u06D6-\\u06ED\\u0640]")
+  private val NON_WORD_REGEX = Regex("[^\\p{L}\\p{N}]+")
+
+  /**
+   * Verified Islamic Network Surah-audio editions used ONLY as a safety allowlist
+   * when the live CDN `by-surah/info.json` metadata cannot be fetched.
+   */
+  private val VERIFIED_ALQURAN_SURAH_EDITIONS: Map<String, List<Int>> = mapOf(
+    "ar.alafasy" to listOf(128, 64),
+    "ar.abdulbasitmurattal" to listOf(192, 64),
+    "ar.abdulsamad" to listOf(64),
+    "ar.abdurrahmaansudais" to listOf(192, 64),
+    "ar.saoodshuraym" to listOf(64),
+    "ar.mahermuaiqly" to listOf(128),
+    "ar.husary" to listOf(128, 64),
+    "ar.husarymujawwad" to listOf(128, 64),
+    "ar.minshawi" to listOf(128),
+    "ar.minshawimujawwad" to listOf(64),
+    "ar.ahmedajamy" to listOf(128, 64),
+    "ar.shaatree" to listOf(128, 64),
+    "ar.hudhaify" to listOf(128, 64),
+    "ar.muhammadayyoub" to listOf(128),
+    "ar.muhammadjibreel" to listOf(128),
+    "ar.hanirifai" to listOf(192, 64),
+    "ar.abdullahbasfar" to listOf(192, 64, 32),
+    "ar.ibrahimakhbar" to listOf(32),
+    "ar.aymanswoaid" to listOf(64),
+    "ar.parhizgar" to listOf(48),
+  )
+
+  data class QuranComAyahRecitationInfo(
+    val id: Int,
+    val arabicName: String,
+    val englishName: String,
+    val style: String,
+    val canonicalKey: String,
+    val styleBucket: String,
+  )
+
+  private data class FamousReciterProfile(
+    val canonicalKey: String,
+    val rank: Int,
+    val badgeAr: String,
+    val matchTokens: List<String>,
+  )
+
+  private val FAMOUS_RECITERS: List<FamousReciterProfile> = listOf(
+    FamousReciterProfile("afasy", 1, "الأكثر شهرة", listOf("مشاري العفاسي", "مشاري راشد", "العفاسي", "mishari", "mishary", "afasy", "alafasy")),
+    FamousReciterProfile("yasser_dosari", 2, "الأكثر شهرة", listOf("ياسر الدوسري", "yasser al dosari", "yasser dosari", "yasser_ad_dussary")),
+    FamousReciterProfile("maher_muaiqly", 3, "الأكثر شهرة", listOf("ماهر المعيقلي", "المعيقلي", "maher al muaiqly", "maher al mueaqly", "muaiqly", "mueaqly")),
+    FamousReciterProfile("abdulbasit", 4, "كبار القراء", listOf("عبد الباسط", "عبدالباسط", "abdul basit", "abdulbasit", "abdulsamad", "abdul samad")),
+    FamousReciterProfile("husary", 5, "كبار القراء", listOf("الحصري", "husary", "hussary", "hosari")),
+    FamousReciterProfile("minshawi", 6, "كبار القراء", listOf("المنشاوي", "minshawi", "minshawy", "menshawi")),
+    FamousReciterProfile("sudais", 7, "الأكثر شهرة", listOf("السديس", "sudais", "sudays")),
+    FamousReciterProfile("shuraim", 8, "الأكثر شهرة", listOf("الشريم", "shuraim", "shuraym")),
+    FamousReciterProfile("saad_ghamdi", 9, "الأكثر شهرة", listOf("سعد الغامدي", "saad al ghamdi", "saad ghamdi", "saad_al_ghamadi")),
+    FamousReciterProfile("ahmed_ajamy", 10, "الأكثر شهرة", listOf("احمد العجمي", "احمد بن علي العجمي", "ahmed al ajmi", "ahmed ajamy", "ajamy")),
+    FamousReciterProfile("nasser_qatami", 11, "الأكثر شهرة", listOf("ناصر القطامي", "nasser al qatami", "nasser qatami")),
+    FamousReciterProfile("islam_sobhi", 12, "جيل جديد", listOf("اسلام صبحي", "islam sobhi")),
+    FamousReciterProfile("hazza_balushi", 13, "جيل جديد", listOf("هزاع البلوشي", "hazza al balushi", "hazza balushi", "hazza")),
+    FamousReciterProfile("luhaidan", 14, "الأكثر شهرة", listOf("محمد اللحيدان", "muhammad al luhaidan", "luhaidan", "luhaydan")),
+    FamousReciterProfile("fares_abbad", 15, "الأكثر شهرة", listOf("فارس عباد", "fares abbad", "faris abbad")),
+    FamousReciterProfile("idris_abkar", 16, "جيل جديد", listOf("ادريس ابكر", "idris abkar")),
+    FamousReciterProfile("raad_kurdi", 17, "جيل جديد", listOf("رعد الكردي", "رعد محمد الكردي", "raad al kurdi", "raad kurdi")),
+    FamousReciterProfile("khalid_jalil", 18, "جيل جديد", listOf("خالد الجليل", "khalid al jalil", "khalid jalil", "khalid jaleel")),
+    FamousReciterProfile("bandar_baleela", 19, "الأكثر شهرة", listOf("بندر بليله", "بندر بليلة", "bandar baleela", "baleela", "balila")),
+    FamousReciterProfile("juhany", 20, "الأكثر شهرة", listOf("عبد الله الجهني", "عبدالله الجهني", "عواد الجهني", "abdullah al juhany", "awad al juhany", "juhany")),
+    FamousReciterProfile("shatri", 21, "الأكثر شهرة", listOf("ابو بكر الشاطري", "الشاطري", "shatri", "shaatree", "ash shatree")),
+    FamousReciterProfile("ali_jaber", 22, "كبار القراء", listOf("علي جابر", "ali jaber", "ali jabir")),
+    FamousReciterProfile("muhammad_ayyub", 23, "كبار القراء", listOf("محمد ايوب", "muhammad ayyub", "muhammad ayyoub")),
+    FamousReciterProfile("mustafa_ismail", 24, "كبار القراء", listOf("مصطفي اسماعيل", "مصطفى إسماعيل", "mustafa ismail")),
+    FamousReciterProfile("hudhaify", 25, "كبار القراء", listOf("الحذيفي", "hudhaify", "hudhayfi", "huthaify")),
+    FamousReciterProfile("muhammad_rifat", 26, "كبار القراء", listOf("محمد رفعت", "muhammad rifat", "rifat", "refat")),
+    FamousReciterProfile("abdullah_kamel", 27, "جيل جديد", listOf("عبد الله كامل", "عبدالله كامل", "abdullah kamel")),
+    FamousReciterProfile("badr_turki", 28, "جيل جديد", listOf("بدر التركي", "badr al turki", "badr turki")),
+    FamousReciterProfile("sherif_mostafa", 29, "جيل جديد", listOf("شريف مصطفي", "شريف مصطفى", "sherif mostafa", "sharif mustafa")),
+    FamousReciterProfile("abdulrahman_mossad", 30, "جيل جديد", listOf("عبد الرحمن مسعد", "عبدالرحمن مسعد", "abdulrahman mossad", "abdul rahman musaad")),
+    FamousReciterProfile("omar_hisham", 31, "جيل جديد", listOf("عمر هشام", "omar hisham")),
+    FamousReciterProfile("wadee_yamani", 32, "جيل جديد", listOf("وديع اليمني", "wadee al yamani", "wadee yamani")),
+    FamousReciterProfile("salah_bukhatir", 33, "الأكثر شهرة", listOf("صلاح بو خاطر", "صلاح بوخاطر", "bukhatir", "bu khatir")),
+    FamousReciterProfile("muhammad_jibreel", 34, "كبار القراء", listOf("محمد جبريل", "muhammad jibreel", "muhammad jibril")),
+    FamousReciterProfile("khalid_qahtani", 35, "الأكثر شهرة", listOf("خالد القحطاني", "khalid al qahtani", "khalid qahtani")),
+    FamousReciterProfile("arkani", 36, "الأكثر شهرة", listOf("عبد الولي الاركاني", "عبدالولي الاركاني", "arkani")),
+    FamousReciterProfile("basfar", 37, "كبار القراء", listOf("عبد الله بصفر", "عبدالله بصفر", "basfar")),
+    FamousReciterProfile("hani_rifai", 38, "الأكثر شهرة", listOf("هاني الرفاعي", "hani ar rifai", "hani rifai")),
+    FamousReciterProfile("tawfiq_sayegh", 39, "الأكثر شهرة", listOf("توفيق الصايغ", "tawfiq as sayegh", "sayegh")),
+    FamousReciterProfile("yahya_hawwa", 40, "جيل جديد", listOf("يحيي حوي", "يحيى حوى", "yahya hawwa")),
+    FamousReciterProfile("banna", 41, "كبار القراء", listOf("محمود علي البنا", "mahmoud ali al banna", "al banna")),
+    FamousReciterProfile("tablawi", 42, "كبار القراء", listOf("الطبلاوي", "tablawi", "tablawy")),
+    FamousReciterProfile("salah_budair", 43, "الأكثر شهرة", listOf("صلاح البدير", "salah budair", "salah al budair")),
+    FamousReciterProfile("ahmad_nufais", 44, "جيل جديد", listOf("احمد النفيس", "ahmad al nufais", "ahmad nufais")),
+    FamousReciterProfile("haitham_dokhin", 45, "جيل جديد", listOf("هيثم الدخين", "haitham al dokhin", "haitham dokhin", "dukhein")),
+    FamousReciterProfile("mansour_salimi", 46, "جيل جديد", listOf("منصور السالمي", "mansour al salimi", "mansour salimi")),
+    FamousReciterProfile("hassan_saleh", 47, "جيل جديد", listOf("حسن صالح", "hassan saleh")),
+    FamousReciterProfile("abdulmohsen_qasim", 48, "الأكثر شهرة", listOf("عبد المحسن القاسم", "عبدالمحسن القاسم", "abdul mohsen al qasim")),
+    FamousReciterProfile("abdullah_matroud", 49, "الأكثر شهرة", listOf("عبد الله المطرود", "عبدالله المطرود", "abdullah matroud")),
+    FamousReciterProfile("khalifa_tunaiji", 50, "الأكثر شهرة", listOf("خليفه الطنيجي", "خليفة الطنيجي", "khalifa al tunaiji", "tunaiji")),
+    FamousReciterProfile("sahl_yassin", 51, "", listOf("سهل ياسين", "sahl yassin")),
+    FamousReciterProfile("zaki_daghistani", 52, "كبار القراء", listOf("زكي داغستاني", "zaki daghistani")),
+    FamousReciterProfile("abdullah_khayat", 53, "كبار القراء", listOf("عبد الله خياط", "عبدالله خياط", "abdullah khayat")),
+  )
 
   fun isAllowedAudioUrl(rawUrl: String): Boolean {
     val trimmed = rawUrl.trim()
@@ -40,12 +146,197 @@ object QuranAudioJsonParser {
   fun normalizeHttpsAudioUrl(rawUrl: String): String? {
     val trimmed = rawUrl.trim()
     if (trimmed.isEmpty()) return null
-    val upgraded = if (trimmed.startsWith("http://", ignoreCase = true)) {
-      "https://" + trimmed.substring(7)
-    } else {
-      trimmed
+    val upgraded = when {
+      trimmed.startsWith("//") -> "https:$trimmed"
+      trimmed.startsWith("http://", ignoreCase = true) -> "https://" + trimmed.substring(7)
+      else -> trimmed
     }
     return upgraded.takeIf { isAllowedAudioUrl(it) }
+  }
+
+  fun resolveQuranFoundationAyahUrl(rawUrl: String): String? {
+    val trimmed = rawUrl.trim()
+    if (trimmed.isEmpty()) return null
+    val full = when {
+      trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+      trimmed.startsWith("http://", ignoreCase = true) -> "https://" + trimmed.substring(7)
+      trimmed.startsWith("//") -> "https:$trimmed"
+      trimmed.startsWith("/") -> QURAN_FOUNDATION_VERSES_BASE.trimEnd('/') + trimmed
+      else -> QURAN_FOUNDATION_VERSES_BASE + trimmed
+    }
+    return full.takeIf { isAllowedAudioUrl(it) }
+  }
+
+  fun parseQuranComChapterRecitersJson(rawJson: String): List<QuranReciterMoshaf> {
+    if (rawJson.isBlank()) return emptyList()
+    return try {
+      val root = PureJson(rawJson).parseRoot() as? Map<*, *> ?: return emptyList()
+      val recitersArray = (root["chapter_reciters"] as? List<*>)
+        ?: (root["reciters"] as? List<*>)
+        ?: return emptyList()
+      val all114 = (1..114).toSet()
+      val results = ArrayList<QuranReciterMoshaf>(recitersArray.size)
+
+      for (entry in recitersArray) {
+        val obj = entry as? Map<*, *> ?: continue
+        val id = (obj["id"] as? Number)?.toInt() ?: continue
+        if (id <= 0) continue
+
+        val translatedObj = obj["translated_name"] as? Map<*, *>
+        val translatedName = (translatedObj?.get("name") as? String)?.trim().orEmpty()
+        val arabicNameField = (obj["arabic_name"] as? String)?.trim().orEmpty()
+        val englishName = (obj["name"] as? String)?.trim()
+          ?.ifBlank { (obj["reciter_name"] as? String)?.trim().orEmpty() }
+          .orEmpty()
+        val displayName = arabicNameField
+          .ifBlank { translatedName }
+          .ifBlank { englishName }
+        if (displayName.isBlank()) continue
+
+        val styleRaw = extractNamedValue(obj["style"])
+        val qiratRaw = extractNamedValue(obj["qirat"])
+        val riwayahName = formatQuranComStyleAndQiratAr(styleRaw, qiratRaw)
+        val profile = matchFamousProfile(displayName, englishName)
+
+        results.add(
+          QuranReciterMoshaf(
+            key = "qcom_$id",
+            source = ReciterAudioSource.QURAN_COM,
+            reciterName = displayName,
+            englishName = englishName,
+            riwayahName = riwayahName,
+            availableSurahs = all114,
+            availableBitratesKbps = listOf(128),
+            hasMultiBitrateSupport = false,
+            supportsDirectAyahFiles = false,
+            quranComChapterReciterId = id,
+            popularityRank = profile?.rank ?: Int.MAX_VALUE,
+            badgeLabelAr = profile?.badgeAr.orEmpty(),
+          ),
+        )
+      }
+      results
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  fun parseQuranComChapterAudioUrl(rawJson: String, surahId: Int? = null): String? {
+    if (rawJson.isBlank()) return null
+    return try {
+      val root = PureJson(rawJson).parseRoot() as? Map<*, *> ?: return null
+      val single = root["audio_file"] as? Map<*, *>
+      if (single != null) {
+        val rawUrl = (single["audio_url"] as? String)
+          ?: (single["url"] as? String)
+          ?: ""
+        normalizeHttpsAudioUrl(rawUrl)?.let { return it }
+      }
+      val list = root["audio_files"] as? List<*>
+      if (list != null) {
+        val matching = if (surahId != null) {
+          list.firstOrNull { item ->
+            val map = item as? Map<*, *> ?: return@firstOrNull false
+            (map["chapter_id"] as? Number)?.toInt() == surahId
+          } ?: list.firstOrNull()
+        } else {
+          list.firstOrNull()
+        }
+        val map = matching as? Map<*, *>
+        val rawUrl = (map?.get("audio_url") as? String)
+          ?: (map?.get("url") as? String)
+          ?: ""
+        return normalizeHttpsAudioUrl(rawUrl)
+      }
+      null
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  fun parseQuranComAyahRecitationsJson(rawJson: String): List<QuranComAyahRecitationInfo> {
+    if (rawJson.isBlank()) return emptyList()
+    return try {
+      val root = PureJson(rawJson).parseRoot() as? Map<*, *> ?: return emptyList()
+      val items = root["recitations"] as? List<*> ?: return emptyList()
+      val out = ArrayList<QuranComAyahRecitationInfo>(items.size)
+      for (entry in items) {
+        val obj = entry as? Map<*, *> ?: continue
+        val id = (obj["id"] as? Number)?.toInt() ?: continue
+        if (id <= 0) continue
+        val translatedObj = obj["translated_name"] as? Map<*, *>
+        val arabicName = (translatedObj?.get("name") as? String)?.trim().orEmpty()
+        val englishName = (obj["reciter_name"] as? String)?.trim().orEmpty()
+        val style = extractNamedValue(obj["style"])
+        val displayAr = arabicName.ifBlank { englishName }
+        if (displayAr.isBlank()) continue
+        val canonicalKey = canonicalIdentityKey(displayAr, englishName)
+        val styleBucket = extractStyleBucket(formatQuranComStyleAndQiratAr(style, ""))
+        out.add(
+          QuranComAyahRecitationInfo(
+            id = id,
+            arabicName = displayAr,
+            englishName = englishName,
+            style = style,
+            canonicalKey = canonicalKey,
+            styleBucket = styleBucket,
+          ),
+        )
+      }
+      out
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
+  fun parseQuranComAyahAudioUrlsJson(rawJson: String): Map<Int, String> {
+    if (rawJson.isBlank()) return emptyMap()
+    return try {
+      val root = PureJson(rawJson).parseRoot() as? Map<*, *> ?: return emptyMap()
+      val files = root["audio_files"] as? List<*> ?: return emptyMap()
+      val map = LinkedHashMap<Int, String>(files.size)
+      for (entry in files) {
+        val obj = entry as? Map<*, *> ?: continue
+        val verseKey = (obj["verse_key"] as? String)?.trim().orEmpty()
+        val ayahNum = verseKey.substringAfter(':', "").toIntOrNull() ?: continue
+        val rawUrl = (obj["url"] as? String)?.trim().orEmpty()
+        val resolved = resolveQuranFoundationAyahUrl(rawUrl) ?: continue
+        if (ayahNum > 0) {
+          map[ayahNum] = resolved
+        }
+      }
+      map
+    } catch (_: Exception) {
+      emptyMap()
+    }
+  }
+
+  private fun extractNamedValue(raw: Any?): String {
+    return when (raw) {
+      is String -> raw.trim()
+      is Map<*, *> -> ((raw["name"] as? String) ?: (raw["language_name"] as? String) ?: "").trim()
+      else -> ""
+    }
+  }
+
+  private fun formatQuranComStyleAndQiratAr(styleRaw: String, qiratRaw: String): String {
+    val styleLower = styleRaw.lowercase(Locale.ROOT)
+    val qiratLower = qiratRaw.lowercase(Locale.ROOT)
+    val riwayahBase = when {
+      qiratLower.contains("warsh") -> "ورش عن نافع"
+      qiratLower.contains("qaloon") || qiratLower.contains("qalun") -> "قالون عن نافع"
+      qiratLower.contains("douri") || qiratLower.contains("duri") -> "الدوري عن أبي عمرو"
+      qiratLower.contains("sousi") || qiratLower.contains("susi") -> "السوسي عن أبي عمرو"
+      qiratLower.contains("shubah") || qiratLower.contains("shu'bah") -> "شعبة عن عاصم"
+      else -> "حفص عن عاصم"
+    }
+    return when {
+      styleLower.contains("mujawwad") || styleRaw.contains("مجود") -> "$riwayahBase - مجود"
+      styleLower.contains("muallim") || styleLower.contains("teacher") || styleRaw.contains("معلم") ->
+        "$riwayahBase - معلم"
+      styleLower.contains("murattal") || styleRaw.contains("مرتل") -> "$riwayahBase - مرتل"
+      else -> riwayahBase
+    }
   }
 
   fun parseMp3QuranRecitersJson(rawJson: String): List<QuranReciterMoshaf> {
@@ -60,6 +351,7 @@ object QuranAudioJsonParser {
         val reciterName = (obj["name"] as? String)?.trim().orEmpty()
         if (reciterName.isBlank()) continue
         val moshafList = obj["moshaf"] as? List<*> ?: continue
+        val profile = matchFamousProfile(reciterName, "")
 
         for (moshafAny in moshafList) {
           val moshaf = moshafAny as? Map<*, *> ?: continue
@@ -88,6 +380,8 @@ object QuranAudioJsonParser {
               availableBitratesKbps = listOf(128),
               hasMultiBitrateSupport = false,
               supportsDirectAyahFiles = false,
+              popularityRank = profile?.rank ?: Int.MAX_VALUE,
+              badgeLabelAr = profile?.badgeAr.orEmpty(),
             ),
           )
         }
@@ -145,7 +439,7 @@ object QuranAudioJsonParser {
   fun parseCdnBitrateInfoJson(rawJson: String): Map<String, List<Int>> {
     if (rawJson.isBlank()) return emptyMap()
     return try {
-      val root = PureJson(rawJson).parseRoot() as? Map<*, *> ?: return emptyMap()
+      val root = PureJson(rawJson).parseRoot()
       val bitratesByEdition = LinkedHashMap<String, MutableSet<Int>>()
 
       fun addPair(edition: String, bitrate: Int) {
@@ -153,28 +447,58 @@ object QuranAudioJsonParser {
         bitratesByEdition.getOrPut(edition.trim()) { LinkedHashSet() }.add(bitrate)
       }
 
+      fun inspectArray(list: List<*>) {
+        for (item in list) {
+          val obj = item as? Map<*, *> ?: continue
+          val identifier = (obj["identifier"] as? String)?.trim().orEmpty()
+          if (identifier.isBlank()) continue
+          val bitratesList = (obj["bitrates"] as? List<*>)
+            ?: (obj["available_bitrates"] as? List<*>)
+            ?: emptyList<Any>()
+          for (brAny in bitratesList) {
+            val br = when (brAny) {
+              is Number -> brAny.toInt()
+              is String -> brAny.trim().toIntOrNull()
+              else -> null
+            }
+            if (br != null) addPair(identifier, br)
+          }
+          val singleBr = when (val rawBr = obj["bitrate"]) {
+            is Number -> rawBr.toInt()
+            is String -> rawBr.trim().toIntOrNull()
+            else -> null
+          }
+          if (singleBr != null) addPair(identifier, singleBr)
+        }
+      }
+
       fun inspectNode(node: Any?) {
-        val map = node as? Map<*, *> ?: return
-        for ((kAny, vAny) in map) {
-          val key = kAny?.toString()?.trim().orEmpty()
-          when {
-            BITRATE_KEY_REGEX.matches(key) && vAny is List<*> -> {
-              val br = key.toIntOrNull() ?: continue
-              for (edAny in vAny) {
-                if (edAny is String) addPair(edAny, br)
-              }
-            }
-            key.startsWith("ar.") && vAny is List<*> -> {
-              for (brAny in vAny) {
-                val br = when (brAny) {
-                  is Number -> brAny.toInt()
-                  is String -> brAny.trim().toIntOrNull()
-                  else -> null
+        when (node) {
+          is List<*> -> inspectArray(node)
+          is Map<*, *> -> {
+            for ((kAny, vAny) in node) {
+              val key = kAny?.toString()?.trim().orEmpty()
+              when {
+                BITRATE_KEY_REGEX.matches(key) && vAny is List<*> -> {
+                  val br = key.toIntOrNull() ?: continue
+                  for (edAny in vAny) {
+                    if (edAny is String) addPair(edAny, br)
+                  }
                 }
-                if (br != null) addPair(key, br)
+                key.startsWith("ar.") && vAny is List<*> -> {
+                  for (brAny in vAny) {
+                    val br = when (brAny) {
+                      is Number -> brAny.toInt()
+                      is String -> brAny.trim().toIntOrNull()
+                      else -> null
+                    }
+                    if (br != null) addPair(key, br)
+                  }
+                }
+                vAny is List<*> -> inspectArray(vAny)
+                vAny is Map<*, *> -> inspectNode(vAny)
               }
             }
-            vAny is Map<*, *> -> inspectNode(vAny)
           }
         }
       }
@@ -196,6 +520,7 @@ object QuranAudioJsonParser {
       val root = PureJson(rawJson).parseRoot() as? Map<*, *> ?: return emptyList()
       val dataList = root["data"] as? List<*> ?: return emptyList()
       val all114 = (1..114).toSet()
+      val hasVerifiedSurahInfo = surahBitratesByEdition.isNotEmpty()
       val results = ArrayList<QuranReciterMoshaf>(dataList.size)
 
       for (item in dataList) {
@@ -205,8 +530,21 @@ object QuranAudioJsonParser {
         val type = (obj["type"] as? String)?.trim().orEmpty()
         val identifier = (obj["identifier"] as? String)?.trim().orEmpty()
         if (format != "audio" || language != "ar" || identifier.isBlank()) continue
-        // Skip non-recitation tafsir/translation audio if marked "translation"
         if (type == "translation") continue
+
+        // Strict verification: only include editions confirmed to actually provide full-Surah audio.
+        // This prevents dozens of ayah-only editions from causing 404 errors on play.
+        val verifiedSurahBitrates = if (hasVerifiedSurahInfo) {
+          surahBitratesByEdition[identifier]
+        } else {
+          VERIFIED_ALQURAN_SURAH_EDITIONS[identifier]
+        } ?: continue
+
+        val effectiveBitrates = verifiedSurahBitrates
+          .filter { it in 16..320 }
+          .distinct()
+          .sortedDescending()
+        if (effectiveBitrates.isEmpty()) continue
 
         val rawName = (obj["name"] as? String)?.trim().orEmpty()
         val englishName = (obj["englishName"] as? String)?.trim().orEmpty()
@@ -220,19 +558,11 @@ object QuranAudioJsonParser {
         val riwayahLabel = when {
           isMujawwad -> "حفص عن عاصم - مجود"
           isMuallim -> "حفص عن عاصم - معلم"
-          else -> "حفص عن عاصم"
+          else -> "حفص عن عاصم - مرتل"
         }
 
-        val combinedBitrates = buildSet {
-          surahBitratesByEdition[identifier]?.let { addAll(it) }
-          ayahBitratesByEdition[identifier]?.let { addAll(it) }
-        }.sortedDescending()
-
-        val effectiveBitrates = if (combinedBitrates.isNotEmpty()) {
-          combinedBitrates
-        } else {
-          listOf(128, 64)
-        }
+        val profile = matchFamousProfile(rawName, englishName)
+        val hasDirectAyah = ayahBitratesByEdition.isEmpty() || ayahBitratesByEdition.containsKey(identifier)
 
         results.add(
           QuranReciterMoshaf(
@@ -245,7 +575,9 @@ object QuranAudioJsonParser {
             availableSurahs = all114,
             availableBitratesKbps = effectiveBitrates,
             hasMultiBitrateSupport = effectiveBitrates.size > 1,
-            supportsDirectAyahFiles = true,
+            supportsDirectAyahFiles = hasDirectAyah,
+            popularityRank = profile?.rank ?: Int.MAX_VALUE,
+            badgeLabelAr = profile?.badgeAr.orEmpty(),
           ),
         )
       }
@@ -258,21 +590,213 @@ object QuranAudioJsonParser {
   fun mergeReciterCatalogs(
     mp3QuranReciters: List<QuranReciterMoshaf>,
     alQuranEditions: List<QuranReciterMoshaf>,
+    quranComReciters: List<QuranReciterMoshaf> = emptyList(),
+    quranComAyahRecitations: List<QuranComAyahRecitationInfo> = emptyList(),
   ): List<QuranReciterMoshaf> {
-    // Keep all distinct MP3Quran reciter+moshaf entries AND all AlQuran.cloud editions (since AlQuran.cloud supports multi-bitrate & direct Ayah-by-Ayah)
-    val seenKeys = HashSet<String>(mp3QuranReciters.size + alQuranEditions.size)
-    val combined = ArrayList<QuranReciterMoshaf>(mp3QuranReciters.size + alQuranEditions.size)
-    for (r in mp3QuranReciters) {
-      if (seenKeys.add(r.key)) combined.add(r)
+    // Merge duplicates of the exact same (reciter, style/riwayah) while preserving
+    // fallback servers, multi-bitrate metadata, MP3Quran ayah timings, and Quran.com ayah IDs.
+    val ayahByCanonicalAndStyle = LinkedHashMap<String, QuranComAyahRecitationInfo>()
+    val ayahByCanonicalFallback = LinkedHashMap<String, QuranComAyahRecitationInfo>()
+    for (rec in quranComAyahRecitations) {
+      if (rec.canonicalKey.isNotBlank()) {
+        ayahByCanonicalAndStyle.putIfAbsent("${rec.canonicalKey}|${rec.styleBucket}", rec)
+        ayahByCanonicalFallback.putIfAbsent(rec.canonicalKey, rec)
+      }
     }
-    for (r in alQuranEditions) {
-      if (seenKeys.add(r.key)) combined.add(r)
+
+    val deduped = LinkedHashMap<String, QuranReciterMoshaf>()
+
+    fun mergeInto(candidate: QuranReciterMoshaf) {
+      val canonical = canonicalIdentityKey(candidate.reciterName, candidate.englishName)
+      val bucket = extractStyleBucket(candidate.riwayahName)
+      val mergeKey = if (canonical.isNotBlank()) "$canonical|$bucket" else candidate.key
+
+      val existing = deduped[mergeKey]
+      if (existing == null) {
+        val ayahMatch = if (candidate.source == ReciterAudioSource.QURAN_COM && canonical.isNotBlank()) {
+          ayahByCanonicalAndStyle["$canonical|$bucket"]
+            ?: if (bucket == "hafs_murattal") ayahByCanonicalFallback[canonical] else null
+        } else {
+          null
+        }
+        deduped[mergeKey] = candidate.copy(
+          quranComAyahRecitationId = if (candidate.quranComAyahRecitationId > 0) {
+            candidate.quranComAyahRecitationId
+          } else {
+            ayahMatch?.id ?: 0
+          },
+          supportsDirectAyahFiles = candidate.supportsDirectAyahFiles || ayahMatch != null,
+        )
+        return
+      }
+
+      // Prefer QURAN_COM > ALQURAN_CLOUD > MP3QURAN, except keep whichever has fuller surah coverage
+      val primary = choosePreferredReciter(existing, candidate)
+      val secondary = if (primary === existing) candidate else existing
+
+      val combinedSurahs = if (primary.availableSurahs.size >= secondary.availableSurahs.size) {
+        primary.availableSurahs
+      } else {
+        secondary.availableSurahs
+      }
+
+      val bestAyahId = when {
+        primary.quranComAyahRecitationId > 0 -> primary.quranComAyahRecitationId
+        secondary.quranComAyahRecitationId > 0 -> secondary.quranComAyahRecitationId
+        else -> ayahByCanonicalAndStyle["$canonical|$bucket"]?.id ?: 0
+      }
+
+      val mergedBitrates = if (primary.source == ReciterAudioSource.ALQURAN_CLOUD) {
+        primary.availableBitratesKbps
+      } else if (secondary.source == ReciterAudioSource.ALQURAN_CLOUD && secondary.availableBitratesKbps.isNotEmpty()) {
+        secondary.availableBitratesKbps
+      } else {
+        primary.availableBitratesKbps
+      }
+
+      val fallbackServer = when {
+        primary.fallbackServerUrl.isNotBlank() -> primary.fallbackServerUrl
+        secondary.source == ReciterAudioSource.MP3QURAN && secondary.serverUrl.isNotBlank() -> secondary.serverUrl
+        secondary.fallbackServerUrl.isNotBlank() -> secondary.fallbackServerUrl
+        else -> ""
+      }
+
+      val fallbackEdition = when {
+        primary.fallbackEditionIdentifier.isNotBlank() -> primary.fallbackEditionIdentifier
+        secondary.source == ReciterAudioSource.ALQURAN_CLOUD && secondary.editionIdentifier.isNotBlank() -> secondary.editionIdentifier
+        secondary.fallbackEditionIdentifier.isNotBlank() -> secondary.fallbackEditionIdentifier
+        else -> ""
+      }
+
+      val preferredArabicName = if (containsArabic(primary.reciterName)) {
+        primary.reciterName
+      } else if (containsArabic(secondary.reciterName)) {
+        secondary.reciterName
+      } else {
+        primary.reciterName
+      }
+
+      val preferredEnglishName = primary.englishName.ifBlank { secondary.englishName }
+
+      val mergedRank = minOf(primary.popularityRank, secondary.popularityRank)
+      val mergedBadge = primary.badgeLabelAr.ifBlank { secondary.badgeLabelAr }
+      val mergedMoshafId = if (primary.moshafId > 0) primary.moshafId else secondary.moshafId
+
+      deduped[mergeKey] = primary.copy(
+        reciterName = preferredArabicName,
+        englishName = preferredEnglishName,
+        moshafId = mergedMoshafId,
+        availableSurahs = combinedSurahs,
+        availableBitratesKbps = mergedBitrates,
+        hasMultiBitrateSupport = mergedBitrates.size > 1,
+        supportsDirectAyahFiles = primary.supportsDirectAyahFiles ||
+          secondary.supportsDirectAyahFiles ||
+          bestAyahId > 0,
+        quranComAyahRecitationId = bestAyahId,
+        popularityRank = mergedRank,
+        badgeLabelAr = mergedBadge,
+        fallbackServerUrl = fallbackServer,
+        fallbackEditionIdentifier = fallbackEdition,
+      )
     }
-    return combined.sortedWith(
-      compareBy<QuranReciterMoshaf> { it.reciterName }
-        .thenBy { it.riwayahName }
-        .thenBy { it.source.ordinal },
+
+    // Feed highest-reliability source first
+    for (r in quranComReciters) mergeInto(r)
+    for (r in alQuranEditions) mergeInto(r)
+    for (r in mp3QuranReciters) mergeInto(r)
+
+    return deduped.values.sortedWith(
+      compareBy<QuranReciterMoshaf> { it.popularityRank }
+        .thenBy { styleSortOrder(it.riwayahName) }
+        .thenBy { it.source.ordinal }
+        .thenBy { it.reciterName },
     )
+  }
+
+  private fun choosePreferredReciter(
+    a: QuranReciterMoshaf,
+    b: QuranReciterMoshaf,
+  ): QuranReciterMoshaf {
+    // If one has significantly fewer surahs (e.g., partial juz recording), prefer the complete one
+    val aComplete = a.availableSurahs.size >= 110
+    val bComplete = b.availableSurahs.size >= 110
+    if (aComplete != bComplete) return if (aComplete) a else b
+    return if (a.source.ordinal <= b.source.ordinal) a else b
+  }
+
+  private fun matchFamousProfile(arabicName: String, englishName: String): FamousReciterProfile? {
+    val normAr = normalizeIdentityText(arabicName)
+    val normEn = normalizeIdentityText(englishName)
+    for (profile in FAMOUS_RECITERS) {
+      for (token in profile.matchTokens) {
+        val normTok = normalizeIdentityText(token)
+        if (normTok.isBlank()) continue
+        if ((normAr.isNotBlank() && normAr.contains(normTok)) ||
+          (normEn.isNotBlank() && normEn.contains(normTok))
+        ) {
+          return profile
+        }
+      }
+    }
+    return null
+  }
+
+  fun canonicalIdentityKey(arabicName: String, englishName: String = ""): String {
+    matchFamousProfile(arabicName, englishName)?.let { return it.canonicalKey }
+    val norm = normalizeIdentityText(arabicName).ifBlank { normalizeIdentityText(englishName) }
+    return norm.replace(" ", "")
+  }
+
+  private fun normalizeIdentityText(raw: String): String {
+    if (raw.isBlank()) return ""
+    return raw
+      .replace(ARABIC_DIACRITICS_REGEX, "")
+      .replace('أ', 'ا')
+      .replace('إ', 'ا')
+      .replace('آ', 'ا')
+      .replace('ى', 'ي')
+      .replace('ة', 'ه')
+      .replace('ؤ', 'و')
+      .replace('ئ', 'ي')
+      .lowercase(Locale.ROOT)
+      .replace(NON_WORD_REGEX, " ")
+      .trim()
+  }
+
+  private fun containsArabic(text: String): Boolean =
+    text.any { it in '\u0600'..'\u06FF' }
+
+  private fun extractStyleBucket(riwayahName: String): String {
+    val norm = riwayahName.trim()
+    val category = when {
+      norm.contains("ورش") -> "warsh"
+      norm.contains("قالون") -> "qaloon"
+      norm.contains("الدوري") -> "douri"
+      norm.contains("السوسي") -> "sousi"
+      norm.contains("شعبة") -> "shubah"
+      norm.contains("خلف") -> "khalaf"
+      norm.contains("البزي") -> "bazzi"
+      norm.contains("قنبل") -> "qunbul"
+      norm.contains("رويس") -> "ruways"
+      norm.contains("روح") -> "rawh"
+      else -> "hafs"
+    }
+    val style = when {
+      norm.contains("مجود") || norm.contains("المجود") -> "mujawwad"
+      norm.contains("معلم") || norm.contains("المعلم") -> "muallim"
+      else -> "murattal"
+    }
+    return "${category}_${style}"
+  }
+
+  private fun styleSortOrder(riwayahName: String): Int {
+    val norm = riwayahName.trim()
+    return when {
+      norm.contains("مجود") || norm.contains("المجود") -> 1
+      norm.contains("معلم") || norm.contains("المعلم") -> 2
+      norm.contains("حفص") -> 0
+      else -> 3
+    }
   }
 
   fun extractRiwayahCategory(riwayahName: String): String {
@@ -384,6 +908,27 @@ object QuranAudioJsonParser {
     }
 
     return when (reciter.source) {
+      ReciterAudioSource.QURAN_COM -> {
+        val fallbackUrl = reciter.fallbackServerUrl.takeIf { it.isNotBlank() }
+          ?.let { buildMp3QuranSurahUrl(it, surahId) }
+          ?: reciter.fallbackEditionIdentifier.takeIf { it.isNotBlank() }
+            ?.let { buildAlQuranSurahUrl(it, surahId, 128) }
+        if (fallbackUrl == null) return null
+        val fallbackMsg = if (requestedTier == AudioQualityTier.DATA_SAVER) {
+          "المصدر يوفّر جودة قياسية نقية (~١٢٨ kbps) لهذا القارئ."
+        } else {
+          null
+        }
+        ResolvedAudioTrack(
+          streamOrLocalPath = fallbackUrl,
+          isLocalFile = false,
+          effectiveQualityTier = AudioQualityTier.HIGH,
+          effectiveBitrateKbps = 128,
+          qualityFallbackAlert = fallbackMsg,
+          qualityLabelAr = "جودة عالية (~١٢٨ kbps)",
+        )
+      }
+
       ReciterAudioSource.MP3QURAN -> {
         val url = buildMp3QuranSurahUrl(reciter.serverUrl, surahId) ?: return null
         val fallbackMsg = when (requestedTier) {

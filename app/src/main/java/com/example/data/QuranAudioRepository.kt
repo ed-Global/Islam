@@ -63,10 +63,15 @@ data class DownloadCompletedResult(
 class QuranAudioRepository(private val context: Context) {
 
   companion object {
+    private const val QURAN_COM_CHAPTER_RECITERS_URL =
+      "https://api.quran.com/api/v4/resources/chapter_reciters?language=ar"
+    private const val QURAN_COM_AYAH_RECITATIONS_URL =
+      "https://api.quran.com/api/v4/resources/recitations?language=ar"
     private const val MP3QURAN_RECITERS_URL = "https://www.mp3quran.net/api/v3/reciters?language=ar"
     private const val ALQURAN_EDITIONS_URL = "https://api.alquran.cloud/v1/edition/format/audio"
     private const val CDN_SURAH_INFO_URL = "https://cdn.islamic.network/quran/info/by-surah/info.json"
     private const val CDN_AYAH_INFO_URL = "https://cdn.islamic.network/quran/info/by-ayah/info.json"
+    private const val CATALOG_SCHEMA_VERSION = "2"
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 25_000
     private const val PROBE_TIMEOUT_MS = 4_500
@@ -86,16 +91,21 @@ class QuranAudioRepository(private val context: Context) {
   private val rootDir = File(context.filesDir, "quran_audio")
   private val downloadsDir = File(rootDir, "downloads")
   private val timingsDir = File(rootDir, "timings")
+  private val quranComChaptersCacheFile = File(rootDir, "catalog_qurancom_chapters_ar.json")
+  private val quranComAyahRecsCacheFile = File(rootDir, "catalog_qurancom_ayah_recs_ar.json")
   private val mp3QuranCacheFile = File(rootDir, "catalog_mp3quran_ar.json")
   private val alQuranEditionsCacheFile = File(rootDir, "catalog_alquran_editions.json")
   private val cdnSurahInfoCacheFile = File(rootDir, "catalog_cdn_surah_info.json")
   private val cdnAyahInfoCacheFile = File(rootDir, "catalog_cdn_ayah_info.json")
   private val catalogTimestampFile = File(rootDir, "catalog_updated_at.txt")
+  private val catalogSchemaFile = File(rootDir, "catalog_schema_version.txt")
   private val downloadsIndexFile = File(rootDir, "downloads_index.json")
 
   private val catalogMutex = Mutex()
   private val downloadsMutex = Mutex()
   private val verifiedUrlCache = ConcurrentHashMap<String, Boolean>()
+  private val quranComChapterAudioUrlCache = ConcurrentHashMap<String, String>()
+  private val quranComAyahUrlsCache = ConcurrentHashMap<String, Map<Int, String>>()
 
   val preferencesFlow: Flow<AudioPreferences> = context.quranAudioDataStore.data.map { prefs ->
     AudioPreferences(
@@ -147,12 +157,14 @@ class QuranAudioRepository(private val context: Context) {
       catalogMutex.withLock {
         ensureDirectories()
         val cached = readCachedCatalogLocked()
-        if (!forceRefresh && cached.reciters.isNotEmpty() && !isNetworkAvailable()) {
+        val schemaMatches = catalogSchemaFile.isFile &&
+          readTextSafe(catalogSchemaFile).trim() == CATALOG_SCHEMA_VERSION
+        if (!forceRefresh && schemaMatches && cached.reciters.isNotEmpty() && !isNetworkAvailable()) {
           return@withLock cached
         }
-        // Serve cached immediately if fresh (< 24h) and not forceRefresh, otherwise try network
+        // Serve cached immediately if schema matches and fresh (< 24h)
         val cacheAgeMs = System.currentTimeMillis() - cached.updatedAtMillis
-        if (!forceRefresh && cached.reciters.isNotEmpty() && cacheAgeMs in 0L..86_400_000L) {
+        if (!forceRefresh && schemaMatches && cached.reciters.isNotEmpty() && cacheAgeMs in 0L..86_400_000L) {
           return@withLock cached
         }
 
@@ -169,31 +181,65 @@ class QuranAudioRepository(private val context: Context) {
           }
         }
 
-        // Fetch MP3Quran v3 + AlQuran.cloud Audio Editions + CDN bitrates dynamically in parallel
+        // Fetch Quran.com API v4 + MP3Quran v3 + AlQuran.cloud + CDN metadata in parallel
         val fetched = coroutineScope {
+          val qcomChaptersJob = async { fetchJsonOrNull(QURAN_COM_CHAPTER_RECITERS_URL) }
+          val qcomAyahsJob = async { fetchJsonOrNull(QURAN_COM_AYAH_RECITATIONS_URL) }
           val mp3Job = async { fetchJsonOrNull(MP3QURAN_RECITERS_URL) }
           val aqcJob = async { fetchJsonOrNull(ALQURAN_EDITIONS_URL) }
           val surahInfoJob = async { fetchJsonOrNull(CDN_SURAH_INFO_URL) }
           val ayahInfoJob = async { fetchJsonOrNull(CDN_AYAH_INFO_URL) }
-          listOf(mp3Job.await(), aqcJob.await(), surahInfoJob.await(), ayahInfoJob.await())
+          listOf(
+            qcomChaptersJob.await(),
+            qcomAyahsJob.await(),
+            mp3Job.await(),
+            aqcJob.await(),
+            surahInfoJob.await(),
+            ayahInfoJob.await(),
+          )
         }
 
-        val mp3Raw = fetched[0]
-        val aqcRaw = fetched[1]
-        val surahInfoRaw = fetched[2]
-        val ayahInfoRaw = fetched[3]
+        val qcomChaptersRaw = fetched[0]
+        val qcomAyahsRaw = fetched[1]
+        val mp3Raw = fetched[2]
+        val aqcRaw = fetched[3]
+        val surahInfoRaw = fetched[4]
+        val ayahInfoRaw = fetched[5]
 
-        val mp3Reciters = mp3Raw?.let { QuranAudioJsonParser.parseMp3QuranRecitersJson(it) }.orEmpty()
-        val surahBitrates = surahInfoRaw?.let { QuranAudioJsonParser.parseCdnBitrateInfoJson(it) }
+        val qcomChapters = qcomChaptersRaw
+          ?.let { QuranAudioJsonParser.parseQuranComChapterRecitersJson(it) }
+          .orEmpty()
+        val qcomAyahs = qcomAyahsRaw
+          ?.let { QuranAudioJsonParser.parseQuranComAyahRecitationsJson(it) }
+          .orEmpty()
+        val mp3Reciters = mp3Raw
+          ?.let { QuranAudioJsonParser.parseMp3QuranRecitersJson(it) }
+          .orEmpty()
+        val surahBitrates = surahInfoRaw
+          ?.let { QuranAudioJsonParser.parseCdnBitrateInfoJson(it) }
+          ?.takeIf { it.isNotEmpty() }
           ?: cachedSurahBitratesLocked()
-        val ayahBitrates = ayahInfoRaw?.let { QuranAudioJsonParser.parseCdnBitrateInfoJson(it) }
+        val ayahBitrates = ayahInfoRaw
+          ?.let { QuranAudioJsonParser.parseCdnBitrateInfoJson(it) }
+          ?.takeIf { it.isNotEmpty() }
           ?: cachedAyahBitratesLocked()
         val aqcReciters = aqcRaw?.let {
           QuranAudioJsonParser.parseAlQuranAudioEditionsJson(it, surahBitrates, ayahBitrates)
         }.orEmpty()
 
-        val merged = QuranAudioJsonParser.mergeReciterCatalogs(mp3Reciters, aqcReciters)
+        val merged = QuranAudioJsonParser.mergeReciterCatalogs(
+          mp3QuranReciters = mp3Reciters,
+          alQuranEditions = aqcReciters,
+          quranComReciters = qcomChapters,
+          quranComAyahRecitations = qcomAyahs,
+        )
         if (merged.isNotEmpty()) {
+          if (qcomChaptersRaw != null && qcomChapters.isNotEmpty()) {
+            writeAtomicText(quranComChaptersCacheFile, qcomChaptersRaw)
+          }
+          if (qcomAyahsRaw != null && qcomAyahs.isNotEmpty()) {
+            writeAtomicText(quranComAyahRecsCacheFile, qcomAyahsRaw)
+          }
           if (mp3Raw != null && mp3Reciters.isNotEmpty()) {
             writeAtomicText(mp3QuranCacheFile, mp3Raw)
           }
@@ -208,6 +254,7 @@ class QuranAudioRepository(private val context: Context) {
           }
           val now = System.currentTimeMillis()
           writeAtomicText(catalogTimestampFile, now.toString())
+          writeAtomicText(catalogSchemaFile, CATALOG_SCHEMA_VERSION)
           return@withLock CatalogLoadResult(
             reciters = merged,
             fromCache = false,
@@ -232,6 +279,16 @@ class QuranAudioRepository(private val context: Context) {
     }
 
   private fun readCachedCatalogLocked(): CatalogLoadResult {
+    val qcomChapters = if (quranComChaptersCacheFile.isFile) {
+      QuranAudioJsonParser.parseQuranComChapterRecitersJson(readTextSafe(quranComChaptersCacheFile))
+    } else {
+      emptyList()
+    }
+    val qcomAyahs = if (quranComAyahRecsCacheFile.isFile) {
+      QuranAudioJsonParser.parseQuranComAyahRecitationsJson(readTextSafe(quranComAyahRecsCacheFile))
+    } else {
+      emptyList()
+    }
     val mp3 = if (mp3QuranCacheFile.isFile) {
       QuranAudioJsonParser.parseMp3QuranRecitersJson(readTextSafe(mp3QuranCacheFile))
     } else {
@@ -248,7 +305,12 @@ class QuranAudioRepository(private val context: Context) {
     } else {
       emptyList()
     }
-    val merged = QuranAudioJsonParser.mergeReciterCatalogs(mp3, aqc)
+    val merged = QuranAudioJsonParser.mergeReciterCatalogs(
+      mp3QuranReciters = mp3,
+      alQuranEditions = aqc,
+      quranComReciters = qcomChapters,
+      quranComAyahRecitations = qcomAyahs,
+    )
     val ts = if (catalogTimestampFile.isFile) {
       readTextSafe(catalogTimestampFile).trim().toLongOrNull() ?: 0L
     } else {
@@ -350,20 +412,126 @@ class QuranAudioRepository(private val context: Context) {
 
     if (!online) return@withContext null
 
-    // When online, verify exact AlQuran.cloud CDN bitrate availability so unavailable bitrates trigger explicit alert
-    if (reciter.source == ReciterAudioSource.ALQURAN_CLOUD) {
-      return@withContext resolveVerifiedAlQuranTrack(
-        reciter = reciter,
+    when (reciter.source) {
+      ReciterAudioSource.QURAN_COM -> {
+        resolveVerifiedQuranComTrack(reciter, surahId, requestedTier)
+      }
+
+      ReciterAudioSource.ALQURAN_CLOUD -> {
+        resolveVerifiedAlQuranTrack(
+          reciter = reciter,
+          surahId = surahId,
+          requestedTier = requestedTier,
+        ) ?: reciter.fallbackServerUrl.takeIf { it.isNotBlank() }?.let { server ->
+          resolveVerifiedMp3QuranUrl(server, surahId, requestedTier, reciter.riwayahName)
+        }
+      }
+
+      ReciterAudioSource.MP3QURAN -> {
+        resolveVerifiedMp3QuranUrl(reciter.serverUrl, surahId, requestedTier, reciter.riwayahName)
+          ?: reciter.fallbackEditionIdentifier.takeIf { it.isNotBlank() }?.let { ed ->
+            resolveVerifiedAlQuranEdition(ed, reciter.availableBitratesKbps, surahId, requestedTier)
+          }
+      }
+    }
+  }
+
+  private fun resolveVerifiedQuranComTrack(
+    reciter: QuranReciterMoshaf,
+    surahId: Int,
+    requestedTier: AudioQualityTier,
+  ): ResolvedAudioTrack? {
+    // If user explicitly asked for data saver or highest and a multi-bitrate fallback edition exists, try it first
+    if (requestedTier != AudioQualityTier.HIGH &&
+      reciter.hasMultiBitrateSupport &&
+      reciter.fallbackEditionIdentifier.isNotBlank()
+    ) {
+      val preferredAlt = resolveVerifiedAlQuranEdition(
+        editionIdentifier = reciter.fallbackEditionIdentifier,
+        knownBitrates = reciter.availableBitratesKbps,
         surahId = surahId,
         requestedTier = requestedTier,
+        strictTopMatchOnly = true,
       )
+      if (preferredAlt != null) return preferredAlt
     }
 
-    QuranAudioJsonParser.resolveAudioTrackForReciter(
-      reciter = reciter,
-      surahId = surahId,
-      requestedTier = requestedTier,
-      isNetworkAvailable = true,
+    // Primary modern source: Quran.com API v4 chapter audio URL (hosted on download.quranicaudio.com / qurancdn)
+    if (reciter.quranComChapterReciterId > 0) {
+      val cacheKey = "${reciter.quranComChapterReciterId}:$surahId"
+      val resolvedUrl = quranComChapterAudioUrlCache[cacheKey] ?: run {
+        val apiUrl = "https://api.quran.com/api/v4/chapter_recitations/${reciter.quranComChapterReciterId}/$surahId"
+        val raw = fetchJsonOrNull(apiUrl)
+        val parsed = raw?.let { QuranAudioJsonParser.parseQuranComChapterAudioUrl(it, surahId) }
+        if (parsed != null) {
+          quranComChapterAudioUrlCache[cacheKey] = parsed
+        }
+        parsed
+      }
+      if (resolvedUrl != null && isUrlReachable(resolvedUrl)) {
+        val alert = when (requestedTier) {
+          AudioQualityTier.DATA_SAVER ->
+            "المصدر يوفّر جودة قياسية نقية (~١٢٨ kbps) لهذا القارئ."
+          AudioQualityTier.HIGHEST ->
+            "يتم التشغيل بأعلى جودة متاحة من المصدر الرسمي (~١٢٨ kbps)."
+          AudioQualityTier.HIGH -> null
+        }
+        return ResolvedAudioTrack(
+          streamOrLocalPath = resolvedUrl,
+          isLocalFile = false,
+          effectiveQualityTier = AudioQualityTier.HIGH,
+          effectiveBitrateKbps = 128,
+          qualityFallbackAlert = alert,
+          qualityLabelAr = "جودة عالية • Quran.com",
+        )
+      }
+    }
+
+    // Automatic fallback 1: verified Islamic Network edition if merged
+    if (reciter.fallbackEditionIdentifier.isNotBlank()) {
+      resolveVerifiedAlQuranEdition(
+        editionIdentifier = reciter.fallbackEditionIdentifier,
+        knownBitrates = reciter.availableBitratesKbps,
+        surahId = surahId,
+        requestedTier = requestedTier,
+      )?.let { return it }
+    }
+
+    // Automatic fallback 2: MP3Quran mirror if merged
+    if (reciter.fallbackServerUrl.isNotBlank()) {
+      resolveVerifiedMp3QuranUrl(
+        serverUrl = reciter.fallbackServerUrl,
+        surahId = surahId,
+        requestedTier = requestedTier,
+        riwayahName = reciter.riwayahName,
+      )?.let { return it }
+    }
+
+    return null
+  }
+
+  private fun resolveVerifiedMp3QuranUrl(
+    serverUrl: String,
+    surahId: Int,
+    requestedTier: AudioQualityTier,
+    riwayahName: String,
+  ): ResolvedAudioTrack? {
+    val url = QuranAudioJsonParser.buildMp3QuranSurahUrl(serverUrl, surahId) ?: return null
+    if (!isUrlReachable(url)) return null
+    val fallbackMsg = when (requestedTier) {
+      AudioQualityTier.DATA_SAVER ->
+        "الجودة الموّفرة للبيانات غير متوفرة لهذا القارئ من المصدر؛ تم التشغيل بالجودة المتاحة ($riwayahName)."
+      AudioQualityTier.HIGHEST ->
+        "هذا القارئ يوفّر بثًا بجودة قياسية واحدة من المصدر (~١٢٨ kbps)."
+      AudioQualityTier.HIGH -> null
+    }
+    return ResolvedAudioTrack(
+      streamOrLocalPath = url,
+      isLocalFile = false,
+      effectiveQualityTier = AudioQualityTier.HIGH,
+      effectiveBitrateKbps = 128,
+      qualityFallbackAlert = fallbackMsg,
+      qualityLabelAr = "جودة قياسية (~١٢٨ kbps)",
     )
   }
 
@@ -372,15 +540,35 @@ class QuranAudioRepository(private val context: Context) {
     surahId: Int,
     requestedTier: AudioQualityTier,
   ): ResolvedAudioTrack? {
-    val allKnown = reciter.availableBitratesKbps.ifEmpty { listOf(192, 128, 64, 48, 32) }
-    val orderedCandidates = buildList {
-      requestedTier.preferredBitrates.forEach { if (it !in this) add(it) }
-      allKnown.sortedDescending().forEach { if (it !in this) add(it) }
-      listOf(128, 64, 192, 48, 32).forEach { if (it !in this) add(it) }
+    return resolveVerifiedAlQuranEdition(
+      editionIdentifier = reciter.editionIdentifier,
+      knownBitrates = reciter.availableBitratesKbps,
+      surahId = surahId,
+      requestedTier = requestedTier,
+    )
+  }
+
+  private fun resolveVerifiedAlQuranEdition(
+    editionIdentifier: String,
+    knownBitrates: List<Int>,
+    surahId: Int,
+    requestedTier: AudioQualityTier,
+    strictTopMatchOnly: Boolean = false,
+  ): ResolvedAudioTrack? {
+    val orderedCandidates = if (strictTopMatchOnly) {
+      listOfNotNull(requestedTier.preferredBitrates.firstOrNull { it in knownBitrates })
+    } else {
+      buildList {
+        requestedTier.preferredBitrates.forEach { if (it in knownBitrates && it !in this) add(it) }
+        knownBitrates.sortedDescending().forEach { if (it !in this) add(it) }
+        if (isEmpty()) {
+          listOf(128, 64, 192).forEach { add(it) }
+        }
+      }
     }
 
     for (bitrate in orderedCandidates) {
-      val url = QuranAudioJsonParser.buildAlQuranSurahUrl(reciter.editionIdentifier, surahId, bitrate)
+      val url = QuranAudioJsonParser.buildAlQuranSurahUrl(editionIdentifier, surahId, bitrate)
         ?: continue
       if (isUrlReachable(url)) {
         val exactMatch = bitrate == requestedTier.preferredBitrates.firstOrNull()
@@ -407,19 +595,42 @@ class QuranAudioRepository(private val context: Context) {
     return null
   }
 
+  suspend fun resolveQuranComAyahAudioUrls(
+    reciter: QuranReciterMoshaf,
+    surahId: Int,
+  ): Map<Int, String> = withContext(Dispatchers.IO) {
+    val recitationId = reciter.quranComAyahRecitationId
+    if (recitationId <= 0 || surahId !in 1..114) return@withContext emptyMap()
+    val cacheKey = "$recitationId:$surahId"
+    quranComAyahUrlsCache[cacheKey]?.let { if (it.isNotEmpty()) return@withContext it }
+    if (!isNetworkAvailable()) return@withContext emptyMap()
+
+    val url = "https://api.quran.com/api/v4/recitations/$recitationId/by_chapter/$surahId?per_page=300"
+    val raw = fetchJsonOrNull(url) ?: return@withContext emptyMap()
+    val parsed = QuranAudioJsonParser.parseQuranComAyahAudioUrlsJson(raw)
+    if (parsed.isNotEmpty()) {
+      quranComAyahUrlsCache[cacheKey] = parsed
+    }
+    parsed
+  }
+
   suspend fun resolveAyahAudioUrl(
     reciter: QuranReciterMoshaf,
     globalAyahNumber: Int,
     requestedTier: AudioQualityTier,
   ): Pair<String, String?>? = withContext(Dispatchers.IO) {
-    if (reciter.source != ReciterAudioSource.ALQURAN_CLOUD) return@withContext null
+    val editionId = when {
+      reciter.source == ReciterAudioSource.ALQURAN_CLOUD -> reciter.editionIdentifier
+      reciter.fallbackEditionIdentifier.isNotBlank() -> reciter.fallbackEditionIdentifier
+      else -> return@withContext null
+    }
     val candidates = buildList {
       requestedTier.preferredBitrates.forEach { if (it !in this) add(it) }
       reciter.availableBitratesKbps.sortedDescending().forEach { if (it !in this) add(it) }
       listOf(128, 64, 192, 48, 32).forEach { if (it !in this) add(it) }
     }
     for (bitrate in candidates) {
-      val url = QuranAudioJsonParser.buildAlQuranAyahUrl(reciter.editionIdentifier, globalAyahNumber, bitrate)
+      val url = QuranAudioJsonParser.buildAlQuranAyahUrl(editionId, globalAyahNumber, bitrate)
         ?: continue
       if (isUrlReachable(url)) {
         val exactMatch = bitrate == requestedTier.preferredBitrates.firstOrNull()
@@ -610,18 +821,55 @@ class QuranAudioRepository(private val context: Context) {
   }
 
   private fun isUrlReachable(urlString: String): Boolean {
-    verifiedUrlCache[urlString]?.let { return it }
+    verifiedUrlCache[urlString]?.let { if (it) return true }
     if (!QuranAudioJsonParser.isAllowedAudioUrl(urlString)) return false
-    var conn: HttpURLConnection? = null
+
+    var headConn: HttpURLConnection? = null
+    var shouldTryRangeGet = false
+    try {
+      headConn = openSafeHttpConnection(urlString, "HEAD", PROBE_TIMEOUT_MS)
+      if (headConn != null) {
+        val code = headConn.responseCode
+        val contentType = headConn.contentType.orEmpty().lowercase()
+        val isBadType = contentType.contains("text/html") || contentType.contains("application/json")
+        if (code in 200..299 && !isBadType) {
+          verifiedUrlCache[urlString] = true
+          return true
+        }
+        if (code == 400 || code == 403 || code == 405 || code == 501) {
+          shouldTryRangeGet = true
+        } else {
+          return false
+        }
+      } else {
+        shouldTryRangeGet = true
+      }
+    } catch (_: Exception) {
+      shouldTryRangeGet = true
+    } finally {
+      headConn?.disconnect()
+    }
+
+    if (!shouldTryRangeGet) return false
+
+    var getConn: HttpURLConnection? = null
     return try {
-      conn = openSafeHttpConnection(urlString, "HEAD", PROBE_TIMEOUT_MS) ?: return false
-      val ok = conn.responseCode in 200..299
+      getConn = openSafeHttpConnection(
+        initialUrl = urlString,
+        method = "GET",
+        readTimeoutMs = PROBE_TIMEOUT_MS,
+        extraHeaders = mapOf("Range" to "bytes=0-1"),
+      ) ?: return false
+      val code = getConn.responseCode
+      val contentType = getConn.contentType.orEmpty().lowercase()
+      val isBadType = contentType.contains("text/html") || contentType.contains("application/json")
+      val ok = (code in 200..299 || code == 206) && !isBadType
       if (ok) verifiedUrlCache[urlString] = true
       ok
     } catch (_: Exception) {
       false
     } finally {
-      conn?.disconnect()
+      getConn?.disconnect()
     }
   }
 
@@ -654,9 +902,10 @@ class QuranAudioRepository(private val context: Context) {
     initialUrl: String,
     method: String,
     readTimeoutMs: Int,
+    extraHeaders: Map<String, String> = emptyMap(),
   ): HttpURLConnection? {
     var currentUrl = QuranAudioJsonParser.normalizeHttpsAudioUrl(initialUrl) ?: return null
-    for (hop in 0 until 3) {
+    for (hop in 0 until 4) {
       if (!QuranAudioJsonParser.isAllowedAudioUrl(currentUrl)) return null
       val conn = (URL(currentUrl).openConnection() as? HttpURLConnection) ?: return null
       conn.instanceFollowRedirects = false
@@ -664,17 +913,23 @@ class QuranAudioRepository(private val context: Context) {
       conn.connectTimeout = CONNECT_TIMEOUT_MS
       conn.readTimeout = readTimeoutMs
       conn.setRequestProperty("User-Agent", "AzkariApp/${BuildConfig.VERSION_NAME} (Android)")
+      conn.setRequestProperty("Accept", "*/*")
+      for ((k, v) in extraHeaders) {
+        conn.setRequestProperty(k, v)
+      }
       conn.connect()
       val code = conn.responseCode
       if (code in 300..399) {
-        val location = conn.getHeaderField("Location").orEmpty()
+        val location = conn.getHeaderField("Location").orEmpty().trim()
         conn.disconnect()
         if (location.isBlank()) return null
-        val nextUrl = if (location.startsWith("/")) {
-          val base = URL(currentUrl)
-          "https://${base.host}$location"
-        } else {
-          location
+        val nextUrl = when {
+          location.startsWith("//") -> "https:$location"
+          location.startsWith("/") -> {
+            val base = URL(currentUrl)
+            "https://${base.host}$location"
+          }
+          else -> location
         }
         currentUrl = QuranAudioJsonParser.normalizeHttpsAudioUrl(nextUrl) ?: return null
         continue

@@ -681,17 +681,15 @@ fun QuranAudioControlsSheet(
                   .clip(RoundedCornerShape(6.dp)),
               )
             }
-            if (selectedReciter != null) {
-              OutlinedButton(
-                onClick = { onCancelDownload(selectedReciter.key, surahId) },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .height(48.dp)
-                  .testTag("audio_cancel_download_button"),
-              ) {
-                Text("إلغاء التنزيل")
-              }
+            OutlinedButton(
+              onClick = { onCancelDownload(activeDownload.reciterKey, surahId) },
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .testTag("audio_cancel_download_button"),
+            ) {
+              Text("إلغاء التنزيل")
             }
           } else {
             val matchingSaved = savedForThisSurah.firstOrNull {
@@ -1346,16 +1344,37 @@ fun ReciterPickerBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
               ) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(
-                    text = reciter.reciterName,
-                    fontFamily = AmiriFontFamily,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                  ) {
+                    Text(
+                      text = reciter.reciterName,
+                      fontFamily = AmiriFontFamily,
+                      fontSize = 19.sp,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.onSurface,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                      modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (reciter.badgeLabelAr.isNotBlank()) {
+                      Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = extended.goldContainer,
+                        border = BorderStroke(0.5.dp, gold.copy(alpha = 0.45f)),
+                      ) {
+                        Text(
+                          text = reciter.badgeLabelAr,
+                          style = MaterialTheme.typography.labelSmall,
+                          color = gold,
+                          maxLines = 1,
+                          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                      }
+                    }
+                  }
                   Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1372,12 +1391,20 @@ fun ReciterPickerBottomSheet(
                       style = MaterialTheme.typography.bodySmall,
                       color = extended.mutedText,
                     )
-                    Text(
-                      text = if (reciter.source == ReciterAudioSource.ALQURAN_CLOUD) {
+                    val metaText = when {
+                      reciter.source == ReciterAudioSource.QURAN_COM && reciter.supportsDirectAyahFiles ->
+                        "رسمي • آية بآية"
+                      reciter.source == ReciterAudioSource.QURAN_COM ->
+                        "مصدر رسمي • ${toArabicIndicDigits(reciter.availableSurahs.size)} سورة"
+                      reciter.source == ReciterAudioSource.ALQURAN_CLOUD && reciter.hasMultiBitrateSupport ->
                         "متعدد الجودات • آية بآية"
-                      } else {
+                      reciter.source == ReciterAudioSource.ALQURAN_CLOUD ->
+                        "آية بآية • ${toArabicIndicDigits(reciter.availableSurahs.size)} سورة"
+                      else ->
                         "${toArabicIndicDigits(reciter.availableSurahs.size)} سورة"
-                      },
+                    }
+                    Text(
+                      text = metaText,
                       style = MaterialTheme.typography.bodySmall,
                       color = extended.mutedText,
                       maxLines = 1,

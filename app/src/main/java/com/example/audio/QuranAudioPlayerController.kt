@@ -131,9 +131,10 @@ class QuranAudioPlayerController(
 
   private fun pickDefaultReciterKey(reciters: List<QuranReciterMoshaf>): String {
     if (reciters.isEmpty()) return ""
-    return reciters.firstOrNull { it.key == "aqc_ar.alafasy" }?.key
+    return reciters.firstOrNull { it.key.startsWith("qcom_") && it.reciterName.contains("العفاسي") }?.key
+      ?: reciters.firstOrNull { it.popularityRank == 1 }?.key
+      ?: reciters.firstOrNull { it.key == "aqc_ar.alafasy" }?.key
       ?: reciters.firstOrNull { it.reciterName.contains("العفاسي") }?.key
-      ?: reciters.firstOrNull { it.reciterName.contains("الحصري") }?.key
       ?: reciters.first().key
   }
 
@@ -171,6 +172,18 @@ class QuranAudioPlayerController(
     tier: AudioQualityTier,
   ): String? {
     return when (reciter.source) {
+      ReciterAudioSource.QURAN_COM -> {
+        if (reciter.hasMultiBitrateSupport && reciter.fallbackEditionIdentifier.isNotBlank()) {
+          QuranAudioJsonParser.selectEffectiveBitrate(reciter.availableBitratesKbps, tier).second
+        } else {
+          when (tier) {
+            AudioQualityTier.DATA_SAVER ->
+              "ملاحظة: «${reciter.reciterName}» يوفّر بثًا رسميًا بجودة عالية قياسية (~١٢٨ kbps)."
+            AudioQualityTier.HIGHEST -> null
+            AudioQualityTier.HIGH -> null
+          }
+        }
+      }
       ReciterAudioSource.MP3QURAN -> when (tier) {
         AudioQualityTier.DATA_SAVER ->
           "ملاحظة: «${reciter.reciterName}» يوفّر جودة قياسية واحدة فقط من المصدر (~١٢٨ kbps)، ولا يدعم بت ريت موفّر للبيانات."
@@ -488,6 +501,9 @@ class QuranAudioPlayerController(
 
       try {
         when (reciter.source) {
+          ReciterAudioSource.QURAN_COM -> {
+            runQuranComMemorizationLoop(reciter, surahId, memConfig)
+          }
           ReciterAudioSource.ALQURAN_CLOUD -> {
             runAlQuranMemorizationLoop(reciter, surahId, memConfig)
           }
@@ -506,6 +522,71 @@ class QuranAudioPlayerController(
         )
       }
     }
+  }
+
+  private suspend fun runQuranComMemorizationLoop(
+    reciter: QuranReciterMoshaf,
+    surahId: Int,
+    cfg: MemorizationConfig,
+  ) {
+    // 1) Prefer native Quran.com API v4 ayah-by-ayah audio when matched
+    if (reciter.quranComAyahRecitationId > 0 && repository.isNetworkAvailable()) {
+      val ayahMap = repository.resolveQuranComAyahAudioUrls(reciter, surahId)
+      if (ayahMap.isNotEmpty()) {
+        for (ayah in cfg.startAyah..cfg.endAyah) {
+          val ayahUrl = ayahMap[ayah] ?: continue
+          runReadingCountdown(ayah = ayah, seconds = cfg.readSeconds, cfg = cfg)
+          for (rep in 1..cfg.listenRepeats) {
+            _uiState.value = _uiState.value.copy(
+              isBuffering = true,
+              memorization = _uiState.value.memorization.copy(
+                phase = MemorizationPhase.LISTENING,
+                currentAyah = ayah,
+                remainingReadSeconds = 0,
+                currentRepeatIndex = rep,
+                totalRepeats = cfg.listenRepeats,
+              ),
+            )
+            val ok = playSingleUrlBlocking(ayahUrl, isLocal = false)
+            if (!ok) {
+              _uiState.value = _uiState.value.copy(
+                isBuffering = false,
+                isPlaying = false,
+                memorization = MemorizationRuntimeState(),
+                errorMessage = "تعذر تشغيل الآية ${toArabicIndicDigits(ayah)}. تحقق من الاتصال ثم أعد المحاولة.",
+              )
+              return
+            }
+          }
+        }
+        _uiState.value = _uiState.value.copy(
+          isBuffering = false,
+          isPlaying = false,
+          memorization = MemorizationRuntimeState(),
+          statusNotice = "بارك الله فيك! أتممت ورد الحفظ (من الآية ${toArabicIndicDigits(cfg.startAyah)} إلى ${toArabicIndicDigits(cfg.endAyah)}).",
+        )
+        return
+      }
+    }
+
+    // 2) Fallback to merged AlQuran.cloud ayah-by-ayah edition if available
+    if (reciter.fallbackEditionIdentifier.isNotBlank() && repository.isNetworkAvailable()) {
+      runAlQuranMemorizationLoop(reciter, surahId, cfg)
+      return
+    }
+
+    // 3) Fallback to merged MP3Quran ayah timings if available
+    if (reciter.moshafId > 0) {
+      runMp3QuranMemorizationLoop(reciter, surahId, cfg)
+      return
+    }
+
+    _uiState.value = _uiState.value.copy(
+      isBuffering = false,
+      isPlaying = false,
+      memorization = MemorizationRuntimeState(),
+      errorMessage = "التلاوة آية بآية غير متوفرة لهذا القارئ؛ يمكنك استخدام «التشغيل العادي» أو اختيار قارئ يدعم تلاوة الآيات (مثل العفاسي أو الحصري أو المنشاوي).",
+    )
   }
 
   private suspend fun runAlQuranMemorizationLoop(

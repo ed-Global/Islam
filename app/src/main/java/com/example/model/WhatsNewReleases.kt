@@ -23,6 +23,24 @@ object WhatsNewReleases {
 
   val releases: List<WhatsNewRelease> = listOf(
     WhatsNewRelease(
+      versionName = "2.4.1",
+      headline = "تحديث مصدر التلاوات الصوتية وترتيب أشهر القراء أولًا",
+      features = listOf(
+        WhatsNewFeature(
+          title = "اعتماد API حديث ومستقر (Quran.com v4)",
+          description = "تم ربط المشغّل بـ Quran.com API v4 كمصدر أساسي بجانب MP3Quran v3 والتحقق من الروابط قبل التشغيل لضمان عمل التلاوات وتقليل الأعطال.",
+        ),
+        WhatsNewFeature(
+          title = "أشهر القراء القدامى والجدد في المقدمة",
+          description = "ترتيب قائمة القراء لعرض المشاهير من كبار القراء والجيل الجديد أولًا، مع إزالة التكرار المربك ودعم البحث السريع.",
+        ),
+        WhatsNewFeature(
+          title = "تحويل احتياطي تلقائي عند تعذر الخادم",
+          description = "في حال تعذر رابط أحد المصادر يتحول المشغّل تلقائيًا لمصدر بديل موثوق لنفس القارئ إن توفر.",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
       versionName = "2.4.0",
       headline = "تلاوات القرآن الكريم بعدة قراء وجودات وحفظ أوفلاين",
       features = listOf(

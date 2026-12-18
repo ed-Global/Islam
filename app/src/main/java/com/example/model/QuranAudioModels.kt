@@ -54,12 +54,13 @@ enum class MemorizationPhase {
 }
 
 enum class ReciterAudioSource(val id: String, val labelAr: String) {
+  QURAN_COM("quran_com", "Quran.com"),
   MP3QURAN("mp3quran", "MP3Quran"),
   ALQURAN_CLOUD("alquran_cloud", "AlQuran Cloud");
 
   companion object {
     fun fromId(id: String?): ReciterAudioSource =
-      entries.firstOrNull { it.id == id } ?: MP3QURAN
+      entries.firstOrNull { it.id == id } ?: QURAN_COM
   }
 }
 
@@ -77,6 +78,12 @@ data class QuranReciterMoshaf(
   val availableBitratesKbps: List<Int> = emptyList(),
   val hasMultiBitrateSupport: Boolean = false,
   val supportsDirectAyahFiles: Boolean = false,
+  val quranComChapterReciterId: Int = 0,
+  val quranComAyahRecitationId: Int = 0,
+  val popularityRank: Int = Int.MAX_VALUE,
+  val badgeLabelAr: String = "",
+  val fallbackServerUrl: String = "",
+  val fallbackEditionIdentifier: String = "",
 ) {
   fun supportsSurah(surahId: Int): Boolean =
     availableSurahs.isEmpty() || surahId in availableSurahs

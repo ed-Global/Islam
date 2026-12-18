@@ -97,8 +97,8 @@ class QuranAudioParserTest {
     val cdnInfoJson = """
       {
         "192": ["ar.alafasy", "ar.husary"],
-        "128": ["ar.alafasy", "ar.minshawi"],
-        "64": ["ar.alafasy", "ar.husary", "ar.minshawi"]
+        "128": ["ar.alafasy", "ar.minshawi", "ar.husarymujawwad"],
+        "64": ["ar.alafasy", "ar.husary", "ar.minshawi", "ar.husarymujawwad"]
       }
     """.trimIndent()
     val bitratesMap = QuranAudioJsonParser.parseCdnBitrateInfoJson(cdnInfoJson)
@@ -158,16 +158,210 @@ class QuranAudioParserTest {
   }
 
   @Test
+  fun parseCdnBitrateInfoAndAlQuranEditions_handlesDataArrayAndExcludesAyahOnlyEditions() {
+    val arrayInfoJson = """
+      {
+        "data": [
+          {"identifier": "ar.alafasy", "bitrates": [128, 64]},
+          {"identifier": "ar.husary", "bitrates": ["128", "64"]}
+        ]
+      }
+    """.trimIndent()
+    val parsedMap = QuranAudioJsonParser.parseCdnBitrateInfoJson(arrayInfoJson)
+    assertEquals(listOf(128, 64), parsedMap["ar.alafasy"])
+    assertEquals(listOf(128, 64), parsedMap["ar.husary"])
+
+    val editionsJson = """
+      {
+        "code": 200,
+        "data": [
+          {
+            "identifier": "ar.alafasy",
+            "language": "ar",
+            "name": "مشاري العفاسي",
+            "englishName": "Alafasy",
+            "format": "audio",
+            "type": "versebyverse"
+          },
+          {
+            "identifier": "ar.ayahonlybroken",
+            "language": "ar",
+            "name": "قارئ آيات فقط",
+            "englishName": "AyahOnly",
+            "format": "audio",
+            "type": "versebyverse"
+          }
+        ]
+      }
+    """.trimIndent()
+
+    val filtered = QuranAudioJsonParser.parseAlQuranAudioEditionsJson(
+      rawJson = editionsJson,
+      surahBitratesByEdition = parsedMap,
+    )
+    assertEquals(1, filtered.size)
+    assertEquals("ar.alafasy", filtered.first().editionIdentifier)
+  }
+
+  @Test
+  fun parseQuranComParsers_handlesChapterRecitersAudioUrlsAndAyahFiles() {
+    val chaptersJson = """
+      {
+        "chapter_reciters": [
+          {
+            "id": 7,
+            "name": "Mishari Rashid al-`Afasy",
+            "arabic_name": "مشاري راشد العفاسي",
+            "style": {"name": "Murattal"},
+            "qirat": {"name": "Hafs"}
+          },
+          {
+            "id": 92,
+            "name": "Yasser Al-Dosari",
+            "translated_name": {"name": "ياسر الدوسري", "language_name": "arabic"},
+            "style": "Murattal"
+          }
+        ]
+      }
+    """.trimIndent()
+    val parsedChapters = QuranAudioJsonParser.parseQuranComChapterRecitersJson(chaptersJson)
+    assertEquals(2, parsedChapters.size)
+    assertEquals("qcom_7", parsedChapters[0].key)
+    assertEquals(ReciterAudioSource.QURAN_COM, parsedChapters[0].source)
+    assertEquals("حفص عن عاصم - مرتل", parsedChapters[0].riwayahName)
+    assertEquals("ياسر الدوسري", parsedChapters[1].reciterName)
+    assertEquals("الأكثر شهرة", parsedChapters[1].badgeLabelAr)
+
+    val singleAudioJson = """
+      {"audio_file": {"chapter_id": 1, "audio_url": "//download.quranicaudio.com/qdc/mishari_al_afasy/murattal/1.mp3"}}
+    """.trimIndent()
+    assertEquals(
+      "https://download.quranicaudio.com/qdc/mishari_al_afasy/murattal/1.mp3",
+      QuranAudioJsonParser.parseQuranComChapterAudioUrl(singleAudioJson, surahId = 1),
+    )
+
+    val badHostJson = """
+      {"audio_file": {"chapter_id": 1, "audio_url": "https://evil.example.net/1.mp3"}}
+    """.trimIndent()
+    assertNull(QuranAudioJsonParser.parseQuranComChapterAudioUrl(badHostJson, surahId = 1))
+
+    val listAudioJson = """
+      {"audio_files": [
+        {"chapter_id": 2, "audio_url": "https://audio.qurancdn.com/afs/2.mp3"},
+        {"chapter_id": 18, "audio_url": "https://audio.qurancdn.com/afs/18.mp3"}
+      ]}
+    """.trimIndent()
+    assertEquals(
+      "https://audio.qurancdn.com/afs/18.mp3",
+      QuranAudioJsonParser.parseQuranComChapterAudioUrl(listAudioJson, surahId = 18),
+    )
+
+    val ayahAudioJson = """
+      {"audio_files": [
+        {"verse_key": "1:1", "url": "Alafasy/mp3/001001.mp3"},
+        {"verse_key": "1:2", "url": "//verses.quran.foundation/Alafasy/mp3/001002.mp3"}
+      ]}
+    """.trimIndent()
+    val ayahUrls = QuranAudioJsonParser.parseQuranComAyahAudioUrlsJson(ayahAudioJson)
+    assertEquals("https://verses.quran.foundation/Alafasy/mp3/001001.mp3", ayahUrls[1])
+    assertEquals("https://verses.quran.foundation/Alafasy/mp3/001002.mp3", ayahUrls[2])
+  }
+
+  @Test
+  fun mergeReciterCatalogs_ranksFamousFirstDeduplicatesSafelyAndPreservesFallbacks() {
+    val qcom = QuranAudioJsonParser.parseQuranComChapterRecitersJson(
+      """
+      {
+        "reciters": [
+          {"id": 7, "name": "Mishari Rashid al-Afasy", "arabic_name": "مشاري راشد العفاسي", "style": "Murattal"},
+          {"id": 1, "name": "AbdulBaset AbdulSamad", "arabic_name": "عبد الباسط عبد الصمد", "style": "Mujawwad"}
+        ]
+      }
+      """.trimIndent(),
+    )
+    val qcomAyahs = QuranAudioJsonParser.parseQuranComAyahRecitationsJson(
+      """
+      {
+        "recitations": [
+          {"id": 7, "reciter_name": "Mishari Rashid al-Afasy", "style": "Murattal", "translated_name": {"name": "مشاري العفاسي"}}
+        ]
+      }
+      """.trimIndent(),
+    )
+    val mp3 = QuranAudioJsonParser.parseMp3QuranRecitersJson(
+      """
+      {
+        "reciters": [
+          {
+            "id": 10, "name": "إبراهيم غير معروف",
+            "moshaf": [{"id": 900, "name": "حفص عن عاصم - مرتل", "server": "https://server6.mp3quran.net/xyz/", "surah_list": "1,2,3"}]
+          },
+          {
+            "id": 11, "name": "مشاري العفاسي",
+            "moshaf": [{"id": 101, "name": "حفص عن عاصم - مرتل", "server": "https://server8.mp3quran.net/afs/", "surah_list": "${(1..114).joinToString(",")}"}]
+          },
+          {
+            "id": 12, "name": "إسلام صبحي",
+            "moshaf": [{"id": 505, "name": "حفص عن عاصم - مرتل", "server": "https://server14.mp3quran.net/islam/", "surah_list": "${(1..114).joinToString(",")}"}]
+          },
+          {
+            "id": 13, "name": "سعد الغامدي",
+            "moshaf": [{"id": 601, "name": "حفص عن عاصم - مرتل", "server": "https://server7.mp3quran.net/s_gmd/", "surah_list": "${(1..114).joinToString(",")}"}]
+          },
+          {
+            "id": 14, "name": "خالد الغامدي",
+            "moshaf": [{"id": 602, "name": "حفص عن عاصم - مرتل", "server": "https://server10.mp3quran.net/k_gmd/", "surah_list": "${(1..114).joinToString(",")}"}]
+          }
+        ]
+      }
+      """.trimIndent(),
+    )
+
+    val merged = QuranAudioJsonParser.mergeReciterCatalogs(
+      mp3QuranReciters = mp3,
+      alQuranEditions = emptyList(),
+      quranComReciters = qcom,
+      quranComAyahRecitations = qcomAyahs,
+    )
+
+    // Famous reciters MUST appear before obscure alphabetical ones
+    assertEquals("مشاري راشد العفاسي", merged[0].reciterName)
+    assertEquals(ReciterAudioSource.QURAN_COM, merged[0].source)
+    assertEquals("https://server8.mp3quran.net/afs/", merged[0].fallbackServerUrl)
+    assertEquals(101, merged[0].moshafId)
+    assertEquals(7, merged[0].quranComAyahRecitationId)
+    assertTrue(merged[0].supportsDirectAyahFiles)
+
+    // AbdulBasit (rank 4) before Saad Al-Ghamdi (rank 9) before Islam Sobhi (rank 12)
+    val abdulBasitIdx = merged.indexOfFirst { it.reciterName.contains("عبد الباسط") }
+    val saadIdx = merged.indexOfFirst { it.reciterName == "سعد الغامدي" }
+    val islamIdx = merged.indexOfFirst { it.reciterName == "إسلام صبحي" }
+    val obscureIdx = merged.indexOfFirst { it.reciterName == "إبراهيم غير معروف" }
+    assertTrue(abdulBasitIdx < saadIdx)
+    assertTrue(saadIdx < islamIdx)
+    assertTrue(islamIdx < obscureIdx)
+
+    // Different reciters with the same surname ("سعد الغامدي" vs "خالد الغامدي") must NOT merge!
+    assertEquals(1, merged.count { it.reciterName == "سعد الغامدي" })
+    assertEquals(1, merged.count { it.reciterName == "خالد الغامدي" })
+  }
+
+  @Test
   fun isAllowedAudioUrl_enforcesHttpsAllowlist() {
+    assertTrue(QuranAudioJsonParser.isAllowedAudioUrl("https://api.quran.com/api/v4/resources/chapter_reciters?language=ar"))
+    assertTrue(QuranAudioJsonParser.isAllowedAudioUrl("https://download.quranicaudio.com/qdc/mishari_al_afasy/murattal/1.mp3"))
+    assertTrue(QuranAudioJsonParser.isAllowedAudioUrl("https://audio.qurancdn.com/afs/001.mp3"))
+    assertTrue(QuranAudioJsonParser.isAllowedAudioUrl("https://verses.quran.foundation/Alafasy/mp3/001001.mp3"))
     assertTrue(QuranAudioJsonParser.isAllowedAudioUrl("https://server8.mp3quran.net/afs/001.mp3"))
     assertTrue(QuranAudioJsonParser.isAllowedAudioUrl("https://cdn.islamic.network/quran/audio/128/ar.alafasy/1.mp3"))
     assertTrue(QuranAudioJsonParser.isAllowedAudioUrl("https://api.alquran.cloud/v1/edition/format/audio"))
 
     assertFalse(QuranAudioJsonParser.isAllowedAudioUrl("http://server8.mp3quran.net/afs/001.mp3"))
+    assertFalse(QuranAudioJsonParser.isAllowedAudioUrl("http://download.quranicaudio.com/1.mp3"))
     assertFalse(QuranAudioJsonParser.isAllowedAudioUrl("https://localhost/001.mp3"))
     assertFalse(QuranAudioJsonParser.isAllowedAudioUrl("https://127.0.0.1/001.mp3"))
     assertFalse(QuranAudioJsonParser.isAllowedAudioUrl("https://mp3quran.net@evil.com/001.mp3"))
-    assertFalse(QuranAudioJsonParser.isAllowedAudioUrl("https://attacker.com/mp3quran.net/001.mp3"))
+    assertFalse(QuranAudioJsonParser.isAllowedAudioUrl("https://attacker.com/quran.com/001.mp3"))
   }
 
   @Test
