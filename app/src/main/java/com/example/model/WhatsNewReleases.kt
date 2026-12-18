@@ -23,6 +23,24 @@ object WhatsNewReleases {
 
   val releases: List<WhatsNewRelease> = listOf(
     WhatsNewRelease(
+      versionName = "2.2.0",
+      headline = "تصميم جديد متكامل وهوية بصرية هادئة ومريحة للعين",
+      features = listOf(
+        WhatsNewFeature(
+          title = "مظهر أخضر داكن افتراضي ولمسات ذهبية",
+          description = "نظام ألوان وأبعاد موحّد ببطاقات مستديرة وتباين مريح مع الإبقاء على كافة الثيمات والوضع الفاتح والداكن.",
+        ),
+        WhatsNewFeature(
+          title = "الرئيسية الجديدة وبوابة الأذكار",
+          description = "بطاقة الصلاة القادمة بعدّادها الحي، وشريط المواقيت ووصول سريع، وقسم مستقل للأذكار ببطاقات ملونة وبحث فوري.",
+        ),
+        WhatsNewFeature(
+          title = "تطوير قارئ المصحف الشريف",
+          description = "بطاقة تعريفية في أعلى السورة، وترقيم دائري ذهبي واضح للآيات، وشريط سفلي لرقم الصفحة واسم السورة.",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
       versionName = "2.1.9",
       headline = "تعزيز الحماية وموثوقية النصوص وإصلاحات شاملة",
       features = listOf(

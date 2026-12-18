@@ -17,6 +17,7 @@ object IntentSecurityHelper {
   val ALLOWED_NOTIFICATION_TABS: Set<String> = setOf(
     "HOME",
     "MUSHAF",
+    "ADHKAR",
     "PRAYER_TIMES",
     "TASBEEH",
     "SETTINGS",

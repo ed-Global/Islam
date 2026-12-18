@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -31,6 +32,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.InlineTextContent
+import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -73,6 +76,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -80,6 +84,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -94,11 +100,14 @@ import com.example.model.AppSettings
 import com.example.model.MushafBookmark
 import com.example.model.QuranVerse
 import com.example.model.SurahContent
+import com.example.model.SurahSummary
 import com.example.model.TafsirSources
 import com.example.model.toArabicIndicDigits
 import com.example.ui.components.ArabesqueHeaderBackground
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.AmiriQuranFontFamily
+import com.example.ui.theme.AzkarDimens
+import com.example.ui.theme.CairoFontFamily
 import com.example.ui.theme.LocalAzkarColors
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -220,8 +229,8 @@ fun SurahReaderScreen(
     if (surahContent == null || pageChunks.isEmpty()) return@LaunchedEffect
     val chunkIndex = pageChunks.indexOfFirst { chunk -> chunk.verses.any { it.id == targetAyah } }
     if (chunkIndex >= 0) {
-      val itemOffset = if (surahContent.basmalahText != null) 1 else 0
-      listState.scrollToItem(chunkIndex + itemOffset)
+      val headerItemCount = 1 + if (surahContent.basmalahText != null) 1 else 0
+      listState.scrollToItem(chunkIndex + headerItemCount)
       val targetPage = pageChunks[chunkIndex].page
       if (targetPage > 0) currentVisiblePage = targetPage
       onClearPendingScroll()
@@ -232,7 +241,7 @@ fun SurahReaderScreen(
   val currentPendingScroll by rememberUpdatedState(pendingScrollToAyahId)
   LaunchedEffect(listState, surahContent?.summary?.id, pageChunks.size, totalVerses) {
     if (surahContent == null) return@LaunchedEffect
-    val basmalahOffset = if (surahContent.basmalahText != null) 1 else 0
+    val headerItemCount = 1 + if (surahContent.basmalahText != null) 1 else 0
     snapshotFlow {
       val firstVisible = listState.firstVisibleItemIndex
       val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -240,11 +249,11 @@ fun SurahReaderScreen(
     }
       .distinctUntilChanged()
       .collect { (firstVisible, lastVisible) ->
-        if (lastVisible >= pageChunks.lastIndex + basmalahOffset - 1 && loadedVerseCount < totalVerses) {
+        if (lastVisible >= pageChunks.lastIndex + headerItemCount - 1 && loadedVerseCount < totalVerses) {
           loadedVerseCount = (loadedVerseCount + PROGRESSIVE_BATCH_SIZE).coerceAtMost(totalVerses)
         }
         if (currentPendingScroll != null) return@collect
-        val chunkIdx = (firstVisible - basmalahOffset).coerceIn(0, (pageChunks.size - 1).coerceAtLeast(0))
+        val chunkIdx = (firstVisible - headerItemCount).coerceIn(0, (pageChunks.size - 1).coerceAtLeast(0))
         val topChunk = pageChunks.getOrNull(chunkIdx)
         val topVerseId = topChunk?.verses?.firstOrNull()?.id
         if (topChunk != null && topChunk.page > 0) {
@@ -350,7 +359,9 @@ fun SurahReaderScreen(
 
         if (isSurahLoading && surahContent == null) {
           Box(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+              .fillMaxWidth()
+              .weight(1f),
             contentAlignment = Alignment.Center,
           ) {
             CircularProgressIndicator()
@@ -359,34 +370,38 @@ fun SurahReaderScreen(
           LazyColumn(
             state = listState,
             modifier = Modifier
-              .fillMaxSize()
-              .navigationBarsPadding(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+              .fillMaxWidth()
+              .weight(1f),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
+            item(key = "surah_info_header") {
+              SurahInfoHeaderCard(summary = surahContent.summary)
+            }
+
             val basmalah = surahContent.basmalahText
             if (basmalah != null) {
               item(key = "basmalah_header") {
                 Card(
-                  shape = RoundedCornerShape(18.dp),
+                  shape = MaterialTheme.shapes.large,
                   colors = CardDefaults.cardColors(
                     containerColor = LocalAzkarColors.current.softPrimaryContainer,
                   ),
                   border = BorderStroke(
                     1.dp,
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                    LocalAzkarColors.current.gold.copy(alpha = 0.35f),
                   ),
                   elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                   modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                    .padding(bottom = 4.dp),
                 ) {
                   Text(
                     text = basmalah,
                     fontFamily = AmiriQuranFontFamily,
                     fontSize = (settings.dhikrFontSizeSp + 2f).coerceIn(22f, 44f).sp,
                     lineHeight = ((settings.dhikrFontSizeSp + 2f) * 1.9f).sp,
-                    color = MaterialTheme.colorScheme.primary,
+                    color = LocalAzkarColors.current.gold,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                       .fillMaxWidth()
@@ -417,17 +432,17 @@ fun SurahReaderScreen(
                     )
                     Surface(
                       shape = RoundedCornerShape(12.dp),
-                      color = LocalAzkarColors.current.softPrimaryContainer,
+                      color = LocalAzkarColors.current.goldContainer,
                       border = BorderStroke(
                         1.dp,
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                        LocalAzkarColors.current.gold.copy(alpha = 0.4f),
                       ),
                       modifier = Modifier.padding(horizontal = 10.dp),
                     ) {
                       Text(
                         text = "صفحة ${toArabicIndicDigits(chunk.page)}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = LocalAzkarColors.current.gold,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
                           .padding(horizontal = 10.dp, vertical = 3.dp)
@@ -472,6 +487,12 @@ fun SurahReaderScreen(
               }
             }
           }
+
+          SurahReaderFooterBar(
+            surahName = surahContent.summary.nameAr,
+            currentPage = currentVisiblePage,
+            onJumpPage = { showJumpPageDialog = true },
+          )
         }
       }
 
@@ -849,6 +870,146 @@ fun SurahReaderScreen(
 }
 
 @Composable
+private fun SurahInfoHeaderCard(
+  summary: SurahSummary,
+  modifier: Modifier = Modifier,
+) {
+  val gold = LocalAzkarColors.current.gold
+  val goldContainer = LocalAzkarColors.current.goldContainer
+
+  Card(
+    shape = MaterialTheme.shapes.large,
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.2.dp, gold.copy(alpha = 0.45f)),
+    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    modifier = modifier
+      .fillMaxWidth()
+      .testTag("surah_info_header_card"),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 14.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.weight(1f),
+      ) {
+        Text(
+          text = "ترتيبها",
+          style = MaterialTheme.typography.labelSmall,
+          color = LocalAzkarColors.current.mutedText,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          text = toArabicIndicDigits(summary.id),
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.Bold,
+          color = gold,
+        )
+      }
+
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.weight(1.6f),
+      ) {
+        Text(
+          text = "سُورَةُ",
+          style = MaterialTheme.typography.labelSmall,
+          color = LocalAzkarColors.current.mutedText,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = goldContainer,
+          border = BorderStroke(1.dp, gold.copy(alpha = 0.55f)),
+        ) {
+          Text(
+            text = summary.nameAr,
+            fontFamily = AmiriFontFamily,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            color = gold,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+          )
+        }
+      }
+
+      Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.weight(1f),
+      ) {
+        Text(
+          text = "آياتها",
+          style = MaterialTheme.typography.labelSmall,
+          color = LocalAzkarColors.current.mutedText,
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          text = toArabicIndicDigits(summary.totalVerses),
+          style = MaterialTheme.typography.titleLarge,
+          fontWeight = FontWeight.Bold,
+          color = gold,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun SurahReaderFooterBar(
+  surahName: String,
+  currentPage: Int,
+  onJumpPage: () -> Unit,
+) {
+  val extended = LocalAzkarColors.current
+  Surface(
+    color = extended.navBarSurface,
+    tonalElevation = 0.dp,
+    modifier = Modifier
+      .fillMaxWidth()
+      .navigationBarsPadding(),
+  ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+      HorizontalDivider(color = extended.cardBorder.copy(alpha = 0.7f))
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = surahName,
+          style = MaterialTheme.typography.labelLarge,
+          color = extended.mutedText,
+        )
+
+        if (currentPage > 0) {
+          Surface(
+            onClick = onJumpPage,
+            shape = RoundedCornerShape(10.dp),
+            color = extended.goldContainer,
+            border = BorderStroke(1.dp, extended.gold.copy(alpha = 0.35f)),
+            modifier = Modifier.testTag("reader_bottom_page_button"),
+          ) {
+            Text(
+              text = "${toArabicIndicDigits(currentPage)} / ٦٠٤",
+              style = MaterialTheme.typography.labelLarge,
+              color = extended.gold,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
 private fun QuranChunkParagraph(
   verses: List<QuranVerse>,
   selectedAyahId: Int?,
@@ -857,12 +1018,12 @@ private fun QuranChunkParagraph(
   onTapAyah: (Int) -> Unit,
 ) {
   val primary = MaterialTheme.colorScheme.primary
-  val accent = LocalAzkarColors.current.accent
+  val gold = LocalAzkarColors.current.gold
   val highlightBg = primary.copy(alpha = 0.22f)
-  val bookmarkBg = accent.copy(alpha = 0.14f)
+  val bookmarkBg = gold.copy(alpha = 0.14f)
   val onSurface = MaterialTheme.colorScheme.onSurface
 
-  val annotated = remember(verses, selectedAyahId, bookmarkedAyahIds, primary, accent, onSurface) {
+  val annotated = remember(verses, selectedAyahId, bookmarkedAyahIds, primary, gold, onSurface) {
     buildAnnotatedString {
       verses.forEachIndexed { idx, verse ->
         val isSelected = verse.id == selectedAyahId
@@ -878,18 +1039,10 @@ private fun QuranChunkParagraph(
           append(verse.text)
           append(" ")
         }
-        withStyle(
-          SpanStyle(
-            color = if (isSelected) primary else accent,
-            background = when {
-              isSelected -> highlightBg
-              isBookmarked -> bookmarkBg
-              else -> Color.Unspecified
-            },
-          ),
-        ) {
-          append("﴿${toArabicIndicDigits(verse.id)}﴾")
-        }
+        appendInlineContent(
+          id = "ayah_${verse.id}",
+          alternateText = "﴿${toArabicIndicDigits(verse.id)}﴾",
+        )
         pop()
 
         if (idx < verses.lastIndex) {
@@ -899,21 +1052,79 @@ private fun QuranChunkParagraph(
     }
   }
 
+  val inlineContent = remember(verses, selectedAyahId, fontSizeSp, primary, gold) {
+    val badgeSizeSp = (fontSizeSp * 1.18f).coerceIn(22f, 44f)
+    verses.associate { verse ->
+      val isSelected = verse.id == selectedAyahId
+      val ringColor = if (isSelected) primary else gold
+      val labelScale = when {
+        verse.id >= 100 -> 0.42f
+        verse.id >= 10 -> 0.48f
+        else -> 0.56f
+      }
+      val numberTextSize = (fontSizeSp * labelScale).coerceIn(10f, 18f).sp
+
+      "ayah_${verse.id}" to InlineTextContent(
+        placeholder = Placeholder(
+          width = badgeSizeSp.sp,
+          height = badgeSizeSp.sp,
+          placeholderVerticalAlign = PlaceholderVerticalAlign.Center,
+        ),
+      ) {
+        Box(
+          modifier = Modifier.fillMaxSize(),
+          contentAlignment = Alignment.Center,
+        ) {
+          Canvas(modifier = Modifier.fillMaxSize()) {
+            val radius = (size.minDimension / 2f) * 0.88f
+            val outerStroke = Stroke(width = (size.minDimension * 0.08f).coerceAtLeast(1.4f))
+            val innerStroke = Stroke(width = (size.minDimension * 0.045f).coerceAtLeast(0.8f))
+            drawCircle(
+              color = ringColor.copy(alpha = if (isSelected) 0.22f else 0.12f),
+              radius = radius,
+            )
+            drawCircle(
+              color = ringColor,
+              radius = radius,
+              style = outerStroke,
+            )
+            drawCircle(
+              color = ringColor.copy(alpha = 0.5f),
+              radius = radius * 0.78f,
+              style = innerStroke,
+            )
+          }
+          Text(
+            text = toArabicIndicDigits(verse.id),
+            fontFamily = CairoFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = numberTextSize,
+            lineHeight = numberTextSize,
+            color = ringColor,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+          )
+        }
+      }
+    }
+  }
+
   var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
 
   Card(
-    shape = RoundedCornerShape(18.dp),
+    shape = MaterialTheme.shapes.large,
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+    border = BorderStroke(AzkarDimens.BorderWidth, LocalAzkarColors.current.cardBorder),
     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     modifier = Modifier.fillMaxWidth(),
   ) {
     Text(
       text = annotated,
+      inlineContent = inlineContent,
       style = TextStyle(
         fontFamily = AmiriQuranFontFamily,
         fontSize = fontSizeSp.sp,
-        lineHeight = (fontSizeSp * 2.05f).sp,
+        lineHeight = (fontSizeSp * 2.15f).sp,
         textAlign = TextAlign.Start,
       ),
       onTextLayout = { layoutResult = it },

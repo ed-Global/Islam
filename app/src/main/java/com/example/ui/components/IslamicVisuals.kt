@@ -68,9 +68,10 @@ import com.example.ui.theme.LocalAzkarColors
 fun ArabesqueHeaderBackground(
   modifier: Modifier = Modifier,
 ) {
-  val primary = MaterialTheme.colorScheme.primary
-  val primaryDark = LocalAzkarColors.current.primaryDark
-  val accent = LocalAzkarColors.current.accent
+  val extended = LocalAzkarColors.current
+  val gradientStart = extended.headerGradientStart
+  val gradientEnd = extended.headerGradientEnd
+  val accent = extended.gold
 
   Box(
     modifier = modifier.drawWithCache {
@@ -80,12 +81,12 @@ fun ArabesqueHeaderBackground(
       val canvas = Canvas(bitmap)
       val drawScope = CanvasDrawScope()
 
-      val gradientBrush = Brush.linearGradient(colors = listOf(primaryDark, primary))
+      val gradientBrush = Brush.verticalGradient(colors = listOf(gradientStart, gradientEnd))
       val step = 68.dp.toPx()
       val radius = step * 0.28f
       val half = (radius * 1.42f) / 2f
-      val stroke = Stroke(width = 1.2.dp.toPx())
-      val patternColor = Color.White.copy(alpha = 0.08f)
+      val stroke = Stroke(width = 1.1.dp.toPx())
+      val patternColor = Color.White.copy(alpha = 0.06f)
       val accentDot = accent.copy(alpha = 0.14f)
       val dotRadius = 2.dp.toPx()
 
@@ -171,8 +172,8 @@ fun CircularProgressCounterButton(
   )
 
   val primaryColor = MaterialTheme.colorScheme.primary
-  val accentColor = LocalAzkarColors.current.accent
-  val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+  val goldColor = LocalAzkarColors.current.gold
+  val trackColor = LocalAzkarColors.current.cardBorder
 
   Box(
     modifier = modifier
@@ -196,7 +197,7 @@ fun CircularProgressCounterButton(
           val inset = stroke.width / 2f + 2.dp.toPx()
           val topLeft = Offset(inset, inset)
           val arcSize = Size(this.size.width - inset * 2, this.size.height - inset * 2)
-          val activeColor = if (isCompleted) accentColor else primaryColor
+          val activeColor = if (isCompleted) primaryColor else goldColor
 
           onDrawBehind {
             drawArc(
@@ -225,7 +226,7 @@ fun CircularProgressCounterButton(
     Surface(
       modifier = Modifier.size(size - 24.dp),
       shape = CircleShape,
-      color = if (isCompleted) accentColor.copy(alpha = 0.16f) else primaryColor.copy(alpha = 0.08f),
+      color = if (isCompleted) primaryColor.copy(alpha = 0.16f) else goldColor.copy(alpha = 0.10f),
     ) {
       Column(
         modifier = Modifier.fillMaxSize(),
@@ -249,7 +250,7 @@ fun CircularProgressCounterButton(
             text = remaining.toString(),
             fontSize = 32.sp,
             fontWeight = FontWeight.Bold,
-            color = primaryColor,
+            color = goldColor,
           )
           Text(
             text = label,

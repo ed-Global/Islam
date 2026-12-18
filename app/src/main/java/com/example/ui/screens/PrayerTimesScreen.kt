@@ -2,7 +2,9 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -32,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -123,8 +127,12 @@ fun PrayerTimesScreen(
   onRetryGps: () -> Unit,
   onRequestLocationPermission: () -> Unit,
   onCheckDateRollover: () -> Unit,
+  onBack: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
+  if (onBack != null) {
+    BackHandler(onBack = onBack)
+  }
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   val context = LocalContext.current
 
@@ -196,7 +204,10 @@ fun PrayerTimesScreen(
   val listState = rememberLazyListState()
 
   BoxWithConstraints(
-    modifier = modifier.fillMaxSize(),
+    modifier = modifier
+      .fillMaxSize()
+      .background(MaterialTheme.colorScheme.background)
+      .navigationBarsPadding(),
     contentAlignment = Alignment.TopCenter,
   ) {
     val isWidePane = maxWidth >= 740.dp
@@ -211,7 +222,7 @@ fun PrayerTimesScreen(
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .clip(RoundedCornerShape(bottomStart = 26.dp, bottomEnd = 26.dp)),
+          .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)),
       ) {
         ArabesqueHeaderBackground(modifier = Modifier.matchParentSize())
         Column(
@@ -229,6 +240,26 @@ fun PrayerTimesScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
+            if (onBack != null) {
+              Surface(
+                onClick = onBack,
+                shape = CircleShape,
+                color = Color.White.copy(alpha = 0.16f),
+                modifier = Modifier
+                  .size(48.dp)
+                  .testTag("prayer_back_button"),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "رجوع",
+                    tint = Color.White,
+                  )
+                }
+              }
+              Spacer(modifier = Modifier.width(10.dp))
+            }
+
             Column(modifier = Modifier.weight(1f)) {
               Text(
                 text = "مواعيد الصلاة",
@@ -800,7 +831,7 @@ private fun PrayerTimeRowCard(
   val prayerLabel = displayPrayerName(entry.prayerId, isFriday)
 
   Card(
-    shape = MaterialTheme.shapes.medium,
+    shape = MaterialTheme.shapes.large,
     colors = CardDefaults.cardColors(
       containerColor = if (isNext) {
         LocalAzkarColors.current.softPrimaryContainer
@@ -839,7 +870,7 @@ private fun PrayerTimeRowCard(
             imageVector = prayerIcon(entry.prayerId),
             contentDescription = prayerLabel,
             tint = if (isNext) {
-              Color.White
+              MaterialTheme.colorScheme.onPrimary
             } else if (isPassed) {
               LocalAzkarColors.current.mutedText
             } else {
@@ -1282,7 +1313,7 @@ private fun CityPickerRow(
             Icon(
               imageVector = Icons.Rounded.Check,
               contentDescription = "مختار",
-              tint = Color.White,
+              tint = MaterialTheme.colorScheme.onPrimary,
               modifier = Modifier.size(18.dp),
             )
           }

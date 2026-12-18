@@ -1407,13 +1407,13 @@ fun SettingsScreen(
                 ),
             ) {
               Text(
-                text = "الإعدادات",
+                text = "الملف",
                 style = MaterialTheme.typography.headlineMedium,
                 color = Color.White,
               )
               Spacer(modifier = Modifier.height(4.dp))
               Text(
-                text = "تخصيص المظهر والسلوك والنسخ الاحتياطي",
+                text = "الإعدادات والتخصيص والنسخ الاحتياطي",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White.copy(alpha = 0.88f),
               )

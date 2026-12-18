@@ -227,7 +227,7 @@ class AdhkarRepository(private val context: Context) {
     context.azkarDataStore.data.map { prefs ->
       AppSettings(
         themeId = AppThemeId.fromId(prefs[Keys.THEME_ID] ?: AppThemeId.ISLAMIC_GREEN.id),
-        themeMode = ThemeMode.fromId(prefs[Keys.THEME_MODE] ?: ThemeMode.AUTO.id),
+        themeMode = ThemeMode.fromId(prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.id),
         dhikrFontSizeSp = (prefs[Keys.FONT_SIZE] ?: 26f).coerceIn(20f, 48f),
         dhikrFontChoice = DhikrFontChoice.fromId(prefs[Keys.FONT_CHOICE] ?: DhikrFontChoice.AMIRI.id),
         hapticEnabled = prefs[Keys.HAPTIC_ENABLED] ?: true,

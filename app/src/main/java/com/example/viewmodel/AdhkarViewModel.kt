@@ -21,6 +21,7 @@ import com.example.model.DhikrInfo
 import com.example.model.DhikrItem
 import com.example.model.GpsUiStatus
 import com.example.model.HapticStrength
+import com.example.model.HomeSubScreen
 import com.example.model.IqamaIntervals
 import com.example.model.MushafBookmark
 import com.example.model.MushafReadingPosition
@@ -335,6 +336,12 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val _currentTab = MutableStateFlow(AppTab.HOME)
   val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
 
+  private val _homeSubScreen = MutableStateFlow(HomeSubScreen.NONE)
+  val homeSubScreen: StateFlow<HomeSubScreen> = _homeSubScreen.asStateFlow()
+
+  private val _dhikrHeaderAyahText = MutableStateFlow("")
+  val dhikrHeaderAyahText: StateFlow<String> = _dhikrHeaderAyahText.asStateFlow()
+
   private val _activeCategoryId = MutableStateFlow<String?>(null)
   val activeCategoryId: StateFlow<String?> = _activeCategoryId.asStateFlow()
 
@@ -480,11 +487,13 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       val initialReadingPos = mushafRepository.readingPositionFlow.first()
       val initialBookmarks = mushafRepository.bookmarksFlow.first()
       val surahs = mushafRepository.loadSurahSummaries()
+      val headerAyah = mushafRepository.getSurahAyahText(33, 41).orEmpty()
       if (!hasDirtyReadingPosition) {
         _mushafReadingPosition.value = initialReadingPos
       }
       _mushafBookmarks.value = initialBookmarks
       _surahSummaries.value = surahs
+      _dhikrHeaderAyahText.value = headerAyah
     }
   }
 
@@ -871,8 +880,32 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     _openedAfterPrayerCycle.value = null
     _activeCategoryId.value = null
     _showCategoryCompleted.value = false
+    _homeSubScreen.value = HomeSubScreen.NONE
     closeSurah()
     _currentTab.value = tab
+  }
+
+  fun openPrayerTimes() {
+    selectTab(AppTab.HOME)
+    _homeSubScreen.value = HomeSubScreen.PRAYER_TIMES
+  }
+
+  fun openTasbeeh() {
+    selectTab(AppTab.HOME)
+    _homeSubScreen.value = HomeSubScreen.TASBEEH
+  }
+
+  fun closeHomeSubScreen() {
+    _homeSubScreen.value = HomeSubScreen.NONE
+  }
+
+  fun openResumeReading() {
+    val pos = _mushafReadingPosition.value
+    if (pos != null) {
+      openSurah(pos.surahId, pos.ayahId)
+    } else {
+      openSurah(1, null)
+    }
   }
 
   // Mushaf actions

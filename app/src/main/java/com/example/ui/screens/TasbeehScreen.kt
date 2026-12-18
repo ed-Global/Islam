@@ -1,8 +1,10 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -32,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Tune
@@ -97,8 +101,12 @@ fun TasbeehScreen(
   onUpdateCustomText: (String) -> Unit,
   onSelectTarget: (Int) -> Unit,
   onResetSession: () -> Unit,
+  onBack: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
+  if (onBack != null) {
+    BackHandler(onBack = onBack)
+  }
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   var showResetDialog by rememberSaveable { mutableStateOf(false) }
   var showCustomTargetDialog by rememberSaveable { mutableStateOf(false) }
@@ -309,7 +317,10 @@ fun TasbeehScreen(
   }
 
   BoxWithConstraints(
-    modifier = modifier.fillMaxSize(),
+    modifier = modifier
+      .fillMaxSize()
+      .background(MaterialTheme.colorScheme.background)
+      .navigationBarsPadding(),
     contentAlignment = Alignment.TopCenter,
   ) {
     val isWideOrLandscape = maxWidth >= 680.dp || (maxWidth >= 520.dp && maxHeight < 640.dp)
@@ -486,35 +497,61 @@ fun TasbeehScreen(
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)),
+          .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)),
       ) {
         ArabesqueHeaderBackground(modifier = Modifier.matchParentSize())
-        Column(
+        Box(
           modifier = Modifier
             .fillMaxWidth()
             .padding(
               top = statusBarTop + 14.dp,
-              bottom = 14.dp,
+              bottom = 16.dp,
               start = 20.dp,
               end = 20.dp,
             ),
-          horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-          Text(
-            text = "السبحة الإلكترونية",
-            style = MaterialTheme.typography.titleLarge,
-            color = Color.White,
-          )
-          Spacer(modifier = Modifier.height(4.dp))
-          Text(
-            text = activeLabel,
-            fontFamily = dhikrFontFamily,
-            fontSize = 23.sp,
-            color = LocalAzkarColors.current.accent,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
+          if (onBack != null) {
+            Surface(
+              onClick = onBack,
+              shape = CircleShape,
+              color = Color.White.copy(alpha = 0.16f),
+              modifier = Modifier
+                .align(Alignment.TopStart)
+                .size(48.dp)
+                .testTag("tasbeeh_back_button"),
+            ) {
+              Box(contentAlignment = Alignment.Center) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                  contentDescription = "رجوع",
+                  tint = Color.White,
+                )
+              }
+            }
+          }
+
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = if (onBack != null) 54.dp else 0.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+          ) {
+            Text(
+              text = "السبحة الإلكترونية",
+              style = MaterialTheme.typography.titleLarge,
+              color = Color.White,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+              text = activeLabel,
+              fontFamily = dhikrFontFamily,
+              fontSize = 23.sp,
+              color = LocalAzkarColors.current.accent,
+              textAlign = TextAlign.Center,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
         }
       }
 

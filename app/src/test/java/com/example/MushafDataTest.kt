@@ -7,6 +7,7 @@ import com.example.model.TafsirSources
 import com.example.model.computeNextAyahRef
 import com.example.model.computePreviousAyahRef
 import com.example.model.toArabicIndicDigits
+import com.example.ui.screens.HomeQuickAccessSurahs
 import com.example.ui.screens.parseMushafPageInput
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -173,5 +174,24 @@ class MushafDataTest {
       threwCleanly = true
     }
     assertTrue("Expected IllegalArgumentException for empty JSON number", threwCleanly)
+  }
+
+  @Test
+  fun adhkarHeaderAyahAndQuickAccessSurahsExistInBundledQuran() {
+    val dataDir = resolveAssetsDir()
+    val catalog = MushafDataParser.parseQuranJson(File(dataDir, "quran.json").readText(Charsets.UTF_8))
+
+    val ahzab41 = catalog.versesBySurahId[33]?.firstOrNull { it.id == 41 }?.text
+    assertFalse("Surah 33 Ayah 41 must exist in bundled quran.json", ahzab41.isNullOrBlank())
+
+    val quickSurahs = listOf(
+      HomeQuickAccessSurahs.SURAH_AL_BAQARAH_ID,
+      HomeQuickAccessSurahs.SURAH_AL_KAHF_ID,
+      HomeQuickAccessSurahs.SURAH_AL_MULK_ID,
+    )
+    assertEquals(listOf(2, 18, 67), quickSurahs)
+    for (surahId in quickSurahs) {
+      assertTrue("Missing quick access surah $surahId", catalog.summaries.any { it.id == surahId })
+    }
   }
 }

@@ -272,7 +272,7 @@ fun MushafScreen(
                     Icon(
                       imageVector = Icons.Rounded.PlayArrow,
                       contentDescription = null,
-                      tint = Color.White,
+                      tint = MaterialTheme.colorScheme.onPrimary,
                     )
                   }
                 }

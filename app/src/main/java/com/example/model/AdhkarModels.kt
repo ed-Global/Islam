@@ -5,9 +5,14 @@ import androidx.compose.runtime.Immutable
 enum class AppTab {
   HOME,
   MUSHAF,
+  ADHKAR,
+  SETTINGS,
+}
+
+enum class HomeSubScreen {
+  NONE,
   PRAYER_TIMES,
   TASBEEH,
-  SETTINGS,
 }
 
 enum class AppThemeId(
@@ -95,7 +100,7 @@ data class AdhkarCategory(
 @Immutable
 data class AppSettings(
   val themeId: AppThemeId = AppThemeId.ISLAMIC_GREEN,
-  val themeMode: ThemeMode = ThemeMode.AUTO,
+  val themeMode: ThemeMode = ThemeMode.DARK,
   val dhikrFontSizeSp: Float = 26f,
   val dhikrFontChoice: DhikrFontChoice = DhikrFontChoice.AMIRI,
   val hapticEnabled: Boolean = true,

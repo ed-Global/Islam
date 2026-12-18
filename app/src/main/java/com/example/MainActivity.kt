@@ -36,22 +36,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.RadioButtonChecked
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.RadioButtonChecked
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -65,7 +66,6 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,9 +88,10 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.model.AppTab
+import com.example.model.HomeSubScreen
 import com.example.notifications.AzkarNotificationManager
 import com.example.security.IntentSecurityHelper
-import com.example.util.AfterPrayerCycleHelper
+import com.example.ui.screens.AdhkarScreen
 import com.example.ui.screens.BatteryGuideScreen
 import com.example.ui.screens.CountryCityPickerSection
 import com.example.ui.screens.DhikrScreen
@@ -103,6 +104,8 @@ import com.example.ui.screens.SurahReaderScreen
 import com.example.ui.screens.TasbeehScreen
 import com.example.ui.screens.WhatsNewDialog
 import com.example.ui.theme.AzkariTheme
+import com.example.ui.theme.LocalAzkarColors
+import com.example.util.AfterPrayerCycleHelper
 import com.example.util.LocationHelper
 import com.example.viewmodel.AdhkarViewModel
 import com.example.viewmodel.WelcomeStep
@@ -132,18 +135,12 @@ private val NavDestinations = listOf(
   NavDestination(AppTab.HOME, "الرئيسية", Icons.Rounded.Home, Icons.Outlined.Home),
   NavDestination(
     AppTab.MUSHAF,
-    "المصحف",
+    "القرآن",
     Icons.AutoMirrored.Rounded.MenuBook,
     Icons.AutoMirrored.Outlined.MenuBook,
   ),
-  NavDestination(AppTab.PRAYER_TIMES, "المواقيت", Icons.Rounded.Schedule, Icons.Outlined.Schedule),
-  NavDestination(
-    AppTab.TASBEEH,
-    "السبحة",
-    Icons.Rounded.RadioButtonChecked,
-    Icons.Outlined.RadioButtonChecked,
-  ),
-  NavDestination(AppTab.SETTINGS, "الإعدادات", Icons.Rounded.Settings, Icons.Outlined.Settings),
+  NavDestination(AppTab.ADHKAR, "الأذكار", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome),
+  NavDestination(AppTab.SETTINGS, "الملف", Icons.Rounded.Person, Icons.Outlined.Person),
 )
 
 class MainActivity : ComponentActivity() {
@@ -174,6 +171,8 @@ class MainActivity : ComponentActivity() {
       val notificationSettingsLoaded by viewModel.notificationSettingsLoaded.collectAsStateWithLifecycle()
       val exactAlarmFeedback by viewModel.exactAlarmFeedback.collectAsStateWithLifecycle()
       val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
+      val homeSubScreen by viewModel.homeSubScreen.collectAsStateWithLifecycle()
+      val dhikrHeaderAyahText by viewModel.dhikrHeaderAyahText.collectAsStateWithLifecycle()
       val activeCategoryId by viewModel.activeCategoryId.collectAsStateWithLifecycle()
       val currentDhikrIndex by viewModel.currentDhikrIndex.collectAsStateWithLifecycle()
       val showCompleted by viewModel.showCategoryCompleted.collectAsStateWithLifecycle()
@@ -415,17 +414,17 @@ class MainActivity : ComponentActivity() {
         }
 
         if (!validatedCatId.isNullOrBlank()) {
-          viewModel.selectTab(AppTab.HOME)
+          viewModel.selectTab(AppTab.ADHKAR)
           viewModel.openCategory(validatedCatId, validatedCycleKey)
         } else if (!targetTab.isNullOrBlank()) {
-          val destTab = when (targetTab) {
-            "PRAYER_TIMES" -> AppTab.PRAYER_TIMES
-            "MUSHAF" -> AppTab.MUSHAF
-            "TASBEEH" -> AppTab.TASBEEH
-            "SETTINGS" -> AppTab.SETTINGS
-            else -> AppTab.HOME
+          when (targetTab) {
+            "PRAYER_TIMES" -> viewModel.openPrayerTimes()
+            "TASBEEH" -> viewModel.openTasbeeh()
+            "ADHKAR" -> viewModel.selectTab(AppTab.ADHKAR)
+            "MUSHAF" -> viewModel.selectTab(AppTab.MUSHAF)
+            "SETTINGS" -> viewModel.selectTab(AppTab.SETTINGS)
+            else -> viewModel.selectTab(AppTab.HOME)
           }
-          viewModel.selectTab(destTab)
         }
       }
 
@@ -458,7 +457,7 @@ class MainActivity : ComponentActivity() {
         }
       }
 
-      LaunchedEffect(currentTab, activeCategoryId) {
+      LaunchedEffect(currentTab, activeCategoryId, homeSubScreen) {
         lastBackPressAt = 0L
       }
 
@@ -753,6 +752,32 @@ class MainActivity : ComponentActivity() {
             onOpenPage = viewModel::openPage,
             onBack = viewModel::closeSurah,
           )
+        } else if (currentTab == AppTab.HOME && homeSubScreen == HomeSubScreen.PRAYER_TIMES) {
+          PrayerTimesScreen(
+            schedule = prayerSchedule,
+            prayerSettings = prayerSettings,
+            appSettings = settings,
+            gpsStatus = gpsStatus,
+            onSelectCountry = viewModel::selectPrayerCountry,
+            onSelectCity = viewModel::selectPrayerCity,
+            onEnableGpsMode = { requestGpsWithPermission(true) },
+            onRetryGps = { requestGpsWithPermission(false) },
+            onRequestLocationPermission = { requestGpsWithPermission(false) },
+            onCheckDateRollover = viewModel::recalculatePrayerScheduleIfDateChanged,
+            onBack = viewModel::closeHomeSubScreen,
+          )
+        } else if (currentTab == AppTab.HOME && homeSubScreen == HomeSubScreen.TASBEEH) {
+          TasbeehScreen(
+            tasbeehState = tasbeehState,
+            activeLabel = viewModel.getActiveTasbeehLabel(tasbeehState),
+            settings = settings,
+            onTap = viewModel::tapTasbeeh,
+            onSelectPreset = viewModel::selectTasbeehPreset,
+            onUpdateCustomText = viewModel::updateTasbeehCustomText,
+            onSelectTarget = viewModel::selectTasbeehTarget,
+            onResetSession = viewModel::resetTasbeehSession,
+            onBack = viewModel::closeHomeSubScreen,
+          )
         } else {
           BackHandler(enabled = currentTab != AppTab.HOME) {
             snackbarHostState.currentSnackbarData?.dismiss()
@@ -790,15 +815,21 @@ class MainActivity : ComponentActivity() {
             when (currentTab) {
               AppTab.HOME -> HomeScreen(
                 categories = categories,
-                searchIndex = searchIndex,
                 dailyProgress = dailyProgress,
                 afterPrayerProgress = afterPrayerProgress,
                 afterPrayerCycle = currentAfterPrayerCycle,
+                prayerSchedule = prayerSchedule,
+                prayerSettings = prayerSettings,
                 tasbeehState = tasbeehState,
+                mushafReadingPosition = mushafReadingPosition,
                 settings = settings,
                 onOpenCategory = { catId -> viewModel.openCategory(catId) },
-                onOpenDhikr = viewModel::openCategoryAtItem,
-                onOpenTasbeeh = { viewModel.selectTab(AppTab.TASBEEH) },
+                onOpenAllAdhkar = { viewModel.selectTab(AppTab.ADHKAR) },
+                onOpenPrayerTimes = viewModel::openPrayerTimes,
+                onOpenTasbeeh = viewModel::openTasbeeh,
+                onOpenSurah = viewModel::openSurah,
+                onResumeReading = viewModel::openResumeReading,
+                onCheckDateRollover = viewModel::recalculatePrayerScheduleIfDateChanged,
                 integrityWarning = integrityWarning,
                 modifier = modifier,
               )
@@ -814,29 +845,16 @@ class MainActivity : ComponentActivity() {
                 modifier = modifier,
               )
 
-              AppTab.PRAYER_TIMES -> PrayerTimesScreen(
-                schedule = prayerSchedule,
-                prayerSettings = prayerSettings,
-                appSettings = settings,
-                gpsStatus = gpsStatus,
-                onSelectCountry = viewModel::selectPrayerCountry,
-                onSelectCity = viewModel::selectPrayerCity,
-                onEnableGpsMode = { requestGpsWithPermission(true) },
-                onRetryGps = { requestGpsWithPermission(false) },
-                onRequestLocationPermission = { requestGpsWithPermission(false) },
-                onCheckDateRollover = viewModel::recalculatePrayerScheduleIfDateChanged,
-                modifier = modifier,
-              )
-
-              AppTab.TASBEEH -> TasbeehScreen(
-                tasbeehState = tasbeehState,
-                activeLabel = viewModel.getActiveTasbeehLabel(tasbeehState),
-                settings = settings,
-                onTap = viewModel::tapTasbeeh,
-                onSelectPreset = viewModel::selectTasbeehPreset,
-                onUpdateCustomText = viewModel::updateTasbeehCustomText,
-                onSelectTarget = viewModel::selectTasbeehTarget,
-                onResetSession = viewModel::resetTasbeehSession,
+              AppTab.ADHKAR -> AdhkarScreen(
+                categories = categories,
+                searchIndex = searchIndex,
+                dailyProgress = dailyProgress,
+                afterPrayerProgress = afterPrayerProgress,
+                afterPrayerCycle = currentAfterPrayerCycle,
+                headerAyahText = dhikrHeaderAyahText,
+                onOpenCategory = { catId -> viewModel.openCategory(catId) },
+                onOpenDhikr = viewModel::openCategoryAtItem,
+                integrityWarning = integrityWarning,
                 modifier = modifier,
               )
 
@@ -947,7 +965,7 @@ private fun AzkariMainShell(
             .padding(innerPadding),
         ) {
           NavigationRail(
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = LocalAzkarColors.current.navBarSurface,
           ) {
             Spacer(modifier = Modifier.height(16.dp))
             NavDestinations.forEach { dest ->
@@ -962,6 +980,13 @@ private fun AzkariMainShell(
                   )
                 },
                 label = { Text(dest.label) },
+                colors = NavigationRailItemDefaults.colors(
+                  selectedIconColor = MaterialTheme.colorScheme.primary,
+                  selectedTextColor = MaterialTheme.colorScheme.primary,
+                  indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                  unselectedIconColor = LocalAzkarColors.current.mutedText,
+                  unselectedTextColor = LocalAzkarColors.current.mutedText,
+                ),
                 modifier = Modifier.testTag("nav_${dest.tab.name.lowercase()}"),
               )
               Spacer(modifier = Modifier.height(8.dp))
@@ -969,7 +994,7 @@ private fun AzkariMainShell(
           }
           VerticalDivider(
             modifier = Modifier.fillMaxHeight(),
-            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+            color = LocalAzkarColors.current.cardBorder.copy(alpha = 0.65f),
           )
           content(
             Modifier
@@ -986,23 +1011,36 @@ private fun AzkariMainShell(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-          NavigationBar(
-            containerColor = MaterialTheme.colorScheme.surface,
-          ) {
-            NavDestinations.forEach { dest ->
-              val selected = currentTab == dest.tab
-              NavigationBarItem(
-                selected = selected,
-                onClick = { onSelectTab(dest.tab) },
-                icon = {
-                  Icon(
-                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                    contentDescription = dest.label,
-                  )
-                },
-                label = { Text(dest.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                modifier = Modifier.testTag("nav_${dest.tab.name.lowercase()}"),
-              )
+          Column {
+            HorizontalDivider(
+              color = LocalAzkarColors.current.cardBorder.copy(alpha = 0.7f),
+            )
+            NavigationBar(
+              containerColor = LocalAzkarColors.current.navBarSurface,
+              tonalElevation = 0.dp,
+            ) {
+              NavDestinations.forEach { dest ->
+                val selected = currentTab == dest.tab
+                NavigationBarItem(
+                  selected = selected,
+                  onClick = { onSelectTab(dest.tab) },
+                  icon = {
+                    Icon(
+                      imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                      contentDescription = dest.label,
+                    )
+                  },
+                  label = { Text(dest.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                  colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                    unselectedIconColor = LocalAzkarColors.current.mutedText,
+                    unselectedTextColor = LocalAzkarColors.current.mutedText,
+                  ),
+                  modifier = Modifier.testTag("nav_${dest.tab.name.lowercase()}"),
+                )
+              }
             }
           }
         },

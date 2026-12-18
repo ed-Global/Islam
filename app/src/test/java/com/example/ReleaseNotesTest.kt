@@ -1,9 +1,13 @@
 package com.example
 
 import com.example.model.AppLinks
+import com.example.model.AppSettings
 import com.example.model.OnboardingFlags
 import com.example.model.PrayerSettings
+import com.example.model.ThemeMode
 import com.example.model.WhatsNewReleases
+import com.example.security.IntentSecurityHelper
+import com.example.ui.screens.greetingForHour
 import com.example.viewmodel.WelcomeStep
 import com.example.viewmodel.isLocationConfigured
 import com.example.viewmodel.resolveInitialWelcomeStep
@@ -28,7 +32,11 @@ class ReleaseNotesTest {
   }
 
   @Test
-  fun whatsNewReleasesContainVersion218AndTriggerOncePerVersion() {
+  fun whatsNewReleasesContainVersion220AndTriggerOncePerVersion() {
+    val release220 = WhatsNewReleases.forVersion("2.2.0")
+    assertEquals("2.2.0", release220.versionName)
+    assertTrue(release220.features.size >= 3)
+
     val release219 = WhatsNewReleases.forVersion("2.1.9")
     assertEquals("2.1.9", release219.versionName)
     assertTrue(release219.features.size >= 3)
@@ -60,10 +68,23 @@ class ReleaseNotesTest {
     assertEquals("2.1.2", release.versionName)
     assertTrue(release.features.size >= 5)
 
-    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = null, currentVersion = "2.1.8"))
-    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.7", currentVersion = "2.1.8"))
-    assertFalse(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.8", currentVersion = "2.1.8"))
+    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = null, currentVersion = "2.2.0"))
+    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.9", currentVersion = "2.2.0"))
+    assertFalse(shouldShowWhatsNewForVersion(lastSeenVersion = "2.2.0", currentVersion = "2.2.0"))
     assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.8", currentVersion = "2.2.0"))
+  }
+
+  @Test
+  fun visualRedesignDefaultsRoutesAndGreetingMatchContract() {
+    assertEquals(ThemeMode.DARK, AppSettings().themeMode)
+
+    val expectedTabs = setOf("HOME", "MUSHAF", "ADHKAR", "PRAYER_TIMES", "TASBEEH", "SETTINGS")
+    assertTrue(IntentSecurityHelper.ALLOWED_NOTIFICATION_TABS.containsAll(expectedTabs))
+
+    assertEquals("صباح الخير" to true, greetingForHour(0))
+    assertEquals("صباح الخير" to true, greetingForHour(11))
+    assertEquals("مساء الخير" to false, greetingForHour(12))
+    assertEquals("مساء الخير" to false, greetingForHour(23))
   }
 
   @Test

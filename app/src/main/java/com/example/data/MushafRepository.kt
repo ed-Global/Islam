@@ -91,6 +91,12 @@ class MushafRepository(private val context: Context) {
     )
   }
 
+  suspend fun getSurahAyahText(surahId: Int, ayahId: Int): String? = withContext(Dispatchers.IO) {
+    ensureCatalogLoaded()?.versesBySurahId?.get(surahId)
+      ?.firstOrNull { it.id == ayahId }
+      ?.text
+  }
+
   suspend fun loadSurahTafsir(editionSlug: String, surahId: Int): Map<Int, String> =
     withContext(Dispatchers.IO) {
       val allowedSlug = TafsirSources.entries.firstOrNull { it.slug == editionSlug }?.slug

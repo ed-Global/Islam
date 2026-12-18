@@ -3,7 +3,6 @@ package com.example.ui.screens
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,84 +15,116 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.BookmarkAdded
+import androidx.compose.material.icons.rounded.BrightnessMedium
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.GpsFixed
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.RadioButtonChecked
-import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Stars
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.WbTwilight
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.model.AdhkarCategory
 import com.example.model.AfterPrayerCycleProgress
 import com.example.model.AppSettings
 import com.example.model.DailyAdhkarProgress
+import com.example.model.MushafReadingPosition
+import com.example.model.NextPrayerCountdown
+import com.example.model.PrayerId
+import com.example.model.PrayerSchedule
+import com.example.model.PrayerSettings
+import com.example.model.PrayerTimeEntry
 import com.example.model.TasbeehState
 import com.example.ui.components.ArabesqueHeaderBackground
 import com.example.ui.components.SecurityIntegrityBanner
 import com.example.ui.components.categoryIcon
+import com.example.ui.theme.AzkarDimens
 import com.example.ui.theme.LocalAzkarColors
 import com.example.util.AFTER_PRAYER_CATEGORY_ID
+import com.example.util.AdhanCalculator
 import com.example.util.AfterPrayerCycle
 import com.example.util.AfterPrayerCycleHelper
 import com.example.util.ArabicDateFormatter
-import com.example.viewmodel.SearchableDhikr
-import com.example.viewmodel.normalizeArabicForSearch
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import java.util.Calendar
+import kotlinx.coroutines.delay
+
+object HomeQuickAccessSurahs {
+  const val SURAH_AL_BAQARAH_ID = 2
+  const val SURAH_AL_KAHF_ID = 18
+  const val SURAH_AL_MULK_ID = 67
+}
+
+fun greetingForHour(hourOfDay: Int): Pair<String, Boolean> {
+  val isMorning = hourOfDay in 0..11
+  return (if (isMorning) "صباح الخير" else "مساء الخير") to isMorning
+}
 
 @Composable
 fun HomeScreen(
   categories: List<AdhkarCategory>,
-  searchIndex: List<SearchableDhikr>,
   dailyProgress: DailyAdhkarProgress,
   afterPrayerProgress: AfterPrayerCycleProgress,
   afterPrayerCycle: AfterPrayerCycle,
+  prayerSchedule: PrayerSchedule,
+  prayerSettings: PrayerSettings,
   tasbeehState: TasbeehState,
+  mushafReadingPosition: MushafReadingPosition?,
   settings: AppSettings,
   onOpenCategory: (String) -> Unit,
-  onOpenDhikr: (String, Int) -> Unit,
+  onOpenAllAdhkar: () -> Unit,
+  onOpenPrayerTimes: () -> Unit,
   onOpenTasbeeh: () -> Unit,
+  onOpenSurah: (Int, Int?) -> Unit,
+  onResumeReading: () -> Unit,
+  onCheckDateRollover: () -> Unit,
   integrityWarning: String? = null,
   modifier: Modifier = Modifier,
 ) {
@@ -101,36 +132,61 @@ fun HomeScreen(
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
     resumeTick++
   }
+
+  var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+  val resolvedTimeZone = remember(
+    prayerSettings.useGpsLocation,
+    prayerSettings.hasGpsCoordinates,
+    prayerSettings.gpsLatitude,
+    prayerSettings.gpsLongitude,
+    prayerSettings.selectedCountry,
+  ) { prayerSettings.resolvedTimeZone() }
+
+  val nextMidnightMillis = remember(prayerSchedule.dateKey, resolvedTimeZone) {
+    Calendar.getInstance(resolvedTimeZone).apply {
+      add(Calendar.DAY_OF_MONTH, 1)
+      set(Calendar.HOUR_OF_DAY, 0)
+      set(Calendar.MINUTE, 0)
+      set(Calendar.SECOND, 0)
+      set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+  }
+
+  LaunchedEffect(prayerSchedule.dateKey, resolvedTimeZone) {
+    while (true) {
+      val current = System.currentTimeMillis()
+      nowMillis = current
+      if (current >= nextMidnightMillis) {
+        onCheckDateRollover()
+      }
+      val millisToNextSecond = 1000L - (current % 1000L)
+      delay(millisToNextSecond.coerceIn(100L, 1000L))
+    }
+  }
+
+  val countdown = remember(prayerSchedule, nowMillis / 1000L) {
+    AdhanCalculator.computeNextPrayer(prayerSchedule, nowMillis)
+  }
+  val isFriday = remember(prayerSchedule.dateKey, resolvedTimeZone) {
+    AfterPrayerCycleHelper.isFridayDateKey(prayerSchedule.dateKey, resolvedTimeZone)
+  }
+  val (greetingText, isMorningGreeting) = remember(nowMillis / 60_000L, resolvedTimeZone) {
+    val cal = Calendar.getInstance(resolvedTimeZone).apply { timeInMillis = nowMillis }
+    greetingForHour(cal.get(Calendar.HOUR_OF_DAY))
+  }
+
   val gregorianDate = remember(dailyProgress.date, resumeTick) { ArabicDateFormatter.formatGregorianArabic() }
   val hijriDate = remember(dailyProgress.date, resumeTick) { ArabicDateFormatter.formatHijriArabic() }
   val recommendedId = remember(dailyProgress.date, resumeTick) { ArabicDateFormatter.smartRecommendedCategoryId() }
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-  var searchQuery by rememberSaveable { mutableStateOf("") }
-
   val totalDailyAdhkar = remember(categories) { categories.sumOf { it.items.size } }
-  val normalizedQuery = remember(searchQuery) { normalizeArabicForSearch(searchQuery) }
-  val searchResults by produceState(
-    initialValue = emptyList<SearchableDhikr>(),
-    key1 = normalizedQuery,
-    key2 = searchIndex,
-  ) {
-    value = if (normalizedQuery.isEmpty()) {
-      emptyList()
-    } else {
-      withContext(Dispatchers.Default) {
-        searchIndex.filter { it.normalizedText.contains(normalizedQuery) }
-      }
-    }
+  val dailyOverviewCategories = remember(categories) {
+    val coreIds = listOf("morning", "evening", "after_prayer", "sleep")
+    val byId = categories.associateBy { it.id }
+    coreIds.mapNotNull { byId[it] }
   }
-
-  val (primaryCategories, extraCategories) = remember(categories) {
-    val primaryIds = setOf("morning", "evening", "after_prayer", "sleep", "wake_up", "istighfar")
-    categories.partition { it.id in primaryIds }
-  }
-  val chunkedPrimary = remember(primaryCategories) { primaryCategories.chunked(2) }
-  val chunkedExtra = remember(extraCategories) { extraCategories.chunked(2) }
-  val chunkedSearch = remember(searchResults) { searchResults.chunked(2) }
   val completedByCategory = remember(categories, dailyProgress, afterPrayerProgress, afterPrayerCycle) {
     categories.associate { cat ->
       cat.id to AfterPrayerCycleHelper.completedCountForCategory(
@@ -145,11 +201,6 @@ fun HomeScreen(
   val completedDailyAdhkar = remember(completedByCategory) {
     completedByCategory.values.sum()
   }
-  val overallDailyProgress by animateFloatAsState(
-    targetValue = if (totalDailyAdhkar > 0) completedDailyAdhkar.toFloat() / totalDailyAdhkar.toFloat() else 0f,
-    animationSpec = spring(),
-    label = "home_daily_progress",
-  )
 
   val listState = rememberLazyListState()
 
@@ -165,23 +216,27 @@ fun HomeScreen(
       modifier = Modifier
         .fillMaxSize()
         .widthIn(max = contentMaxWidth),
-      contentPadding = PaddingValues(bottom = 24.dp),
+      contentPadding = PaddingValues(bottom = 28.dp),
     ) {
       item(key = "home_header", contentType = "header") {
         Box(
           modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)),
+            .clip(
+              RoundedCornerShape(
+                bottomStart = AzkarDimens.HeaderBottomCorner,
+                bottomEnd = AzkarDimens.HeaderBottomCorner,
+              ),
+            ),
         ) {
-          ArabesqueHeaderBackground(
-            modifier = Modifier.matchParentSize(),
-          )
+          ArabesqueHeaderBackground(modifier = Modifier.matchParentSize())
+
           Column(
             modifier = Modifier
               .fillMaxWidth()
               .padding(
-                top = statusBarTop + 20.dp,
-                bottom = 22.dp,
+                top = statusBarTop + 18.dp,
+                bottom = 20.dp,
                 start = 20.dp,
                 end = 20.dp,
               ),
@@ -189,83 +244,102 @@ fun HomeScreen(
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
+              verticalAlignment = Alignment.Top,
             ) {
               Column(modifier = Modifier.weight(1f)) {
+                Row(
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  Icon(
+                    imageVector = if (isMorningGreeting) Icons.Rounded.WbSunny else Icons.Rounded.NightsStay,
+                    contentDescription = null,
+                    tint = LocalAzkarColors.current.gold,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Text(
+                    text = greetingText,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = LocalAzkarColors.current.gold,
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
                 Text(
                   text = "أذكاري",
                   style = MaterialTheme.typography.headlineLarge,
                   color = Color.White,
                 )
+
                 Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                  text = gregorianDate,
-                  style = MaterialTheme.typography.bodyMedium,
-                  color = Color.White.copy(alpha = 0.9f),
-                )
-                if (settings.showHijriDate && hijriDate.isNotBlank()) {
-                  Spacer(modifier = Modifier.height(2.dp))
-                  Text(
-                    text = hijriDate,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = LocalAzkarColors.current.accent.copy(alpha = 0.95f),
-                    fontWeight = FontWeight.SemiBold,
-                  )
-                }
-              }
 
-              Surface(
-                shape = CircleShape,
-                color = Color.White.copy(alpha = 0.16f),
-                modifier = Modifier.size(52.dp),
-              ) {
-                Box(contentAlignment = Alignment.Center) {
-                  Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    tint = LocalAzkarColors.current.accent,
-                    modifier = Modifier.size(28.dp),
-                  )
-                }
-              }
-            }
-
-            if (totalDailyAdhkar > 0) {
-              Spacer(modifier = Modifier.height(16.dp))
-              Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color.White.copy(alpha = 0.14f),
-                modifier = Modifier.fillMaxWidth(),
-              ) {
-                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Surface(
+                  onClick = onOpenPrayerTimes,
+                  shape = RoundedCornerShape(12.dp),
+                  color = Color.White.copy(alpha = 0.14f),
+                  modifier = Modifier.testTag("home_location_chip"),
+                ) {
                   Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                   ) {
-                    Text(
-                      text = "إنجاز اليوم",
-                      style = MaterialTheme.typography.labelLarge,
-                      color = Color.White,
+                    Icon(
+                      imageVector = if (prayerSettings.isUsingSavedGps()) {
+                        Icons.Rounded.GpsFixed
+                      } else {
+                        Icons.Rounded.LocationOn
+                      },
+                      contentDescription = "الموقع الحالي",
+                      tint = LocalAzkarColors.current.gold,
+                      modifier = Modifier.size(15.dp),
                     )
                     Text(
-                      text = "$completedDailyAdhkar / $totalDailyAdhkar ذكر",
+                      text = prayerSettings.resolvedLocationTitle(),
                       style = MaterialTheme.typography.labelMedium,
-                      color = LocalAzkarColors.current.accent,
-                      fontWeight = FontWeight.Bold,
+                      color = Color.White,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
                     )
                   }
-                  Spacer(modifier = Modifier.height(6.dp))
-                  LinearProgressIndicator(
-                    progress = { overallDailyProgress },
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .height(6.dp)
-                      .clip(RoundedCornerShape(4.dp)),
-                    color = LocalAzkarColors.current.accent,
-                    trackColor = Color.White.copy(alpha = 0.22f),
-                    strokeCap = StrokeCap.Round,
+                }
+              }
+
+              Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Text(
+                  text = gregorianDate,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = Color.White.copy(alpha = 0.9f),
+                  textAlign = TextAlign.End,
+                )
+                if (settings.showHijriDate && hijriDate.isNotBlank()) {
+                  Text(
+                    text = hijriDate,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = LocalAzkarColors.current.gold,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.End,
                   )
+                }
+                if (totalDailyAdhkar > 0) {
+                  Spacer(modifier = Modifier.height(2.dp))
+                  Surface(
+                    onClick = onOpenAllAdhkar,
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.White.copy(alpha = 0.14f),
+                  ) {
+                    Text(
+                      text = "إنجاز اليوم: $completedDailyAdhkar / $totalDailyAdhkar",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = Color.White,
+                      modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    )
+                  }
                 }
               }
             }
@@ -278,211 +352,233 @@ fun HomeScreen(
           Spacer(modifier = Modifier.height(12.dp))
           SecurityIntegrityBanner(
             warningMessage = integrityWarning,
-            modifier = Modifier.padding(horizontal = 16.dp),
+            modifier = Modifier.padding(horizontal = AzkarDimens.ScreenHorizontal),
           )
         }
       }
 
-      item(key = "home_search_bar", contentType = "search_bar") {
-        Spacer(modifier = Modifier.height(14.dp))
-        OutlinedTextField(
-          value = searchQuery,
-          onValueChange = { searchQuery = it },
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .testTag("home_search_input"),
-          singleLine = true,
-          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-          shape = RoundedCornerShape(16.dp),
-          placeholder = {
-            Text(
-              text = "ابحث في $totalDailyAdhkar ذكر ودعاء وحديث...",
-              style = MaterialTheme.typography.bodyMedium,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          },
-          leadingIcon = {
-            Icon(
-              imageVector = Icons.Rounded.Search,
-              contentDescription = "بحث",
-              tint = MaterialTheme.colorScheme.primary,
-            )
-          },
-          trailingIcon = {
-            if (searchQuery.isNotEmpty()) {
-              IconButton(
-                onClick = { searchQuery = "" },
-                modifier = Modifier.testTag("home_search_clear"),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Close,
-                  contentDescription = "مسح البحث",
-                )
-              }
-            }
-          },
-          colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = MaterialTheme.colorScheme.surface,
-            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = LocalAzkarColors.current.cardBorder,
-          ),
+      item(key = "home_next_prayer_card", contentType = "next_prayer") {
+        Spacer(modifier = Modifier.height(16.dp))
+        HomeNextPrayerHeroCard(
+          countdown = countdown,
+          isFriday = isFriday,
+          onClick = onOpenPrayerTimes,
+          modifier = Modifier.padding(horizontal = AzkarDimens.ScreenHorizontal),
         )
       }
 
-      if (normalizedQuery.isNotEmpty()) {
-        item(key = "home_search_header", contentType = "section_title") {
-          Spacer(modifier = Modifier.height(14.dp))
+      item(key = "home_prayer_strip", contentType = "prayer_strip") {
+        Spacer(modifier = Modifier.height(18.dp))
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
           Text(
-            text = "نتائج البحث (${searchResults.size})",
-            style = MaterialTheme.typography.titleMedium,
+            text = "أوقات الصلاة",
+            style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
           )
+          Surface(
+            onClick = onOpenPrayerTimes,
+            shape = RoundedCornerShape(12.dp),
+            color = LocalAzkarColors.current.softPrimaryContainer,
+            modifier = Modifier.testTag("home_all_prayers_button"),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+              Text(
+                text = "التفاصيل",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+              )
+              Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                contentDescription = "عرض كل مواعيد الصلاة",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+              )
+            }
+          }
         }
 
-        if (searchResults.isEmpty()) {
-          item(key = "home_empty_search", contentType = "empty_search") {
-            Card(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-              shape = MaterialTheme.shapes.medium,
-              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-              border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
-            ) {
-              Column(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-              ) {
-                Text(
-                  text = "لا توجد نتائج مطابقة لبحثك",
-                  style = MaterialTheme.typography.titleMedium,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                  text = "جرّب كلمات أخرى مثل: استغفار، الكرسي، الصباح، الرزق",
-                  style = MaterialTheme.typography.bodySmall,
-                  color = LocalAzkarColors.current.mutedText,
-                )
-              }
-            }
-          }
-        } else if (isTabletGrid) {
+        Spacer(modifier = Modifier.height(10.dp))
+
+        LazyRow(
+          contentPadding = PaddingValues(horizontal = AzkarDimens.ScreenHorizontal),
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
           items(
-            items = chunkedSearch,
-            key = { pair -> "search_row_${pair.first().item.id}" },
-            contentType = { "search_row" },
-          ) { pair ->
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 5.dp),
-              horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-              pair.forEach { result ->
-                val effCount = AfterPrayerCycleHelper.effectiveItemCount(
-                  categoryId = result.categoryId,
-                  item = result.item,
-                  prayerId = afterPrayerCycle.prayerId,
-                )
-                val remaining = AfterPrayerCycleHelper.remainingForItem(
-                  categoryId = result.categoryId,
-                  item = result.item,
-                  dailyProgress = dailyProgress,
-                  afterPrayerProgress = afterPrayerProgress,
-                  afterPrayerCycle = afterPrayerCycle,
-                )
-                SearchResultCard(
-                  result = result,
-                  effectiveCount = effCount,
-                  isDone = remaining <= 0,
-                  onClick = { onOpenDhikr(result.categoryId, result.itemIndex) },
-                  modifier = Modifier.weight(1f),
-                )
-              }
-              if (pair.size == 1) {
-                Spacer(modifier = Modifier.weight(1f))
-              }
-            }
-          }
-        } else {
-          items(
-            items = searchResults,
-            key = { it.item.id },
-            contentType = { "search_item" },
-          ) { result ->
-            val effCount = AfterPrayerCycleHelper.effectiveItemCount(
-              categoryId = result.categoryId,
-              item = result.item,
-              prayerId = afterPrayerCycle.prayerId,
-            )
-            val remaining = AfterPrayerCycleHelper.remainingForItem(
-              categoryId = result.categoryId,
-              item = result.item,
-              dailyProgress = dailyProgress,
-              afterPrayerProgress = afterPrayerProgress,
-              afterPrayerCycle = afterPrayerCycle,
-            )
-            val isDone = remaining <= 0
-            SearchResultCard(
-              result = result,
-              effectiveCount = effCount,
-              isDone = isDone,
-              onClick = { onOpenDhikr(result.categoryId, result.itemIndex) },
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 5.dp),
+            items = prayerSchedule.entries,
+            key = { it.prayerId.id },
+          ) { entry ->
+            val isNext = !countdown.isTomorrow && countdown.nextPrayerId == entry.prayerId
+            val isIqamaNow = countdown.isIqamaCountdown && countdown.nextPrayerId == entry.prayerId
+            HomePrayerStripTile(
+              entry = entry,
+              isFriday = isFriday,
+              isNext = isNext,
+              isIqamaActive = isIqamaNow,
+              onClick = onOpenPrayerTimes,
             )
           }
         }
-      } else {
-        item(key = "home_tasbeeh_banner", contentType = "tasbeeh_banner") {
-          Spacer(modifier = Modifier.height(14.dp))
-          TasbeehBannerCard(
-            todayTotal = tasbeehState.todayTotal,
-            lifetimeTotal = tasbeehState.lifetimeTotal,
-            onClick = onOpenTasbeeh,
-            modifier = Modifier.padding(horizontal = 16.dp),
-          )
+      }
+
+      item(key = "home_quick_access", contentType = "quick_access") {
+        Spacer(modifier = Modifier.height(20.dp))
+        Text(
+          text = "وصول سريع",
+          style = MaterialTheme.typography.titleLarge,
+          color = MaterialTheme.colorScheme.onBackground,
+          modifier = Modifier.padding(horizontal = 20.dp),
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+
+        val resumeSubtitle = mushafReadingPosition?.let { pos ->
+          pos.surahNameAr
+        } ?: "الفاتحة"
+
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = AzkarDimens.ScreenHorizontal),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            QuickAccessTile(
+              title = "السبحة",
+              subtitle = "اليوم: ${tasbeehState.todayTotal}",
+              icon = Icons.Rounded.RadioButtonChecked,
+              accentColor = LocalAzkarColors.current.gold,
+              onClick = onOpenTasbeeh,
+              modifier = Modifier
+                .weight(1f)
+                .testTag("quick_access_tasbeeh"),
+            )
+            QuickAccessTile(
+              title = "سورة الكهف",
+              subtitle = "١١٠ آية",
+              icon = Icons.AutoMirrored.Rounded.MenuBook,
+              accentColor = MaterialTheme.colorScheme.primary,
+              onClick = { onOpenSurah(HomeQuickAccessSurahs.SURAH_AL_KAHF_ID, null) },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("quick_access_kahf"),
+            )
+            QuickAccessTile(
+              title = "سورة الملك",
+              subtitle = "٣٠ آية",
+              icon = Icons.Rounded.Stars,
+              accentColor = LocalAzkarColors.current.gold,
+              onClick = { onOpenSurah(HomeQuickAccessSurahs.SURAH_AL_MULK_ID, null) },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("quick_access_mulk"),
+            )
+          }
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            QuickAccessTile(
+              title = "سورة البقرة",
+              subtitle = "٢٨٦ آية",
+              icon = Icons.Rounded.AutoStories,
+              accentColor = MaterialTheme.colorScheme.primary,
+              onClick = { onOpenSurah(HomeQuickAccessSurahs.SURAH_AL_BAQARAH_ID, null) },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("quick_access_baqarah"),
+            )
+            QuickAccessTile(
+              title = "متابعة القراءة",
+              subtitle = resumeSubtitle,
+              icon = Icons.Rounded.BookmarkAdded,
+              accentColor = MaterialTheme.colorScheme.primary,
+              onClick = onResumeReading,
+              modifier = Modifier
+                .weight(1f)
+                .testTag("quick_access_resume"),
+            )
+          }
+        }
+      }
+
+      if (dailyOverviewCategories.isNotEmpty()) {
+        item(key = "home_daily_adhkar_title", contentType = "section_title") {
           Spacer(modifier = Modifier.height(20.dp))
-          if (primaryCategories.isNotEmpty()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
             Text(
-              text = "الأذكار اليومية الأساسية",
+              text = "أذكار اليوم",
               style = MaterialTheme.typography.titleLarge,
               color = MaterialTheme.colorScheme.onBackground,
-              modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+              onClick = onOpenAllAdhkar,
+              shape = RoundedCornerShape(12.dp),
+              color = LocalAzkarColors.current.softPrimaryContainer,
+              modifier = Modifier.testTag("home_all_adhkar_button"),
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Text(
+                  text = "كل الأذكار",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                  contentDescription = "عرض كل الأذكار",
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(16.dp),
+                )
+              }
+            }
           }
+          Spacer(modifier = Modifier.height(8.dp))
         }
 
         if (isTabletGrid) {
+          val chunked = dailyOverviewCategories.chunked(2)
           items(
-            items = chunkedPrimary,
-            key = { pair -> "row_${pair.first().id}" },
+            items = chunked,
+            key = { row -> "home_daily_row_${row.first().id}" },
             contentType = { "category_row" },
-          ) { pair ->
+          ) { row ->
             Row(
               modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = AzkarDimens.ScreenHorizontal, vertical = 5.dp),
               horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-              pair.forEach { category ->
-                val displaySubtitle = if (category.id == AFTER_PRAYER_CATEGORY_ID) {
+              row.forEach { category ->
+                val subtitleOverride = if (category.id == AFTER_PRAYER_CATEGORY_ID) {
                   "دورة صلاة ${afterPrayerCycle.displayPrayerNameAr}"
                 } else {
                   category.subtitle
                 }
-                CategoryCard(
+                DailyCategoryProgressCard(
                   category = category,
-                  subtitleOverride = displaySubtitle,
+                  subtitleOverride = subtitleOverride,
                   completedCount = completedByCategory[category.id] ?: 0,
                   totalCount = category.items.size,
                   isRecommended = category.id == recommendedId,
@@ -490,99 +586,33 @@ fun HomeScreen(
                   modifier = Modifier.weight(1f),
                 )
               }
-              if (pair.size == 1) {
+              if (row.size == 1) {
                 Spacer(modifier = Modifier.weight(1f))
               }
             }
           }
         } else {
           items(
-            items = primaryCategories,
-            key = { it.id },
+            items = dailyOverviewCategories,
+            key = { "home_daily_${it.id}" },
             contentType = { "category_item" },
           ) { category ->
-            val completedCount = completedByCategory[category.id] ?: 0
-            val totalCount = category.items.size
-            val isRecommended = category.id == recommendedId
-            val displaySubtitle = if (category.id == AFTER_PRAYER_CATEGORY_ID) {
+            val subtitleOverride = if (category.id == AFTER_PRAYER_CATEGORY_ID) {
               "دورة صلاة ${afterPrayerCycle.displayPrayerNameAr}"
             } else {
               category.subtitle
             }
-
-            CategoryCard(
+            DailyCategoryProgressCard(
               category = category,
-              subtitleOverride = displaySubtitle,
-              completedCount = completedCount,
-              totalCount = totalCount,
-              isRecommended = isRecommended,
+              subtitleOverride = subtitleOverride,
+              completedCount = completedByCategory[category.id] ?: 0,
+              totalCount = category.items.size,
+              isRecommended = category.id == recommendedId,
               onClick = { onOpenCategory(category.id) },
               modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = AzkarDimens.ScreenHorizontal, vertical = 5.dp),
             )
-          }
-        }
-
-        if (extraCategories.isNotEmpty()) {
-          item(key = "home_extra_title", contentType = "section_title") {
-            Spacer(modifier = Modifier.height(18.dp))
-            Text(
-              text = "أذكار وأحاديث وأدعية متنوعة",
-              style = MaterialTheme.typography.titleLarge,
-              color = MaterialTheme.colorScheme.onBackground,
-              modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-          }
-
-          if (isTabletGrid) {
-            items(
-              items = chunkedExtra,
-              key = { pair -> "row_${pair.first().id}" },
-              contentType = { "category_row" },
-            ) { pair ->
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(horizontal = 16.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-              ) {
-                pair.forEach { category ->
-                  CategoryCard(
-                    category = category,
-                    completedCount = completedByCategory[category.id] ?: 0,
-                    totalCount = category.items.size,
-                    isRecommended = false,
-                    onClick = { onOpenCategory(category.id) },
-                    modifier = Modifier.weight(1f),
-                  )
-                }
-                if (pair.size == 1) {
-                  Spacer(modifier = Modifier.weight(1f))
-                }
-              }
-            }
-          } else {
-            items(
-              items = extraCategories,
-              key = { it.id },
-              contentType = { "category_item" },
-            ) { category ->
-              val completedCount = completedByCategory[category.id] ?: 0
-              val totalCount = category.items.size
-
-              CategoryCard(
-                category = category,
-                completedCount = completedCount,
-                totalCount = totalCount,
-                isRecommended = false,
-                onClick = { onOpenCategory(category.id) },
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(horizontal = 16.dp, vertical = 6.dp),
-              )
-            }
           }
         }
       }
@@ -591,75 +621,226 @@ fun HomeScreen(
 }
 
 @Composable
-private fun SearchResultCard(
-  result: SearchableDhikr,
-  effectiveCount: Int,
-  isDone: Boolean,
+private fun HomeNextPrayerHeroCard(
+  countdown: NextPrayerCountdown,
+  isFriday: Boolean,
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val primary = MaterialTheme.colorScheme.primary
-  val accent = LocalAzkarColors.current.accent
+  val gold = LocalAzkarColors.current.gold
+  val prayerDisplayName = if (countdown.nextPrayerId == PrayerId.DHUHR && isFriday && !countdown.isTomorrow) {
+    "الجمعة"
+  } else {
+    countdown.nextPrayerId.labelAr
+  }
 
   Card(
     onClick = onClick,
-    modifier = modifier.testTag("search_result_${result.item.id}"),
-    shape = MaterialTheme.shapes.medium,
+    shape = MaterialTheme.shapes.large,
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+    border = BorderStroke(AzkarDimens.BorderWidth, LocalAzkarColors.current.cardBorder),
     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    modifier = modifier
+      .fillMaxWidth()
+      .testTag("home_next_prayer_card"),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 18.dp, vertical = 16.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = when {
+            countdown.isIqamaCountdown -> "موعد الإقامة"
+            countdown.nextPrayerId == PrayerId.SUNRISE -> "الشروق القادم"
+            countdown.isTomorrow -> "الصلاة القادمة (غداً)"
+            else -> "الصلاة القادمة"
+          },
+          style = MaterialTheme.typography.labelMedium,
+          color = LocalAzkarColors.current.mutedText,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Icon(
+            imageVector = homePrayerIcon(countdown.nextPrayerId),
+            contentDescription = null,
+            tint = gold,
+            modifier = Modifier.size(22.dp),
+          )
+          Text(
+            text = prayerDisplayName,
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+          text = if (countdown.isIqamaCountdown) {
+            "الإقامة ${countdown.nextPrayerTimeFormatted}"
+          } else {
+            countdown.nextPrayerTimeFormatted
+          },
+          style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+          color = primary,
+          fontWeight = FontWeight.SemiBold,
+        )
+      }
+
+      Spacer(modifier = Modifier.width(12.dp))
+
+      Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+          text = if (countdown.isIqamaCountdown) {
+            "الإقامة بعد ${AdhanCalculator.formatIqamaCountdown(countdown.remainingMillis)}"
+          } else {
+            AdhanCalculator.formatCountdown(countdown.remainingMillis)
+          },
+          style = TextStyle(
+            fontSize = if (countdown.isIqamaCountdown) 17.sp else 26.sp,
+            fontWeight = FontWeight.Bold,
+            fontFeatureSettings = "tnum",
+          ),
+          color = gold,
+          maxLines = 1,
+          modifier = Modifier.testTag("home_prayer_countdown"),
+        )
+        Text(
+          text = if (countdown.isIqamaCountdown) "متبقي للإقامة" else "المتبقي",
+          style = MaterialTheme.typography.labelSmall,
+          color = LocalAzkarColors.current.mutedText,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun HomePrayerStripTile(
+  entry: PrayerTimeEntry,
+  isFriday: Boolean,
+  isNext: Boolean,
+  isIqamaActive: Boolean,
+  onClick: () -> Unit,
+) {
+  val primary = MaterialTheme.colorScheme.primary
+  val gold = LocalAzkarColors.current.gold
+  val label = if (entry.prayerId == PrayerId.DHUHR && isFriday) "الجمعة" else entry.prayerId.labelAr
+
+  Card(
+    onClick = onClick,
+    shape = RoundedCornerShape(18.dp),
+    colors = CardDefaults.cardColors(
+      containerColor = if (isNext) {
+        LocalAzkarColors.current.softPrimaryContainer
+      } else {
+        MaterialTheme.colorScheme.surface
+      },
+    ),
+    border = BorderStroke(
+      width = if (isNext) 1.5.dp else AzkarDimens.BorderWidth,
+      color = when {
+        isIqamaActive -> gold
+        isNext -> primary.copy(alpha = 0.7f)
+        else -> LocalAzkarColors.current.cardBorder
+      },
+    ),
+    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    modifier = Modifier
+      .width(86.dp)
+      .testTag("home_prayer_strip_${entry.prayerId.id}"),
   ) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(14.dp),
+        .padding(horizontal = 8.dp, vertical = 10.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+      Icon(
+        imageVector = homePrayerIcon(entry.prayerId),
+        contentDescription = label,
+        tint = if (isNext || isIqamaActive) gold else LocalAzkarColors.current.mutedText,
+        modifier = Modifier.size(18.dp),
+      )
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelLarge,
+        color = if (isNext) MaterialTheme.colorScheme.onSurface else LocalAzkarColors.current.mutedText,
+        fontWeight = if (isNext) FontWeight.Bold else FontWeight.Medium,
+        maxLines = 1,
+      )
+      Text(
+        text = entry.formattedTime,
+        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+        color = if (isNext) primary else MaterialTheme.colorScheme.onSurface,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+      )
+    }
+  }
+}
+
+@Composable
+private fun QuickAccessTile(
+  title: String,
+  subtitle: String,
+  icon: ImageVector,
+  accentColor: Color,
+  onClick: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Card(
+    onClick = onClick,
+    shape = RoundedCornerShape(20.dp),
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(AzkarDimens.BorderWidth, LocalAzkarColors.current.cardBorder),
+    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    modifier = modifier.heightIn(min = 96.dp),
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 10.dp, vertical = 12.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.Center,
+    ) {
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = accentColor.copy(alpha = 0.14f),
+        modifier = Modifier.size(40.dp),
       ) {
-        Surface(
-          shape = RoundedCornerShape(8.dp),
-          color = LocalAzkarColors.current.softPrimaryContainer,
-        ) {
-          Text(
-            text = result.categoryTitle,
-            style = MaterialTheme.typography.labelMedium,
-            color = primary,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-          )
-        }
-        Surface(
-          shape = RoundedCornerShape(8.dp),
-          color = if (isDone) accent.copy(alpha = 0.18f) else primary.copy(alpha = 0.1f),
-        ) {
-          Text(
-            text = if (isDone) "تمت القراءة" else "${effectiveCount}×",
-            style = MaterialTheme.typography.labelSmall,
-            color = if (isDone) accent else primary,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        Box(contentAlignment = Alignment.Center) {
+          Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = accentColor,
+            modifier = Modifier.size(21.dp),
           )
         }
       }
-
       Spacer(modifier = Modifier.height(8.dp))
-
       Text(
-        text = result.item.text,
-        style = MaterialTheme.typography.bodyLarge,
+        text = title,
+        style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.onSurface,
-        maxLines = 3,
+        textAlign = TextAlign.Center,
+        maxLines = 1,
         overflow = TextOverflow.Ellipsis,
       )
-
-      val itemNote = result.item.note
-      if (!itemNote.isNullOrBlank()) {
-        Spacer(modifier = Modifier.height(4.dp))
+      if (subtitle.isNotBlank()) {
         Text(
-          text = itemNote,
-          style = MaterialTheme.typography.bodySmall,
+          text = subtitle,
+          style = MaterialTheme.typography.labelSmall,
           color = LocalAzkarColors.current.mutedText,
+          textAlign = TextAlign.Center,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -669,92 +850,7 @@ private fun SearchResultCard(
 }
 
 @Composable
-private fun TasbeehBannerCard(
-  todayTotal: Int,
-  lifetimeTotal: Long,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val primary = MaterialTheme.colorScheme.primary
-  val accent = LocalAzkarColors.current.accent
-
-  Card(
-    onClick = onClick,
-    modifier = modifier
-      .fillMaxWidth()
-      .testTag("home_tasbeeh_card"),
-    shape = MaterialTheme.shapes.large,
-    colors = CardDefaults.cardColors(
-      containerColor = MaterialTheme.colorScheme.surface,
-    ),
-    border = BorderStroke(1.dp, primary.copy(alpha = 0.28f)),
-    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-  ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(18.dp),
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = primary.copy(alpha = 0.12f),
-        modifier = Modifier.size(54.dp),
-      ) {
-        Box(contentAlignment = Alignment.Center) {
-          Icon(
-            imageVector = Icons.Rounded.RadioButtonChecked,
-            contentDescription = "السبحة الإلكترونية",
-            tint = primary,
-            modifier = Modifier.size(28.dp),
-          )
-        }
-      }
-
-      Spacer(modifier = Modifier.width(14.dp))
-
-      Column(modifier = Modifier.weight(1f)) {
-        Text(
-          text = "السبحة الإلكترونية",
-          style = MaterialTheme.typography.titleMedium,
-          color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(modifier = Modifier.height(3.dp))
-        Text(
-          text = "اليوم: $todayTotal  •  الإجمالي: $lifetimeTotal",
-          style = MaterialTheme.typography.bodySmall,
-          color = LocalAzkarColors.current.mutedText,
-        )
-      }
-
-      Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = accent.copy(alpha = 0.18f),
-      ) {
-        Row(
-          modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = "سبّح",
-            style = MaterialTheme.typography.labelLarge,
-            color = primary,
-          )
-          Spacer(modifier = Modifier.width(2.dp))
-          Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = null,
-            tint = primary,
-            modifier = Modifier.size(18.dp),
-          )
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun CategoryCard(
+private fun DailyCategoryProgressCard(
   category: AdhkarCategory,
   completedCount: Int,
   totalCount: Int,
@@ -764,20 +860,23 @@ private fun CategoryCard(
   subtitleOverride: String = category.subtitle,
 ) {
   val primary = MaterialTheme.colorScheme.primary
-  val accent = LocalAzkarColors.current.accent
+  val gold = LocalAzkarColors.current.gold
   val progressFraction = if (totalCount > 0) completedCount.toFloat() / totalCount.toFloat() else 0f
+  val animatedProgress by animateFloatAsState(
+    targetValue = progressFraction,
+    animationSpec = spring(),
+    label = "daily_cat_progress",
+  )
   val isDone = totalCount > 0 && completedCount == totalCount
 
   Card(
     onClick = onClick,
     modifier = modifier.testTag("category_card_${category.id}"),
-    shape = MaterialTheme.shapes.medium,
-    colors = CardDefaults.cardColors(
-      containerColor = MaterialTheme.colorScheme.surface,
-    ),
+    shape = MaterialTheme.shapes.large,
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     border = BorderStroke(
-      width = if (isRecommended) 1.6.dp else 1.dp,
-      color = if (isRecommended) primary.copy(alpha = 0.55f) else LocalAzkarColors.current.cardBorder,
+      width = if (isRecommended) 1.5.dp else AzkarDimens.BorderWidth,
+      color = if (isRecommended) gold.copy(alpha = 0.65f) else LocalAzkarColors.current.cardBorder,
     ),
     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
   ) {
@@ -792,24 +891,20 @@ private fun CategoryCard(
       ) {
         Surface(
           shape = RoundedCornerShape(14.dp),
-          color = if (isDone) {
-            accent.copy(alpha = 0.18f)
-          } else {
-            LocalAzkarColors.current.softPrimaryContainer
-          },
-          modifier = Modifier.size(48.dp),
+          color = if (isDone) gold.copy(alpha = 0.18f) else LocalAzkarColors.current.softPrimaryContainer,
+          modifier = Modifier.size(46.dp),
         ) {
           Box(contentAlignment = Alignment.Center) {
             Icon(
               imageVector = if (isDone) Icons.Rounded.CheckCircle else categoryIcon(category.id),
               contentDescription = category.title,
-              tint = if (isDone) accent else primary,
-              modifier = Modifier.size(26.dp),
+              tint = if (isDone) gold else primary,
+              modifier = Modifier.size(24.dp),
             )
           }
         }
 
-        Spacer(modifier = Modifier.width(14.dp))
+        Spacer(modifier = Modifier.width(12.dp))
 
         Column(modifier = Modifier.weight(1f)) {
           Row(
@@ -827,12 +922,12 @@ private fun CategoryCard(
             if (isRecommended && !isDone) {
               Surface(
                 shape = RoundedCornerShape(8.dp),
-                color = primary.copy(alpha = 0.14f),
+                color = gold.copy(alpha = 0.18f),
               ) {
                 Text(
                   text = "وقتها الآن",
-                  style = MaterialTheme.typography.labelMedium,
-                  color = primary,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = gold,
                   maxLines = 1,
                   modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 )
@@ -855,23 +950,34 @@ private fun CategoryCard(
 
         Text(
           text = "$completedCount / $totalCount",
-          style = MaterialTheme.typography.labelLarge,
-          color = if (isDone) primary else LocalAzkarColors.current.mutedText,
+          style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+          color = if (isDone) gold else primary,
         )
       }
 
       Spacer(modifier = Modifier.height(12.dp))
 
       LinearProgressIndicator(
-        progress = { progressFraction },
+        progress = { animatedProgress },
         modifier = Modifier
           .fillMaxWidth()
           .height(6.dp)
           .clip(RoundedCornerShape(4.dp)),
-        color = if (isDone) accent else primary,
-        trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+        color = if (isDone) gold else primary,
+        trackColor = LocalAzkarColors.current.cardBorder.copy(alpha = 0.5f),
         strokeCap = StrokeCap.Round,
       )
     }
+  }
+}
+
+private fun homePrayerIcon(prayerId: PrayerId): ImageVector {
+  return when (prayerId) {
+    PrayerId.FAJR -> Icons.Rounded.WbTwilight
+    PrayerId.SUNRISE -> Icons.Rounded.WbSunny
+    PrayerId.DHUHR -> Icons.Rounded.LightMode
+    PrayerId.ASR -> Icons.Rounded.BrightnessMedium
+    PrayerId.MAGHRIB -> Icons.Rounded.NightsStay
+    PrayerId.ISHA -> Icons.Rounded.DarkMode
   }
 }
