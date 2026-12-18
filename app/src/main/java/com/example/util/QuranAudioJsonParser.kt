@@ -254,6 +254,41 @@ object QuranAudioJsonParser {
     }
   }
 
+  /**
+   * Parses official source-provided ayah timestamps from Quran.com API v4
+   * `GET /api/v4/chapter_recitations/{id}/{surahId}?segments=true`.
+   * Only returns valid entries with `timestamp_to > timestamp_from`. Never estimates timestamps.
+   */
+  fun parseQuranComChapterSegmentsJson(rawJson: String, surahId: Int): List<AyahTimingEntry> {
+    if (rawJson.isBlank() || surahId !in 1..114) return emptyList()
+    return try {
+      val root = PureJson(rawJson).parseRoot() as? Map<*, *> ?: return emptyList()
+      val audioFile = root["audio_file"] as? Map<*, *> ?: return emptyList()
+      val rawTimestamps = audioFile["timestamps"] as? List<*> ?: return emptyList()
+      val out = ArrayList<AyahTimingEntry>(rawTimestamps.size)
+      for (entry in rawTimestamps) {
+        val obj = entry as? Map<*, *> ?: continue
+        val verseKey = (obj["verse_key"] as? String)?.trim().orEmpty()
+        val ayahId = verseKey.substringAfter(':', "").toIntOrNull() ?: continue
+        if (ayahId <= 0) continue
+        val start = (obj["timestamp_from"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: continue
+        val end = (obj["timestamp_to"] as? Number)?.toLong() ?: continue
+        if (end <= start) continue
+        out.add(
+          AyahTimingEntry(
+            surahId = surahId,
+            ayahId = ayahId,
+            startMs = start,
+            endMs = end,
+          ),
+        )
+      }
+      out.sortedWith(compareBy<AyahTimingEntry> { it.ayahId }.thenBy { it.startMs })
+    } catch (_: Exception) {
+      emptyList()
+    }
+  }
+
   fun parseQuranComAyahRecitationsJson(rawJson: String): List<QuranComAyahRecitationInfo> {
     if (rawJson.isBlank()) return emptyList()
     return try {

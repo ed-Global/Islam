@@ -363,6 +363,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val _homeSubScreen = MutableStateFlow(HomeSubScreen.NONE)
   val homeSubScreen: StateFlow<HomeSubScreen> = _homeSubScreen.asStateFlow()
 
+  private val _isQuranListenOpen = MutableStateFlow(false)
+  val isQuranListenOpen: StateFlow<Boolean> = _isQuranListenOpen.asStateFlow()
+
   private val _dhikrHeaderAyahText = MutableStateFlow("")
   val dhikrHeaderAyahText: StateFlow<String> = _dhikrHeaderAyahText.asStateFlow()
 
@@ -909,8 +912,17 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     _activeCategoryId.value = null
     _showCategoryCompleted.value = false
     _homeSubScreen.value = HomeSubScreen.NONE
+    _isQuranListenOpen.value = false
     closeSurah()
     _currentTab.value = tab
+  }
+
+  fun openQuranListen() {
+    _isQuranListenOpen.value = true
+  }
+
+  fun closeQuranListen() {
+    _isQuranListenOpen.value = false
   }
 
   fun openPrayerTimes() {
@@ -1018,6 +1030,47 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   fun clearAllDownloadedSurahAudio() = audioController.clearAllDownloadedAudio()
 
   fun clearAudioErrorAndNotice() = audioController.clearErrorAndNotice()
+
+  fun playFromAyahAudio(
+    surahId: Int,
+    surahNameAr: String,
+    startAyah: Int,
+    endAyah: Int? = null,
+    singleAyahOnly: Boolean = false,
+    repeatCount: Int = 1,
+  ) = audioController.playFromAyah(
+    surahId = surahId,
+    surahNameAr = surahNameAr,
+    startAyah = startAyah,
+    endAyah = endAyah,
+    singleAyahOnly = singleAyahOnly,
+    repeatCount = repeatCount,
+  )
+
+  fun playSurahAudioFromPosition(surahId: Int, surahNameAr: String, startPositionMs: Long = 0L) =
+    audioController.playSurahFromPosition(surahId, surahNameAr, startPositionMs)
+
+  fun resumeLastListenAudio() = audioController.resumeFromLastListen()
+
+  fun playNextSurahAudio() = audioController.playNextSurah(manual = true)
+
+  fun playPreviousSurahAudio() = audioController.playPreviousSurah()
+
+  fun seekAudioRelative(deltaMs: Long) = audioController.seekRelative(deltaMs)
+
+  fun setAudioAutoAdvanceEnabled(enabled: Boolean) = audioController.setAutoAdvanceEnabled(enabled)
+
+  fun cycleAudioRepeatMode() = audioController.cycleRepeatMode()
+
+  fun retryLastAudioPlayback() = audioController.retryLastPlayback()
+
+  fun startSleepTimerMinutes(minutes: Int) = audioController.startSleepTimerMinutes(minutes)
+
+  fun startSleepTimerUntilSurahEnd() = audioController.startSleepTimerUntilSurahEnd()
+
+  fun addSleepTimerMinutes(extraMinutes: Int = 5) = audioController.addSleepTimerMinutes(extraMinutes)
+
+  fun cancelSleepTimer() = audioController.cancelSleepTimer()
 
   fun toggleTahfeezDayCompleted(dayIndex: Int, planSummary: TahfeezPlanSummary) {
     val currentState = _tahfeezState.value

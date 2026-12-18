@@ -99,6 +99,7 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.MushafScreen
 import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.PrayerTimesScreen
+import com.example.ui.screens.QuranListenScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SurahReaderScreen
 import com.example.ui.screens.TahfeezScreen
@@ -196,6 +197,7 @@ class MainActivity : ComponentActivity() {
       val integrityWarning by viewModel.integrityWarning.collectAsStateWithLifecycle()
       val audioUiState by viewModel.audioUiState.collectAsStateWithLifecycle()
       val downloadedAudios by viewModel.downloadedAudios.collectAsStateWithLifecycle()
+      val isQuranListenOpen by viewModel.isQuranListenOpen.collectAsStateWithLifecycle()
       val downloadProgressMap by viewModel.downloadProgressMap.collectAsStateWithLifecycle()
 
       val snackbarHostState = remember { SnackbarHostState() }
@@ -778,6 +780,41 @@ class MainActivity : ComponentActivity() {
             onDeleteDownloadedAudio = viewModel::deleteDownloadedSurahAudio,
             onClearAllDownloads = viewModel::clearAllDownloadedSurahAudio,
             onClearAudioMessages = viewModel::clearAudioErrorAndNotice,
+            onPlayFromAyah = viewModel::playFromAyahAudio,
+            onRetryAudio = viewModel::retryLastAudioPlayback,
+            onAyahLongPressHaptic = viewModel::triggerDhikrInfoLongPressHaptic,
+            onStartSleepTimerMinutes = viewModel::startSleepTimerMinutes,
+            onStartSleepTimerUntilSurahEnd = viewModel::startSleepTimerUntilSurahEnd,
+            onAddSleepTimerFiveMin = { viewModel.addSleepTimerMinutes(5) },
+            onCancelSleepTimer = viewModel::cancelSleepTimer,
+          )
+        } else if (isQuranListenOpen) {
+          QuranListenScreen(
+            surahs = surahSummaries,
+            audioState = audioUiState,
+            downloadedAudios = downloadedAudios,
+            onPlaySurah = { surahId, surahNameAr ->
+              viewModel.playSurahAudioFromPosition(surahId, surahNameAr, 0L)
+            },
+            onResumeLastListen = viewModel::resumeLastListenAudio,
+            onPause = viewModel::pauseAudioPlayback,
+            onResume = viewModel::resumeAudioPlayback,
+            onSeekTo = viewModel::seekAudioPlayback,
+            onSeekRelative = viewModel::seekAudioRelative,
+            onPlayPrevSurah = viewModel::playPreviousSurahAudio,
+            onPlayNextSurah = viewModel::playNextSurahAudio,
+            onSetSpeed = viewModel::setAudioPlaybackSpeed,
+            onToggleAutoAdvance = viewModel::setAudioAutoAdvanceEnabled,
+            onCycleRepeatMode = viewModel::cycleAudioRepeatMode,
+            onSelectReciter = viewModel::selectAudioReciter,
+            onRefreshReciters = viewModel::refreshAudioRecitersCatalog,
+            onStartSleepTimerMinutes = viewModel::startSleepTimerMinutes,
+            onStartSleepTimerUntilSurahEnd = viewModel::startSleepTimerUntilSurahEnd,
+            onAddSleepTimerFiveMin = { viewModel.addSleepTimerMinutes(5) },
+            onCancelSleepTimer = viewModel::cancelSleepTimer,
+            onRetryLastPlayback = viewModel::retryLastAudioPlayback,
+            onClearMessages = viewModel::clearAudioErrorAndNotice,
+            onBack = viewModel::closeQuranListen,
           )
         } else if (currentTab == AppTab.HOME && homeSubScreen == HomeSubScreen.PRAYER_TIMES) {
           PrayerTimesScreen(
@@ -890,6 +927,7 @@ class MainActivity : ComponentActivity() {
                 onPauseAudio = viewModel::pauseAudioPlayback,
                 onResumeAudio = viewModel::resumeAudioPlayback,
                 onStopAudio = viewModel::stopAudioPlayback,
+                onOpenListenScreen = viewModel::openQuranListen,
                 modifier = modifier,
               )
 

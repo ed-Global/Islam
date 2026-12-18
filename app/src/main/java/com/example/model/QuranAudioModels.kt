@@ -53,6 +53,35 @@ enum class MemorizationPhase {
   LISTENING,
 }
 
+enum class AudioRepeatMode(val id: String, val labelAr: String) {
+  OFF("off", "بدون تكرار"),
+  REPEAT_SURAH("repeat_surah", "تكرار السورة"),
+  REPEAT_ALL("repeat_all", "تكرار الكل");
+
+  fun next(): AudioRepeatMode = when (this) {
+    OFF -> REPEAT_SURAH
+    REPEAT_SURAH -> REPEAT_ALL
+    REPEAT_ALL -> OFF
+  }
+
+  companion object {
+    fun fromId(id: String?): AudioRepeatMode =
+      entries.firstOrNull { it.id == id } ?: OFF
+  }
+}
+
+@Immutable
+data class LastListenSnapshot(
+  val surahId: Int,
+  val surahNameAr: String,
+  val reciterKey: String = "",
+  val reciterName: String = "",
+  val positionMs: Long = 0L,
+  val durationMs: Long = 0L,
+  val ayahId: Int? = null,
+  val updatedAtMillis: Long = 0L,
+)
+
 enum class ReciterAudioSource(val id: String, val labelAr: String) {
   QURAN_COM("quran_com", "Quran.com"),
   MP3QURAN("mp3quran", "MP3Quran"),
@@ -195,9 +224,31 @@ data class AudioPlayerUiState(
   val memorization: MemorizationRuntimeState = MemorizationRuntimeState(),
   val memorizationReadSecondsPref: Int = 8,
   val memorizationRepeatsPref: Int = 2,
+  // Phase أ: ayah-level playback, range repeat & highlight
+  val activeAyahId: Int? = null,
+  val activeAyahTimings: List<AyahTimingEntry> = emptyList(),
+  val activeAyahRangeStart: Int? = null,
+  val activeAyahRangeEnd: Int? = null,
+  val activeAyahRepeatTotal: Int = 1, // 0 = infinite ("مفتوح")
+  val activeAyahRepeatIndex: Int = 1,
+  val isSingleAyahMode: Boolean = false,
+  val canRetryLastPlayback: Boolean = false,
+  // Phase ب: dedicated listening mode controls & resume
+  val autoAdvanceEnabled: Boolean = true,
+  val repeatMode: AudioRepeatMode = AudioRepeatMode.OFF,
+  val lastListenSnapshot: LastListenSnapshot? = null,
+  // Phase ج: real-time wall-clock sleep timer (always starts OFF per session)
+  val sleepTimerEndEpochMs: Long? = null,
+  val sleepTimerUntilSurahEnd: Boolean = false,
+  val sleepTimerRemainingSec: Int = 0,
+  // Phase د: background media service status
+  val isServiceActive: Boolean = false,
 ) {
   fun selectedReciter(): QuranReciterMoshaf? =
     reciters.firstOrNull { it.key == selectedReciterKey } ?: reciters.firstOrNull()
+
+  val isSleepTimerActive: Boolean
+    get() = sleepTimerUntilSurahEnd || (sleepTimerEndEpochMs != null && sleepTimerRemainingSec > 0)
 }
 
 private val StandardSurahVerseCounts = intArrayOf(

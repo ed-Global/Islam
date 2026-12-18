@@ -1,7 +1,13 @@
 package com.example.audio
 
 import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
 import com.example.data.CatalogLoadResult
@@ -9,8 +15,10 @@ import com.example.data.QuranAudioRepository
 import com.example.model.AudioPlaybackMode
 import com.example.model.AudioPlayerUiState
 import com.example.model.AudioQualityTier
+import com.example.model.AudioRepeatMode
 import com.example.model.AyahTimingEntry
 import com.example.model.DownloadedSurahAudio
+import com.example.model.LastListenSnapshot
 import com.example.model.MemorizationConfig
 import com.example.model.MemorizationPhase
 import com.example.model.MemorizationRuntimeState
@@ -21,7 +29,6 @@ import com.example.model.SurahSummary
 import com.example.model.computeGlobalAyahNumber
 import com.example.model.toArabicIndicDigits
 import com.example.util.QuranAudioJsonParser
-import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -38,12 +45,44 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
+interface QuranPlaybackServiceBridge {
+  fun onPlaybackStateChanged(state: AudioPlayerUiState)
+  fun onRequestStopService()
+}
+
+/**
+ * Process-local holder allowing [QuranPlaybackService] to interact with the exact same
+ * active [QuranAudioPlayerController] instance for lock-screen & notification controls.
+ */
+object QuranAudioControllerHolder {
+  @Volatile
+  var activeController: QuranAudioPlayerController? = null
+}
+
+private sealed class RetryablePlayRequest {
+  data class FullSurah(
+    val surahId: Int,
+    val surahNameAr: String,
+    val startPositionMs: Long = 0L,
+  ) : RetryablePlayRequest()
+
+  data class FromAyah(
+    val surahId: Int,
+    val surahNameAr: String,
+    val startAyah: Int,
+    val endAyah: Int?,
+    val singleAyahOnly: Boolean,
+    val repeatCount: Int,
+  ) : RetryablePlayRequest()
+}
+
 class QuranAudioPlayerController(
   private val application: Application,
   private val scope: CoroutineScope,
   private val surahSummariesProvider: () -> List<SurahSummary>,
 ) {
   private val repository = QuranAudioRepository(application)
+  private val audioManager = application.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
   private val _uiState = MutableStateFlow(AudioPlayerUiState())
   val uiState: StateFlow<AudioPlayerUiState> = _uiState.asStateFlow()
@@ -57,12 +96,67 @@ class QuranAudioPlayerController(
 
   private val activeDownloadJobs = ConcurrentHashMap<String, Job>()
   private var mediaPlayer: MediaPlayer? = null
+  private var preloadedNextPlayer: MediaPlayer? = null
+  private var preloadedNextSource: String? = null
+  private var isPreloadedNextReady = false
   private var isPlayerPrepared = false
   private var playbackJob: Job? = null
+  private var timingsFetchJob: Job? = null
   private var tickerJob: Job? = null
+  private var sleepTimerJob: Job? = null
   private var readSkipSignal: CompletableDeferred<Unit>? = null
+  private var lastRetryRequest: RetryablePlayRequest? = null
+  private var lastPositionSavedAtMs: Long = 0L
+  private var currentVolumeFactor: Float = 1.0f
+  private var pausedByTransientFocusLoss: Boolean = false
+  private var noisyReceiverRegistered: Boolean = false
+  private var focusRequest: AudioFocusRequest? = null
+  private var serviceBridge: QuranPlaybackServiceBridge? = null
+  private var isFullSurahSession: Boolean = false
+  private var currentSessionStopByUser: Boolean = false
+  private var currentSessionSleepExpired: Boolean = false
+  private var currentSessionPlaylistFinished: Boolean = false
+
+  private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+    when (focusChange) {
+      AudioManager.AUDIOFOCUS_LOSS -> {
+        pausedByTransientFocusLoss = false
+        if (_uiState.value.isPlaying) {
+          pausePlayback()
+        }
+      }
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+        if (_uiState.value.isPlaying) {
+          pausedByTransientFocusLoss = true
+          pausePlayback(keepAudioFocus = true)
+        }
+      }
+      AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+        applyVolumeToActivePlayer((currentVolumeFactor * 0.3f).coerceIn(0f, 1f))
+      }
+      AudioManager.AUDIOFOCUS_GAIN -> {
+        applyVolumeToActivePlayer(currentVolumeFactor)
+        if (pausedByTransientFocusLoss && isPlayerPrepared && !_uiState.value.isPlaying) {
+          pausedByTransientFocusLoss = false
+          resumePlayback()
+        }
+      }
+    }
+  }
+
+  private val becomingNoisyReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context?, intent: Intent?) {
+      if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+        if (_uiState.value.isPlaying) {
+          pausePlayback()
+        }
+      }
+    }
+  }
 
   init {
+    QuranAudioControllerHolder.activeController = this
+
     scope.launch(Dispatchers.IO) {
       val initialDownloads = repository.loadDownloadedAudios()
       _downloadedAudios.value = initialDownloads
@@ -85,11 +179,24 @@ class QuranAudioPlayerController(
           playbackSpeed = prefs.playbackSpeed,
           memorizationReadSecondsPref = prefs.memorizationReadSeconds,
           memorizationRepeatsPref = prefs.memorizationRepeats,
+          autoAdvanceEnabled = prefs.autoAdvanceEnabled,
+          repeatMode = prefs.repeatMode,
+          lastListenSnapshot = prefs.lastListenSnapshot ?: current.lastListenSnapshot,
         )
       }
     }
 
     loadRecitersCatalog(forceRefresh = false)
+  }
+
+  fun attachServiceBridge(bridge: QuranPlaybackServiceBridge?) {
+    serviceBridge = bridge
+    if (bridge != null) {
+      _uiState.value = _uiState.value.copy(isServiceActive = true)
+      bridge.onPlaybackStateChanged(_uiState.value)
+    } else {
+      _uiState.value = _uiState.value.copy(isServiceActive = false)
+    }
   }
 
   fun loadRecitersCatalog(forceRefresh: Boolean = false) {
@@ -221,33 +328,74 @@ class QuranAudioPlayerController(
     }
   }
 
+  fun setAutoAdvanceEnabled(enabled: Boolean) {
+    _uiState.value = _uiState.value.copy(autoAdvanceEnabled = enabled)
+    scope.launch(Dispatchers.IO) {
+      repository.saveAutoAdvanceEnabled(enabled)
+    }
+  }
+
+  fun setRepeatMode(mode: AudioRepeatMode) {
+    _uiState.value = _uiState.value.copy(repeatMode = mode)
+    scope.launch(Dispatchers.IO) {
+      repository.saveRepeatMode(mode)
+    }
+  }
+
+  fun cycleRepeatMode() {
+    setRepeatMode(_uiState.value.repeatMode.next())
+  }
+
   fun clearErrorAndNotice() {
     _uiState.value = _uiState.value.copy(errorMessage = null, statusNotice = null)
+  }
+
+  fun retryLastPlayback() {
+    when (val req = lastRetryRequest) {
+      is RetryablePlayRequest.FullSurah -> {
+        playSurahFromPosition(req.surahId, req.surahNameAr, req.startPositionMs)
+      }
+      is RetryablePlayRequest.FromAyah -> {
+        playFromAyah(
+          surahId = req.surahId,
+          surahNameAr = req.surahNameAr,
+          startAyah = req.startAyah,
+          endAyah = req.endAyah,
+          singleAyahOnly = req.singleAyahOnly,
+          repeatCount = req.repeatCount,
+        )
+      }
+      null -> Unit
+    }
   }
 
   fun playOrToggleNormalSurah(surahId: Int, surahNameAr: String) {
     val state = _uiState.value
     val reciter = state.selectedReciter()
     if (reciter == null) {
-      // Allow playing any offline download for this surah even if reciter catalog wasn't fetched
       val offlineAny = _downloadedAudios.value.firstOrNull { it.surahId == surahId }
       if (offlineAny != null) {
         playDownloadedItem(offlineAny)
       } else {
         loadRecitersCatalog(forceRefresh = true)
+        lastRetryRequest = RetryablePlayRequest.FullSurah(surahId, surahNameAr, 0L)
         _uiState.value = state.copy(
           errorMessage = "يرجى انتظار تحميل قائمة القراء أو التحقق من الاتصال بالإنترنت.",
+          canRetryLastPlayback = true,
         )
       }
       return
     }
 
     val sameSurahAndActive =
-      state.activeSurahId == surahId &&
+      isFullSurahSession &&
+        state.activeSurahId == surahId &&
         state.memorization.phase == MemorizationPhase.IDLE &&
         state.activeReciterName == reciter.reciterName &&
         mediaPlayer != null &&
-        isPlayerPrepared
+        isPlayerPrepared &&
+        !state.isSingleAyahMode &&
+        state.activeAyahRangeEnd == null
 
     if (sameSurahAndActive) {
       if (state.isPlaying) {
@@ -258,17 +406,94 @@ class QuranAudioPlayerController(
       return
     }
 
+    playSurahFromPosition(surahId, surahNameAr, startPositionMs = 0L)
+  }
+
+  fun playSurahFromPosition(surahId: Int, surahNameAr: String, startPositionMs: Long = 0L) {
+    val state = _uiState.value
+    val reciter = state.selectedReciter()
+    if (reciter == null) {
+      val offlineAny = _downloadedAudios.value.firstOrNull { it.surahId == surahId }
+      if (offlineAny != null) {
+        playDownloadedItem(offlineAny, startPositionMs = startPositionMs)
+      } else {
+        loadRecitersCatalog(forceRefresh = true)
+        lastRetryRequest = RetryablePlayRequest.FullSurah(surahId, surahNameAr, startPositionMs)
+        _uiState.value = state.copy(
+          errorMessage = "يرجى انتظار تحميل قائمة القراء أو التحقق من الاتصال بالإنترنت.",
+          canRetryLastPlayback = true,
+        )
+      }
+      return
+    }
+
     if (!reciter.supportsSurah(surahId)) {
       _uiState.value = state.copy(
         errorMessage = "سورة $surahNameAr غير متوفرة لدى القارئ «${reciter.reciterName} (${reciter.riwayahName})». اختر قارئًا آخر.",
+        canRetryLastPlayback = false,
       )
       return
     }
 
-    startNormalSurahPlayback(reciter = reciter, surahId = surahId, surahNameAr = surahNameAr)
+    lastRetryRequest = RetryablePlayRequest.FullSurah(surahId, surahNameAr, startPositionMs)
+    startNormalSurahPlayback(
+      reciter = reciter,
+      surahId = surahId,
+      surahNameAr = surahNameAr,
+      startPositionMs = startPositionMs,
+    )
   }
 
-  fun playDownloadedItem(item: DownloadedSurahAudio) {
+  fun resumeFromLastListen() {
+    val snapshot = _uiState.value.lastListenSnapshot ?: return
+    if (!QuranAudioLogic.isValidLastListenSnapshot(snapshot)) return
+    if (snapshot.reciterKey.isNotBlank() && _uiState.value.reciters.any { it.key == snapshot.reciterKey }) {
+      selectReciter(snapshot.reciterKey)
+    }
+    playSurahFromPosition(
+      surahId = snapshot.surahId,
+      surahNameAr = snapshot.surahNameAr,
+      startPositionMs = snapshot.positionMs,
+    )
+  }
+
+  fun playNextSurah(manual: Boolean = true) {
+    val currentId = _uiState.value.activeSurahId ?: return
+    val nextId = if (manual) {
+      QuranAudioLogic.resolveManualNextSurahId(currentId, _uiState.value.repeatMode)
+    } else {
+      QuranAudioLogic.resolveNextSurahOnCompletion(
+        currentSurahId = currentId,
+        autoAdvanceEnabled = _uiState.value.autoAdvanceEnabled,
+        repeatMode = _uiState.value.repeatMode,
+        sleepTimerUntilSurahEnd = _uiState.value.sleepTimerUntilSurahEnd,
+      )
+    }
+    if (nextId == null) {
+      currentSessionPlaylistFinished = true
+      stopPlayback(keepNotice = true, preserveSleepTimer = false)
+      return
+    }
+    val nextName = resolveSurahNameAr(nextId)
+    playSurahFromPosition(nextId, nextName, startPositionMs = 0L)
+  }
+
+  fun playPreviousSurah() {
+    val currentId = _uiState.value.activeSurahId ?: return
+    val prevId = QuranAudioLogic.resolveManualPrevSurahId(currentId, _uiState.value.repeatMode)
+      ?: run {
+        seekTo(0L)
+        return
+      }
+    val prevName = resolveSurahNameAr(prevId)
+    playSurahFromPosition(prevId, prevName, startPositionMs = 0L)
+  }
+
+  private fun resolveSurahNameAr(surahId: Int): String =
+    surahSummariesProvider().firstOrNull { it.id == surahId }?.nameAr
+      ?: "سورة ${toArabicIndicDigits(surahId)}"
+
+  fun playDownloadedItem(item: DownloadedSurahAudio, startPositionMs: Long = 0L) {
     val localPath = repository.resolveOfflineFilePath(item)
     if (localPath == null) {
       _uiState.value = _uiState.value.copy(
@@ -280,7 +505,11 @@ class QuranAudioPlayerController(
       return
     }
 
-    stopPlayback(keepNotice = false)
+    stopPlayback(keepNotice = false, preserveSleepTimer = true, fromInternalTransition = true)
+    isFullSurahSession = true
+    currentSessionStopByUser = false
+    currentSessionSleepExpired = false
+    currentSessionPlaylistFinished = false
     playbackJob = scope.launch {
       val matchingReciter = _uiState.value.reciters.firstOrNull { it.key == item.reciterKey }
       if (matchingReciter != null) {
@@ -296,10 +525,24 @@ class QuranAudioPlayerController(
         activeQualityLabel = "أوفلاين • ${item.displayQualityAr()}",
         isBuffering = true,
         isPlayingOffline = true,
+        activeAyahId = null,
+        activeAyahTimings = emptyList(),
+        activeAyahRangeStart = null,
+        activeAyahRangeEnd = null,
+        isSingleAyahMode = false,
+        canRetryLastPlayback = false,
         statusNotice = null,
         errorMessage = null,
       )
-      prepareAndPlaySingleSource(source = localPath, isLocal = true, speed = _uiState.value.playbackSpeed)
+      if (matchingReciter != null) {
+        launchTimingsPrefetch(matchingReciter, item.surahId)
+      }
+      prepareAndPlaySingleSource(
+        source = localPath,
+        isLocal = true,
+        speed = _uiState.value.playbackSpeed,
+        startPositionMs = startPositionMs,
+      )
     }
   }
 
@@ -307,8 +550,13 @@ class QuranAudioPlayerController(
     reciter: QuranReciterMoshaf,
     surahId: Int,
     surahNameAr: String,
+    startPositionMs: Long = 0L,
   ) {
-    stopPlayback(keepNotice = false)
+    stopPlayback(keepNotice = false, preserveSleepTimer = true, fromInternalTransition = true)
+    isFullSurahSession = true
+    currentSessionStopByUser = false
+    currentSessionSleepExpired = false
+    currentSessionPlaylistFinished = false
     playbackJob = scope.launch {
       _uiState.value = _uiState.value.copy(
         activeSurahId = surahId,
@@ -319,8 +567,16 @@ class QuranAudioPlayerController(
         isBuffering = true,
         isPlaying = false,
         isPlayingOffline = false,
-        currentPositionMs = 0L,
+        currentPositionMs = startPositionMs.coerceAtLeast(0L),
         durationMs = 0L,
+        activeAyahId = null,
+        activeAyahTimings = emptyList(),
+        activeAyahRangeStart = null,
+        activeAyahRangeEnd = null,
+        isSingleAyahMode = false,
+        activeAyahRepeatTotal = 1,
+        activeAyahRepeatIndex = 1,
+        canRetryLastPlayback = false,
         errorMessage = null,
         statusNotice = null,
       )
@@ -342,7 +598,9 @@ class QuranAudioPlayerController(
           isBuffering = false,
           isPlaying = false,
           errorMessage = msg,
+          canRetryLastPlayback = true,
         )
+        notifyServiceState()
         return@launch
       }
 
@@ -351,24 +609,498 @@ class QuranAudioPlayerController(
         isPlayingOffline = resolved.isLocalFile,
         statusNotice = resolved.qualityFallbackAlert,
       )
+      launchTimingsPrefetch(reciter, surahId)
       prepareAndPlaySingleSource(
         source = resolved.streamOrLocalPath,
         isLocal = resolved.isLocalFile,
         speed = _uiState.value.playbackSpeed,
+        startPositionMs = startPositionMs,
       )
     }
   }
 
-  private fun prepareAndPlaySingleSource(source: String, isLocal: Boolean, speed: Float) {
+  private fun launchTimingsPrefetch(reciter: QuranReciterMoshaf, surahId: Int) {
+    timingsFetchJob?.cancel()
+    timingsFetchJob = scope.launch {
+      val timings = repository.loadAyahTimingsForReciter(reciter, surahId)
+      if (timings.isNotEmpty() && _uiState.value.activeSurahId == surahId) {
+        val currentPos = _uiState.value.currentPositionMs
+        val currentAyah = QuranAudioLogic.findAyahAtPositionMs(timings, currentPos)
+        _uiState.value = _uiState.value.copy(
+          activeAyahTimings = timings,
+          activeAyahId = currentAyah,
+        )
+      }
+    }
+  }
+
+  /**
+   * Phase أ & Phase هـ: Play from a specific ayah, play a single ayah with repeat count,
+   * or repeat an ayah range (`startAyah..endAyah`). Uses official source timestamps when available
+   * (supporting offline downloaded full-Surah MP3s too!) or per-ayah MP3 streams with next-ayah preloading.
+   * Never estimates timestamps.
+   */
+  fun playFromAyah(
+    surahId: Int,
+    surahNameAr: String,
+    startAyah: Int,
+    endAyah: Int? = null,
+    singleAyahOnly: Boolean = false,
+    repeatCount: Int = 1, // 0 = infinite ("مفتوح")
+  ) {
+    val state = _uiState.value
+    val reciter = state.selectedReciter()
+    if (reciter == null) {
+      loadRecitersCatalog(forceRefresh = true)
+      lastRetryRequest = RetryablePlayRequest.FromAyah(surahId, surahNameAr, startAyah, endAyah, singleAyahOnly, repeatCount)
+      _uiState.value = state.copy(
+        errorMessage = "يرجى انتظار تحميل قائمة القراء أولاً أو التحقق من الاتصال.",
+        canRetryLastPlayback = true,
+      )
+      return
+    }
+
+    val totalVerses = surahSummariesProvider().firstOrNull { it.id == surahId }?.totalVerses?.coerceAtLeast(1) ?: 286
+    val safeStart = startAyah.coerceIn(1, totalVerses)
+    val safeEnd = when {
+      singleAyahOnly -> safeStart
+      endAyah != null -> endAyah.coerceIn(safeStart, totalVerses)
+      else -> null
+    }
+    val normalizedRepeat = if (repeatCount <= 0) QuranAudioLogic.REPEAT_INFINITE else repeatCount.coerceIn(1, 50)
+
+    lastRetryRequest = RetryablePlayRequest.FromAyah(
+      surahId = surahId,
+      surahNameAr = surahNameAr,
+      startAyah = safeStart,
+      endAyah = safeEnd,
+      singleAyahOnly = singleAyahOnly,
+      repeatCount = normalizedRepeat,
+    )
+
+    stopPlayback(keepNotice = false, preserveSleepTimer = true, fromInternalTransition = true)
+    isFullSurahSession = false
+    currentSessionStopByUser = false
+    currentSessionSleepExpired = false
+    currentSessionPlaylistFinished = false
+
+    playbackJob = scope.launch {
+      _uiState.value = _uiState.value.copy(
+        playbackMode = AudioPlaybackMode.NORMAL,
+        activeSurahId = surahId,
+        activeSurahNameAr = surahNameAr,
+        activeReciterName = reciter.reciterName,
+        activeRiwayahName = reciter.riwayahName,
+        activeQualityLabel = _uiState.value.selectedQualityTier.shortLabelAr,
+        activeAyahId = safeStart,
+        activeAyahRangeStart = safeStart,
+        activeAyahRangeEnd = safeEnd,
+        activeAyahRepeatTotal = normalizedRepeat,
+        activeAyahRepeatIndex = 1,
+        isSingleAyahMode = singleAyahOnly,
+        isBuffering = true,
+        isPlaying = false,
+        canRetryLastPlayback = false,
+        errorMessage = null,
+        statusNotice = null,
+      )
+      notifyServiceState()
+
+      // 1) Try full-surah playback (preferring local offline file!) with REAL source timestamps
+      val timings = repository.loadAyahTimingsForReciter(reciter, surahId)
+      val hasTargetStartTiming = QuranAudioLogic.findStartPositionForAyah(timings, safeStart) != null
+
+      if (hasTargetStartTiming) {
+        val resolvedTrack = repository.resolveTrackForPlayback(
+          reciter = reciter,
+          surahId = surahId,
+          requestedTier = _uiState.value.selectedQualityTier,
+        )
+        if (resolvedTrack != null) {
+          _uiState.value = _uiState.value.copy(
+            activeAyahTimings = timings,
+            activeQualityLabel = resolvedTrack.qualityLabelAr,
+            isPlayingOffline = resolvedTrack.isLocalFile,
+            statusNotice = resolvedTrack.qualityFallbackAlert,
+          )
+          runTimedFullSurahFromAyah(
+            source = resolvedTrack.streamOrLocalPath,
+            isLocal = resolvedTrack.isLocalFile,
+            timings = timings,
+            startAyah = safeStart,
+            endAyah = safeEnd,
+            singleAyahOnly = singleAyahOnly,
+            repeatTotal = normalizedRepeat,
+          )
+          return@launch
+        }
+      }
+
+      // 2) If continuing continuously from a specific ayah and no source timings exist, try per-ayah MP3 stream with next-ayah preloading
+      val online = repository.isNetworkAvailable()
+      if (!online) {
+        val msg = if (!hasTargetStartTiming) {
+          "لا يوجد اتصال بالإنترنت، وتوقيت الآيات الفردية غير محفوظ لهذه السورة."
+        } else {
+          "لا يوجد اتصال بالإنترنت، وهذه السورة غير منزّلة أوفلاين لهذا القارئ."
+        }
+        _uiState.value = _uiState.value.copy(
+          isBuffering = false,
+          isPlaying = false,
+          errorMessage = msg,
+          canRetryLastPlayback = true,
+        )
+        notifyServiceState()
+        return@launch
+      }
+
+      val targetEnd = safeEnd ?: totalVerses
+      val playedViaPerAyah = runPerAyahStreamingLoop(
+        reciter = reciter,
+        surahId = surahId,
+        startAyah = safeStart,
+        endAyah = targetEnd,
+        repeatTotal = normalizedRepeat,
+        isSingleAyah = singleAyahOnly,
+      )
+      if (!playedViaPerAyah && isActive) {
+        _uiState.value = _uiState.value.copy(
+          isBuffering = false,
+          isPlaying = false,
+          errorMessage = "الاستماع من آية محددة غير متوفر لهذا القارئ حاليًا. جرّب اختيار قارئ يدعم الآيات مثل العفاسي أو الحصري أو المنشاوي.",
+          canRetryLastPlayback = true,
+        )
+        notifyServiceState()
+      }
+    }
+  }
+
+  private suspend fun runTimedFullSurahFromAyah(
+    source: String,
+    isLocal: Boolean,
+    timings: List<AyahTimingEntry>,
+    startAyah: Int,
+    endAyah: Int?,
+    singleAyahOnly: Boolean,
+    repeatTotal: Int,
+  ) {
+    val startTiming = QuranAudioLogic.findTimingForAyah(timings, startAyah) ?: return
+    val endTiming = endAyah?.let { QuranAudioLogic.findTimingForAyah(timings, it) }
+
+    if (endAyah == null && !singleAyahOnly) {
+      // Continuous playback from startAyah through the rest of the surah (supports full-surah seek & auto-advance!)
+      isFullSurahSession = true
+      prepareAndPlaySingleSource(
+        source = source,
+        isLocal = isLocal,
+        speed = _uiState.value.playbackSpeed,
+        startPositionMs = startTiming.startMs,
+        initialAyahId = startAyah,
+      )
+      return
+    }
+
+    // Single ayah or verse range repeat using exact source segment timestamps
+    val loopEndMs = (endTiming?.endMs ?: startTiming.endMs).coerceAtLeast(startTiming.startMs + 200L)
+    if (!requestAudioFocus()) {
+      _uiState.value = _uiState.value.copy(
+        isBuffering = false,
+        isPlaying = false,
+        errorMessage = "تعذر الحصول على أولوية الصوت من النظام.",
+      )
+      notifyServiceState()
+      return
+    }
+    registerNoisyReceiver()
+
+    val prepared = preparePlayerSuspended(source, isLocal)
+    if (!prepared) {
+      _uiState.value = _uiState.value.copy(
+        isBuffering = false,
+        isPlaying = false,
+        errorMessage = "تعذر تجهيز ملف الصوت.",
+        canRetryLastPlayback = true,
+      )
+      notifyServiceState()
+      return
+    }
+
+    var rep = 1
+    while (scope.isActive && (repeatTotal == QuranAudioLogic.REPEAT_INFINITE || rep <= repeatTotal)) {
+      _uiState.value = _uiState.value.copy(
+        isBuffering = false,
+        isPlaying = true,
+        activeAyahId = startAyah,
+        activeAyahRepeatIndex = rep,
+        activeAyahRepeatTotal = repeatTotal,
+      )
+      notifyServiceState()
+
+      val completedNormally = playTimedSegmentWithPauseSupport(
+        startMs = startTiming.startMs,
+        endMs = loopEndMs,
+        timings = timings,
+      )
+      if (!completedNormally || currentSessionSleepExpired || currentSessionStopByUser) {
+        break
+      }
+      rep++
+    }
+
+    if (!currentSessionSleepExpired && !currentSessionStopByUser) {
+      releaseMediaPlayerOnly()
+      abandonAudioFocus()
+      unregisterNoisyReceiver()
+      _uiState.value = _uiState.value.copy(
+        isBuffering = false,
+        isPlaying = false,
+        activeAyahRangeStart = null,
+        activeAyahRangeEnd = null,
+        isSingleAyahMode = false,
+        activeAyahRepeatTotal = 1,
+        activeAyahRepeatIndex = 1,
+      )
+      notifyServiceState()
+    }
+  }
+
+  private suspend fun playTimedSegmentWithPauseSupport(
+    startMs: Long,
+    endMs: Long,
+    timings: List<AyahTimingEntry>,
+  ): Boolean {
+    val mp = mediaPlayer ?: return false
+    if (!isPlayerPrepared) return false
+    val completion = CompletableDeferred<Unit>()
+    mp.setOnCompletionListener {
+      if (!completion.isCompleted) completion.complete(Unit)
+    }
+    runCatching {
+      mp.seekTo(startMs.toInt().coerceAtLeast(0))
+      applyVolumeToActivePlayer(currentVolumeFactor)
+      mp.start()
+    }.onFailure { return false }
+
+    while (scope.isActive && !completion.isCompleted) {
+      if (currentSessionSleepExpired || currentSessionStopByUser) return false
+      val isPlayingNow = runCatching { mp.isPlaying }.getOrDefault(false)
+      if (isPlayingNow) {
+        val pos = runCatching { mp.currentPosition.toLong().coerceAtLeast(0L) }.getOrDefault(startMs)
+        val dur = runCatching { mp.duration.toLong().coerceAtLeast(0L) }.getOrDefault(endMs)
+        val activeAyah = QuranAudioLogic.findAyahAtPositionMs(timings, pos)
+        _uiState.value = _uiState.value.copy(
+          currentPositionMs = pos,
+          durationMs = dur,
+          activeAyahId = activeAyah ?: _uiState.value.activeAyahId,
+          isPlaying = true,
+        )
+        maybePersistLastListenSnapshot(force = false)
+        if (pos >= endMs) {
+          runCatching { if (mp.isPlaying) mp.pause() }
+          return true
+        }
+      }
+      delay(90L)
+    }
+    return true
+  }
+
+  private suspend fun runPerAyahStreamingLoop(
+    reciter: QuranReciterMoshaf,
+    surahId: Int,
+    startAyah: Int,
+    endAyah: Int,
+    repeatTotal: Int,
+    isSingleAyah: Boolean,
+  ): Boolean {
+    val summaries = surahSummariesProvider()
+    val tier = _uiState.value.selectedQualityTier
+
+    // Resolve all URLs upfront for Quran.com reciters; otherwise resolve on-the-fly for AlQuran.cloud
+    val qcomUrlMap = if (reciter.quranComAyahRecitationId > 0) {
+      repository.resolveQuranComAyahAudioUrls(reciter, surahId)
+    } else {
+      emptyMap()
+    }
+
+    suspend fun resolveUrlForAyah(ayah: Int): String? {
+      if (qcomUrlMap.isNotEmpty()) {
+        qcomUrlMap[ayah]?.let { return it }
+      }
+      if (reciter.source == ReciterAudioSource.ALQURAN_CLOUD || reciter.fallbackEditionIdentifier.isNotBlank()) {
+        val globalNum = computeGlobalAyahNumber(summaries, surahId, ayah)
+        return repository.resolveAyahAudioUrl(reciter, globalNum, tier)?.first
+      }
+      return null
+    }
+
+    val firstUrl = resolveUrlForAyah(startAyah) ?: return false
+    if (!requestAudioFocus()) {
+      _uiState.value = _uiState.value.copy(
+        isBuffering = false,
+        isPlaying = false,
+        errorMessage = "تعذر الحصول على أولوية الصوت من النظام.",
+      )
+      notifyServiceState()
+      return true
+    }
+    registerNoisyReceiver()
+
+    val totalLoops = if (repeatTotal == QuranAudioLogic.REPEAT_INFINITE) Int.MAX_VALUE else repeatTotal
+    var currentLoop = 1
+    var firstPlayPendingUrl: String? = firstUrl
+
+    while (scope.isActive && currentLoop <= totalLoops) {
+      for (ayah in startAyah..endAyah) {
+        if (currentSessionSleepExpired || currentSessionStopByUser) return true
+
+        val url = if (ayah == startAyah && firstPlayPendingUrl != null) {
+          val u = firstPlayPendingUrl
+          firstPlayPendingUrl = null
+          u
+        } else {
+          resolveUrlForAyah(ayah)
+        } ?: continue
+
+        // Preload next ayah while this one plays (instant transitions!)
+        val nextAyahToPreload = when {
+          ayah < endAyah -> ayah + 1
+          repeatTotal == QuranAudioLogic.REPEAT_INFINITE || currentLoop < totalLoops -> startAyah
+          else -> null
+        }
+        val nextUrlPromise = if (nextAyahToPreload != null) {
+          if (nextAyahToPreload == ayah) url else null
+        } else null
+
+        _uiState.value = _uiState.value.copy(
+          isBuffering = !(preloadedNextSource == url && isPreloadedNextReady),
+          activeAyahId = ayah,
+          activeAyahRepeatIndex = currentLoop,
+          activeAyahRepeatTotal = repeatTotal,
+        )
+        notifyServiceState()
+
+        if (nextAyahToPreload != null) {
+          scope.launch(Dispatchers.IO) {
+            val nextUrl = nextUrlPromise ?: resolveUrlForAyah(nextAyahToPreload)
+            if (nextUrl != null && nextUrl != preloadedNextSource) {
+              withContext(Dispatchers.Main) {
+                preloadNextAyahPlayer(nextUrl)
+              }
+            }
+          }
+        }
+
+        val ok = playSingleUrlBlocking(url, isLocal = false, allowUsePreloaded = true)
+        if (!ok) {
+          if (currentSessionSleepExpired || currentSessionStopByUser) return true
+          _uiState.value = _uiState.value.copy(
+            isBuffering = false,
+            isPlaying = false,
+            errorMessage = "تعذر تشغيل الآية ${toArabicIndicDigits(ayah)}. تحقق من الاتصال ثم أعد المحاولة.",
+            canRetryLastPlayback = true,
+          )
+          notifyServiceState()
+          return true
+        }
+        if (isSingleAyah && repeatTotal == 1) break
+      }
+      currentLoop++
+    }
+
+    if (!currentSessionSleepExpired && !currentSessionStopByUser) {
+      releaseMediaPlayerOnly()
+      releasePreloadedPlayer()
+      abandonAudioFocus()
+      unregisterNoisyReceiver()
+      _uiState.value = _uiState.value.copy(
+        isBuffering = false,
+        isPlaying = false,
+        activeAyahRangeStart = null,
+        activeAyahRangeEnd = null,
+        isSingleAyahMode = false,
+        activeAyahRepeatTotal = 1,
+        activeAyahRepeatIndex = 1,
+      )
+      notifyServiceState()
+    }
+    return true
+  }
+
+  private fun preloadNextAyahPlayer(url: String) {
+    if (!QuranAudioJsonParser.isAllowedAudioUrl(url)) return
+    if (preloadedNextSource == url) return
+    releasePreloadedPlayer()
+    try {
+      preloadedNextSource = url
+      isPreloadedNextReady = false
+      val mp = MediaPlayer().apply {
+        setAudioAttributes(
+          AudioAttributes.Builder()
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .build(),
+        )
+        setDataSource(url)
+        setOnPreparedListener {
+          if (preloadedNextSource == url) {
+            isPreloadedNextReady = true
+          }
+        }
+        setOnErrorListener { _, _, _ ->
+          if (preloadedNextSource == url) {
+            releasePreloadedPlayer()
+          }
+          true
+        }
+      }
+      preloadedNextPlayer = mp
+      mp.prepareAsync()
+    } catch (_: Exception) {
+      releasePreloadedPlayer()
+    }
+  }
+
+  private fun releasePreloadedPlayer() {
+    preloadedNextSource = null
+    isPreloadedNextReady = false
+    preloadedNextPlayer?.let { mp ->
+      runCatching { mp.reset() }
+      runCatching { mp.release() }
+    }
+    preloadedNextPlayer = null
+  }
+
+  private fun prepareAndPlaySingleSource(
+    source: String,
+    isLocal: Boolean,
+    speed: Float,
+    startPositionMs: Long = 0L,
+    initialAyahId: Int? = null,
+  ) {
     releaseMediaPlayerOnly()
+    releasePreloadedPlayer()
     try {
       if (!isLocal && !QuranAudioJsonParser.isAllowedAudioUrl(source)) {
         _uiState.value = _uiState.value.copy(
           isBuffering = false,
           errorMessage = "مصدر الصوت غير موثوق.",
+          canRetryLastPlayback = false,
         )
+        notifyServiceState()
         return
       }
+      if (!requestAudioFocus()) {
+        _uiState.value = _uiState.value.copy(
+          isBuffering = false,
+          isPlaying = false,
+          errorMessage = "تعذر الحصول على أولوية الصوت من النظام.",
+        )
+        notifyServiceState()
+        return
+      }
+      registerNoisyReceiver()
+
       val mp = MediaPlayer().apply {
         setAudioAttributes(
           AudioAttributes.Builder()
@@ -380,33 +1112,40 @@ class QuranAudioPlayerController(
         setOnPreparedListener { player ->
           isPlayerPrepared = true
           applySpeed(player, speed)
+          applyVolumeToActivePlayer(currentVolumeFactor)
           val dur = runCatching { player.duration.toLong().coerceAtLeast(0L) }.getOrDefault(0L)
+          val safeStart = if (dur > 0L) startPositionMs.coerceIn(0L, (dur - 500L).coerceAtLeast(0L)) else startPositionMs.coerceAtLeast(0L)
+          if (safeStart > 0L) {
+            runCatching { player.seekTo(safeStart.toInt()) }
+          }
           player.start()
+          val activeAyah = initialAyahId ?: QuranAudioLogic.findAyahAtPositionMs(_uiState.value.activeAyahTimings, safeStart)
           _uiState.value = _uiState.value.copy(
             isBuffering = false,
             isPlaying = true,
             durationMs = dur,
-            currentPositionMs = 0L,
+            currentPositionMs = safeStart,
+            activeAyahId = activeAyah,
             errorMessage = null,
+            canRetryLastPlayback = false,
           )
+          notifyServiceState()
+          maybePersistLastListenSnapshot(force = true)
           startTicker()
         }
         setOnCompletionListener {
           tickerJob?.cancel()
-          val dur = _uiState.value.durationMs
-          _uiState.value = _uiState.value.copy(
-            isPlaying = false,
-            isBuffering = false,
-            currentPositionMs = dur,
-          )
+          handleFullSurahCompleted()
         }
         setOnInfoListener { _, what, _ ->
           when (what) {
             MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
               _uiState.value = _uiState.value.copy(isBuffering = true)
+              notifyServiceState()
             }
             MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
               _uiState.value = _uiState.value.copy(isBuffering = false)
+              notifyServiceState()
             }
           }
           false
@@ -414,11 +1153,15 @@ class QuranAudioPlayerController(
         setOnErrorListener { _, _, _ ->
           tickerJob?.cancel()
           isPlayerPrepared = false
+          abandonAudioFocus()
+          unregisterNoisyReceiver()
           _uiState.value = _uiState.value.copy(
             isBuffering = false,
             isPlaying = false,
             errorMessage = "تعذر تشغيل التلاوة. تحقق من الاتصال بالإنترنت أو اختر جودة أو قارئًا آخر.",
+            canRetryLastPlayback = lastRetryRequest != null,
           )
+          notifyServiceState()
           true
         }
       }
@@ -426,11 +1169,51 @@ class QuranAudioPlayerController(
       mp.prepareAsync()
     } catch (_: Exception) {
       releaseMediaPlayerOnly()
+      abandonAudioFocus()
+      unregisterNoisyReceiver()
       _uiState.value = _uiState.value.copy(
         isBuffering = false,
         isPlaying = false,
         errorMessage = "حدث خطأ أثناء تهيئة مشغل الصوت.",
+        canRetryLastPlayback = lastRetryRequest != null,
       )
+      notifyServiceState()
+    }
+  }
+
+  private fun handleFullSurahCompleted() {
+    val state = _uiState.value
+    if (state.sleepTimerUntilSurahEnd) {
+      triggerSleepTimerExpired()
+      return
+    }
+    if (currentSessionSleepExpired || currentSessionStopByUser) {
+      return
+    }
+    val completedSurahId = state.activeSurahId ?: return
+    val nextSurahId = QuranAudioLogic.resolveNextSurahOnCompletion(
+      currentSurahId = completedSurahId,
+      autoAdvanceEnabled = state.autoAdvanceEnabled,
+      repeatMode = state.repeatMode,
+      sleepTimerUntilSurahEnd = false,
+    )
+    if (nextSurahId != null) {
+      val nextName = resolveSurahNameAr(nextSurahId)
+      playSurahFromPosition(nextSurahId, nextName, startPositionMs = 0L)
+    } else {
+      currentSessionPlaylistFinished = true
+      val dur = state.durationMs
+      maybePersistLastListenSnapshot(force = true, overridePositionMs = dur)
+      releaseMediaPlayerOnly()
+      abandonAudioFocus()
+      unregisterNoisyReceiver()
+      _uiState.value = _uiState.value.copy(
+        isPlaying = false,
+        isBuffering = false,
+        currentPositionMs = dur,
+      )
+      notifyServiceState()
+      serviceBridge?.onRequestStopService()
     }
   }
 
@@ -474,7 +1257,11 @@ class QuranAudioPlayerController(
       repository.saveMemorizationSettings(safeReadSec, safeRepeats)
     }
 
-    stopPlayback(keepNotice = false)
+    stopPlayback(keepNotice = false, preserveSleepTimer = true, fromInternalTransition = true)
+    isFullSurahSession = false
+    currentSessionStopByUser = false
+    currentSessionSleepExpired = false
+    currentSessionPlaylistFinished = false
     playbackJob = scope.launch {
       _uiState.value = _uiState.value.copy(
         playbackMode = AudioPlaybackMode.MEMORIZATION_READ_THEN_LISTEN,
@@ -520,6 +1307,7 @@ class QuranAudioPlayerController(
           memorization = MemorizationRuntimeState(),
           errorMessage = "توقف وضع الحفظ بسبب خطأ في الاتصال أو الصوت.",
         )
+        notifyServiceState()
       }
     }
   }
@@ -529,7 +1317,6 @@ class QuranAudioPlayerController(
     surahId: Int,
     cfg: MemorizationConfig,
   ) {
-    // 1) Prefer native Quran.com API v4 ayah-by-ayah audio when matched
     if (reciter.quranComAyahRecitationId > 0 && repository.isNetworkAvailable()) {
       val ayahMap = repository.resolveQuranComAyahAudioUrls(reciter, surahId)
       if (ayahMap.isNotEmpty()) {
@@ -569,13 +1356,11 @@ class QuranAudioPlayerController(
       }
     }
 
-    // 2) Fallback to merged AlQuran.cloud ayah-by-ayah edition if available
     if (reciter.fallbackEditionIdentifier.isNotBlank() && repository.isNetworkAvailable()) {
       runAlQuranMemorizationLoop(reciter, surahId, cfg)
       return
     }
 
-    // 3) Fallback to merged MP3Quran ayah timings if available
     if (reciter.moshafId > 0) {
       runMp3QuranMemorizationLoop(reciter, surahId, cfg)
       return
@@ -607,10 +1392,8 @@ class QuranAudioPlayerController(
     val tier = _uiState.value.selectedQualityTier
 
     for (ayah in cfg.startAyah..cfg.endAyah) {
-      // Phase 1: User reads first
       runReadingCountdown(ayah = ayah, seconds = cfg.readSeconds, cfg = cfg)
 
-      // Phase 2: Resolve Ayah URL & play repeatCount times
       _uiState.value = _uiState.value.copy(
         isBuffering = true,
         memorization = _uiState.value.memorization.copy(
@@ -767,7 +1550,7 @@ class QuranAudioPlayerController(
           ),
         )
         if (signal.isCompleted) break
-        val waitDone = withContext(Dispatchers.Default) {
+        withContext(Dispatchers.Default) {
           val sleeper = scope.launch { delay(1000L) }
           while (sleeper.isActive && !signal.isCompleted) {
             delay(50L)
@@ -804,6 +1587,7 @@ class QuranAudioPlayerController(
           setOnPreparedListener { player ->
             isPlayerPrepared = true
             applySpeed(player, _uiState.value.playbackSpeed)
+            applyVolumeToActivePlayer(currentVolumeFactor)
             if (cont.isActive) cont.resume(true)
           }
           setOnErrorListener { _, _, _ ->
@@ -846,8 +1630,59 @@ class QuranAudioPlayerController(
     }
   }
 
-  private suspend fun playSingleUrlBlocking(source: String, isLocal: Boolean): Boolean =
+  private suspend fun playSingleUrlBlocking(
+    source: String,
+    isLocal: Boolean,
+    allowUsePreloaded: Boolean = false,
+  ): Boolean =
     suspendCancellableCoroutine { cont ->
+      val preloaded = if (allowUsePreloaded && preloadedNextSource == source && isPreloadedNextReady) {
+        preloadedNextPlayer
+      } else {
+        null
+      }
+
+      if (preloaded != null) {
+        releaseMediaPlayerOnly()
+        preloadedNextPlayer = null
+        preloadedNextSource = null
+        isPreloadedNextReady = false
+        try {
+          mediaPlayer = preloaded
+          isPlayerPrepared = true
+          applySpeed(preloaded, _uiState.value.playbackSpeed)
+          applyVolumeToActivePlayer(currentVolumeFactor)
+          val dur = runCatching { preloaded.duration.toLong().coerceAtLeast(0L) }.getOrDefault(0L)
+          preloaded.setOnCompletionListener {
+            tickerJob?.cancel()
+            releaseMediaPlayerOnly()
+            if (cont.isActive) cont.resume(true)
+          }
+          preloaded.setOnErrorListener { _, _, _ ->
+            tickerJob?.cancel()
+            releaseMediaPlayerOnly()
+            if (cont.isActive) cont.resume(false)
+            true
+          }
+          preloaded.start()
+          _uiState.value = _uiState.value.copy(
+            isBuffering = false,
+            isPlaying = true,
+            durationMs = dur,
+            currentPositionMs = 0L,
+          )
+          notifyServiceState()
+          startTicker()
+          cont.invokeOnCancellation {
+            tickerJob?.cancel()
+            releaseMediaPlayerOnly()
+          }
+          return@suspendCancellableCoroutine
+        } catch (_: Exception) {
+          releaseMediaPlayerOnly()
+        }
+      }
+
       releaseMediaPlayerOnly()
       try {
         if (!isLocal && !QuranAudioJsonParser.isAllowedAudioUrl(source)) {
@@ -865,6 +1700,7 @@ class QuranAudioPlayerController(
           setOnPreparedListener { player ->
             isPlayerPrepared = true
             applySpeed(player, _uiState.value.playbackSpeed)
+            applyVolumeToActivePlayer(currentVolumeFactor)
             val dur = runCatching { player.duration.toLong().coerceAtLeast(0L) }.getOrDefault(0L)
             player.start()
             _uiState.value = _uiState.value.copy(
@@ -873,6 +1709,7 @@ class QuranAudioPlayerController(
               durationMs = dur,
               currentPositionMs = 0L,
             )
+            notifyServiceState()
             startTicker()
           }
           setOnCompletionListener {
@@ -899,7 +1736,7 @@ class QuranAudioPlayerController(
       }
     }
 
-  fun pausePlayback() {
+  fun pausePlayback(keepAudioFocus: Boolean = false) {
     val mp = mediaPlayer ?: return
     if (!isPlayerPrepared) return
     runCatching {
@@ -908,16 +1745,27 @@ class QuranAudioPlayerController(
       }
     }
     tickerJob?.cancel()
+    if (!keepAudioFocus) {
+      pausedByTransientFocusLoss = false
+      abandonAudioFocus()
+    }
     _uiState.value = _uiState.value.copy(isPlaying = false, isBuffering = false)
+    maybePersistLastListenSnapshot(force = true)
+    notifyServiceState()
   }
 
   fun resumePlayback() {
     val mp = mediaPlayer ?: return
     if (!isPlayerPrepared) return
+    if (!requestAudioFocus()) return
+    registerNoisyReceiver()
+    pausedByTransientFocusLoss = false
     runCatching {
+      applyVolumeToActivePlayer(currentVolumeFactor)
       mp.start()
       startTicker()
       _uiState.value = _uiState.value.copy(isPlaying = true, isBuffering = false)
+      notifyServiceState()
     }
   }
 
@@ -927,28 +1775,168 @@ class QuranAudioPlayerController(
     val clamped = positionMs.coerceIn(0L, _uiState.value.durationMs.coerceAtLeast(0L))
     runCatching {
       mp.seekTo(clamped.toInt())
-      _uiState.value = _uiState.value.copy(currentPositionMs = clamped)
+      val newAyah = QuranAudioLogic.findAyahAtPositionMs(_uiState.value.activeAyahTimings, clamped)
+      _uiState.value = _uiState.value.copy(
+        currentPositionMs = clamped,
+        activeAyahId = newAyah ?: _uiState.value.activeAyahId,
+      )
+      maybePersistLastListenSnapshot(force = true, overridePositionMs = clamped)
     }
   }
 
-  fun stopPlayback(keepNotice: Boolean = false) {
+  fun seekRelative(deltaMs: Long) {
+    val currentPos = _uiState.value.currentPositionMs
+    val dur = _uiState.value.durationMs
+    val target = if (dur > 0L) (currentPos + deltaMs).coerceIn(0L, dur) else (currentPos + deltaMs).coerceAtLeast(0L)
+    seekTo(target)
+  }
+
+  // Phase ج: Real-time wall-clock Sleep Timer (always starts OFF every session)
+  fun startSleepTimerMinutes(minutes: Int) {
+    val clamped = minutes.coerceIn(QuranAudioLogic.MIN_SLEEP_MINUTES, QuranAudioLogic.MAX_SLEEP_MINUTES)
+    val now = System.currentTimeMillis()
+    val endEpoch = SleepTimerMath.computeEndEpochMs(now, clamped)
+    currentSessionSleepExpired = false
+    currentVolumeFactor = 1.0f
+    applyVolumeToActivePlayer(1.0f)
+    _uiState.value = _uiState.value.copy(
+      sleepTimerEndEpochMs = endEpoch,
+      sleepTimerUntilSurahEnd = false,
+      sleepTimerRemainingSec = SleepTimerMath.remainingSeconds(endEpoch, now),
+    )
+    startSleepTimerLoop()
+  }
+
+  fun startSleepTimerUntilSurahEnd() {
+    sleepTimerJob?.cancel()
+    sleepTimerJob = null
+    currentSessionSleepExpired = false
+    currentVolumeFactor = 1.0f
+    applyVolumeToActivePlayer(1.0f)
+    _uiState.value = _uiState.value.copy(
+      sleepTimerEndEpochMs = null,
+      sleepTimerUntilSurahEnd = true,
+      sleepTimerRemainingSec = 0,
+    )
+  }
+
+  fun addSleepTimerMinutes(extraMinutes: Int = 5) {
+    val currentEnd = _uiState.value.sleepTimerEndEpochMs ?: return
+    val now = System.currentTimeMillis()
+    val updatedEnd = SleepTimerMath.addMinutesToEndEpochMs(currentEnd, now, extraMinutes)
+    currentVolumeFactor = 1.0f
+    applyVolumeToActivePlayer(1.0f)
+    _uiState.value = _uiState.value.copy(
+      sleepTimerEndEpochMs = updatedEnd,
+      sleepTimerRemainingSec = SleepTimerMath.remainingSeconds(updatedEnd, now),
+    )
+    if (sleepTimerJob?.isActive != true) {
+      startSleepTimerLoop()
+    }
+  }
+
+  fun cancelSleepTimer() {
+    sleepTimerJob?.cancel()
+    sleepTimerJob = null
+    currentVolumeFactor = 1.0f
+    applyVolumeToActivePlayer(1.0f)
+    _uiState.value = _uiState.value.copy(
+      sleepTimerEndEpochMs = null,
+      sleepTimerUntilSurahEnd = false,
+      sleepTimerRemainingSec = 0,
+    )
+  }
+
+  private fun startSleepTimerLoop() {
+    sleepTimerJob?.cancel()
+    sleepTimerJob = scope.launch {
+      while (isActive) {
+        val endEpoch = _uiState.value.sleepTimerEndEpochMs ?: break
+        val now = System.currentTimeMillis()
+        val remMs = SleepTimerMath.remainingMs(endEpoch, now)
+        if (remMs <= 0L) {
+          triggerSleepTimerExpired()
+          break
+        }
+        val remSec = SleepTimerMath.remainingSeconds(endEpoch, now)
+        val fadeFactor = SleepTimerMath.fadeVolumeFactor(remMs)
+        currentVolumeFactor = fadeFactor
+        applyVolumeToActivePlayer(fadeFactor)
+        _uiState.value = _uiState.value.copy(sleepTimerRemainingSec = remSec)
+        delay(if (remMs <= QuranAudioLogic.SLEEP_FADE_DURATION_MS) 250L else 500L)
+      }
+    }
+  }
+
+  private fun triggerSleepTimerExpired() {
+    currentSessionSleepExpired = true
+    sleepTimerJob?.cancel()
+    sleepTimerJob = null
+    maybePersistLastListenSnapshot(force = true)
+    stopPlayback(keepNotice = false, preserveSleepTimer = false, fromInternalTransition = true)
+    currentVolumeFactor = 1.0f
+    _uiState.value = _uiState.value.copy(
+      sleepTimerEndEpochMs = null,
+      sleepTimerUntilSurahEnd = false,
+      sleepTimerRemainingSec = 0,
+      statusNotice = "انتهى مؤقت النوم",
+      errorMessage = null,
+    )
+    notifyServiceState()
+    serviceBridge?.onRequestStopService()
+  }
+
+  fun stopPlayback(
+    keepNotice: Boolean = false,
+    preserveSleepTimer: Boolean = false,
+    fromInternalTransition: Boolean = false,
+  ) {
+    if (!fromInternalTransition) {
+      currentSessionStopByUser = true
+      maybePersistLastListenSnapshot(force = true)
+    }
     playbackJob?.cancel()
     playbackJob = null
+    timingsFetchJob?.cancel()
+    timingsFetchJob = null
     readSkipSignal?.cancel()
     readSkipSignal = null
     tickerJob?.cancel()
     tickerJob = null
+    if (!preserveSleepTimer) {
+      sleepTimerJob?.cancel()
+      sleepTimerJob = null
+      currentVolumeFactor = 1.0f
+    }
+    pausedByTransientFocusLoss = false
     releaseMediaPlayerOnly()
+    releasePreloadedPlayer()
+    abandonAudioFocus()
+    unregisterNoisyReceiver()
     _uiState.value = _uiState.value.copy(
       isPlaying = false,
       isBuffering = false,
       isPlayingOffline = false,
       currentPositionMs = 0L,
       durationMs = 0L,
+      activeAyahId = null,
+      activeAyahRangeStart = null,
+      activeAyahRangeEnd = null,
+      isSingleAyahMode = false,
+      activeAyahRepeatTotal = 1,
+      activeAyahRepeatIndex = 1,
       memorization = MemorizationRuntimeState(),
+      sleepTimerEndEpochMs = if (preserveSleepTimer) _uiState.value.sleepTimerEndEpochMs else null,
+      sleepTimerUntilSurahEnd = if (preserveSleepTimer) _uiState.value.sleepTimerUntilSurahEnd else false,
+      sleepTimerRemainingSec = if (preserveSleepTimer) _uiState.value.sleepTimerRemainingSec else 0,
       statusNotice = if (keepNotice) _uiState.value.statusNotice else null,
       errorMessage = null,
+      canRetryLastPlayback = false,
     )
+    if (!fromInternalTransition) {
+      notifyServiceState()
+      serviceBridge?.onRequestStopService()
+    }
   }
 
   private fun startTicker() {
@@ -959,13 +1947,137 @@ class QuranAudioPlayerController(
         if (mp != null && isPlayerPrepared) {
           val pos = runCatching { mp.currentPosition.toLong().coerceAtLeast(0L) }.getOrDefault(0L)
           val dur = runCatching { mp.duration.toLong().coerceAtLeast(0L) }.getOrDefault(_uiState.value.durationMs)
+          val activeAyah = QuranAudioLogic.findAyahAtPositionMs(_uiState.value.activeAyahTimings, pos)
           _uiState.value = _uiState.value.copy(
             currentPositionMs = pos,
             durationMs = if (dur > 0L) dur else _uiState.value.durationMs,
+            activeAyahId = activeAyah ?: _uiState.value.activeAyahId,
           )
+          maybePersistLastListenSnapshot(force = false, overridePositionMs = pos, overrideDurationMs = dur)
         }
         delay(250L)
       }
+    }
+  }
+
+  private fun maybePersistLastListenSnapshot(
+    force: Boolean,
+    overridePositionMs: Long? = null,
+    overrideDurationMs: Long? = null,
+  ) {
+    val state = _uiState.value
+    val surahId = state.activeSurahId ?: return
+    val surahName = state.activeSurahNameAr
+    if (surahId !in 1..114 || surahName.isBlank()) return
+    val now = System.currentTimeMillis()
+    if (!force && now - lastPositionSavedAtMs < 4_000L) return
+    lastPositionSavedAtMs = now
+    val snapshot = LastListenSnapshot(
+      surahId = surahId,
+      surahNameAr = surahName,
+      reciterKey = state.selectedReciterKey,
+      reciterName = state.activeReciterName.ifBlank { state.selectedReciter()?.reciterName.orEmpty() },
+      positionMs = (overridePositionMs ?: state.currentPositionMs).coerceAtLeast(0L),
+      durationMs = (overrideDurationMs ?: state.durationMs).coerceAtLeast(0L),
+      ayahId = state.activeAyahId,
+      updatedAtMillis = now,
+    )
+    if (!QuranAudioLogic.isValidLastListenSnapshot(snapshot)) return
+    _uiState.value = state.copy(lastListenSnapshot = snapshot)
+    scope.launch(Dispatchers.IO) {
+      repository.saveLastListenSnapshot(snapshot)
+    }
+  }
+
+  private fun requestAudioFocus(): Boolean {
+    val am = audioManager ?: return true
+    return try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+          .setAudioAttributes(
+            AudioAttributes.Builder()
+              .setUsage(AudioAttributes.USAGE_MEDIA)
+              .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+              .build(),
+          )
+          .setOnAudioFocusChangeListener(audioFocusChangeListener)
+          .build()
+          .also { focusRequest = it }
+        am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+      } else {
+        @Suppress("DEPRECATION")
+        am.requestAudioFocus(
+          audioFocusChangeListener,
+          AudioManager.STREAM_MUSIC,
+          AudioManager.AUDIOFOCUS_GAIN,
+        ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+      }
+    } catch (_: Exception) {
+      true
+    }
+  }
+
+  private fun abandonAudioFocus() {
+    val am = audioManager ?: return
+    runCatching {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        focusRequest?.let { am.abandonAudioFocusRequest(it) }
+      } else {
+        @Suppress("DEPRECATION")
+        am.abandonAudioFocus(audioFocusChangeListener)
+      }
+    }
+  }
+
+  private fun registerNoisyReceiver() {
+    if (noisyReceiverRegistered) return
+    runCatching {
+      val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        application.registerReceiver(becomingNoisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+      } else {
+        application.registerReceiver(becomingNoisyReceiver, filter)
+      }
+      noisyReceiverRegistered = true
+    }
+  }
+
+  private fun unregisterNoisyReceiver() {
+    if (!noisyReceiverRegistered) return
+    runCatching {
+      application.unregisterReceiver(becomingNoisyReceiver)
+    }
+    noisyReceiverRegistered = false
+  }
+
+  private fun notifyServiceState() {
+    val state = _uiState.value
+    val shouldStayAlive = QuranAudioLogic.shouldKeepServiceAlive(
+      isPlaying = state.isPlaying,
+      isBuffering = state.isBuffering,
+      hasPreparedSession = isPlayerPrepared && state.activeSurahId != null,
+      sleepTimerExpired = currentSessionSleepExpired,
+      stoppedByUser = currentSessionStopByUser,
+      playlistFinished = currentSessionPlaylistFinished,
+    )
+    val bridge = serviceBridge
+    if (shouldStayAlive) {
+      if (bridge != null) {
+        bridge.onPlaybackStateChanged(state)
+      } else {
+        runCatching {
+          val intent = Intent(application, QuranPlaybackService::class.java).apply {
+            action = QuranPlaybackService.ACTION_START_OR_UPDATE
+          }
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            application.startForegroundService(intent)
+          } else {
+            application.startService(intent)
+          }
+        }
+      }
+    } else {
+      bridge?.onRequestStopService()
     }
   }
 
@@ -987,6 +2099,13 @@ class QuranAudioPlayerController(
     }
   }
 
+  private fun applyVolumeToActivePlayer(volume: Float) {
+    val clamped = volume.coerceIn(0f, 1f)
+    runCatching {
+      mediaPlayer?.setVolume(clamped, clamped)
+    }
+  }
+
   private fun releaseMediaPlayerOnly() {
     isPlayerPrepared = false
     mediaPlayer?.let { mp ->
@@ -997,7 +2116,7 @@ class QuranAudioPlayerController(
     mediaPlayer = null
   }
 
-  // Downloads management
+  // Downloads management (existing behavior & files 100% unchanged)
   fun downloadSurahForCurrentReciter(surahId: Int, surahNameAr: String) {
     val state = _uiState.value
     val reciter = state.selectedReciter()
@@ -1115,7 +2234,10 @@ class QuranAudioPlayerController(
   fun release() {
     activeDownloadJobs.values.forEach { it.cancel() }
     activeDownloadJobs.clear()
-    stopPlayback(keepNotice = false)
+    stopPlayback(keepNotice = false, preserveSleepTimer = false)
+    if (QuranAudioControllerHolder.activeController === this) {
+      QuranAudioControllerHolder.activeController = null
+    }
   }
 
   companion object {

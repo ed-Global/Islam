@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -106,6 +107,7 @@ fun MushafScreen(
   onPauseAudio: () -> Unit = {},
   onResumeAudio: () -> Unit = {},
   onStopAudio: () -> Unit = {},
+  onOpenListenScreen: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -191,14 +193,41 @@ fun MushafScreen(
                 end = 20.dp,
               ),
           ) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = "المصحف الشريف",
+                style = MaterialTheme.typography.headlineMedium,
+                color = Color.White,
+                modifier = Modifier.weight(1f),
+              )
+              FilledTonalButton(
+                onClick = onOpenListenScreen,
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("mushaf_open_listen_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Headphones,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  text = "استماع",
+                  fontWeight = FontWeight.Bold,
+                  maxLines = 1,
+                )
+              }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
-              text = "المصحف الشريف",
-              style = MaterialTheme.typography.headlineMedium,
-              color = Color.White,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-              text = "قراءة وتفسير بدون إنترنت • اضغط على أي آية لعرض التفسير",
+              text = "قراءة وتفسير بدون إنترنت • اضغط مطولًا على أي آية للاستماع أو التكرار",
               style = MaterialTheme.typography.bodySmall,
               color = Color.White.copy(alpha = 0.88f),
             )

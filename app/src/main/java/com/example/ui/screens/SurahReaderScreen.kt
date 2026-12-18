@@ -46,6 +46,8 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Card
@@ -117,11 +119,16 @@ import com.example.model.SurahDownloadProgress
 import com.example.model.SurahSummary
 import com.example.model.TafsirSources
 import com.example.model.toArabicIndicDigits
+import com.example.audio.QuranAudioLogic
 import com.example.ui.components.ArabesqueHeaderBackground
+import com.example.ui.components.AyahActionsBottomSheet
+import com.example.ui.components.AyahRangeRepeatBottomSheet
 import com.example.ui.components.QuranAudioControlsSheet
 import com.example.ui.components.QuranAudioDockBar
 import com.example.ui.components.ReciterPickerBottomSheet
 import com.example.ui.components.SavedDownloadsBottomSheet
+import com.example.ui.components.SleepTimerBottomSheet
+import com.example.ui.components.SleepTimerStatusBar
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.AmiriQuranFontFamily
 import com.example.ui.theme.AzkarDimens
@@ -184,6 +191,13 @@ fun SurahReaderScreen(
   onDeleteDownloadedAudio: (String) -> Unit = {},
   onClearAllDownloads: () -> Unit = {},
   onClearAudioMessages: () -> Unit = {},
+  onPlayFromAyah: (surahId: Int, surahNameAr: String, startAyah: Int, endAyah: Int?, singleAyahOnly: Boolean, repeatCount: Int) -> Unit = { _, _, _, _, _, _ -> },
+  onRetryAudio: () -> Unit = {},
+  onAyahLongPressHaptic: () -> Unit = {},
+  onStartSleepTimerMinutes: (Int) -> Unit = {},
+  onStartSleepTimerUntilSurahEnd: () -> Unit = {},
+  onAddSleepTimerFiveMin: () -> Unit = {},
+  onCancelSleepTimer: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var showJumpPageDialog by rememberSaveable { mutableStateOf(false) }
@@ -191,9 +205,15 @@ fun SurahReaderScreen(
   var showAudioControlsSheet by rememberSaveable { mutableStateOf(false) }
   var showReciterPickerSheet by rememberSaveable { mutableStateOf(false) }
   var showDownloadsSheet by rememberSaveable { mutableStateOf(false) }
+  var showSleepTimerSheet by rememberSaveable { mutableStateOf(false) }
+  var longPressedAyahId by rememberSaveable { mutableStateOf<Int?>(null) }
+  var rangeRepeatInitialAyahId by rememberSaveable { mutableStateOf<Int?>(null) }
 
   BackHandler(
     enabled = selectedAyahId == null &&
+      longPressedAyahId == null &&
+      rangeRepeatInitialAyahId == null &&
+      !showSleepTimerSheet &&
       !showSurahPickerSheet &&
       !showAudioControlsSheet &&
       !showReciterPickerSheet &&
@@ -312,16 +332,21 @@ fun SurahReaderScreen(
   val activeMemorizedAyahId = remember(
     audioUiState.memorization.phase,
     audioUiState.memorization.currentAyah,
+    audioUiState.activeAyahId,
+    audioUiState.isPlaying,
+    audioUiState.isBuffering,
     audioUiState.activeSurahId,
     surahContent?.summary?.id,
   ) {
     val activeSurah = surahContent?.summary?.id
-    if (
-      activeSurah != null &&
-      audioUiState.activeSurahId == activeSurah &&
-      audioUiState.memorization.phase != MemorizationPhase.IDLE
-    ) {
-      audioUiState.memorization.currentAyah
+    if (activeSurah != null && audioUiState.activeSurahId == activeSurah) {
+      when {
+        audioUiState.memorization.phase != MemorizationPhase.IDLE ->
+          audioUiState.memorization.currentAyah
+        audioUiState.activeAyahId != null && (audioUiState.isPlaying || audioUiState.isBuffering || audioUiState.activeAyahRangeEnd != null) ->
+          audioUiState.activeAyahId
+        else -> null
+      }
     } else {
       null
     }
@@ -592,6 +617,10 @@ fun SurahReaderScreen(
                   bookmarkedAyahIds = bookmarkedAyahIds,
                   fontSizeSp = settings.dhikrFontSizeSp,
                   onTapAyah = onSelectAyah,
+                  onLongPressAyah = { ayahId ->
+                    onAyahLongPressHaptic()
+                    longPressedAyahId = ayahId
+                  },
                 )
               }
             }
@@ -643,7 +672,7 @@ fun SurahReaderScreen(
                   .fillMaxWidth()
                   .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
               ) {
                 Text(
                   text = inlineAudioAlert,
@@ -655,6 +684,18 @@ fun SurahReaderScreen(
                   },
                   modifier = Modifier.weight(1f),
                 )
+                if (isInlineError && audioUiState.canRetryLastPlayback) {
+                  FilledTonalButton(
+                    onClick = onRetryAudio,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp),
+                    modifier = Modifier
+                      .heightIn(min = 48.dp)
+                      .testTag("audio_retry_button"),
+                  ) {
+                    Text("إعادة المحاولة", fontSize = 11.sp, maxLines = 1)
+                  }
+                }
                 IconButton(
                   onClick = onClearAudioMessages,
                   modifier = Modifier.size(48.dp),
@@ -666,6 +707,15 @@ fun SurahReaderScreen(
                 }
               }
             }
+          }
+
+          if (audioUiState.isSleepTimerActive && audioUiState.activeSurahId == currentSurahId) {
+            SleepTimerStatusBar(
+              audioState = audioUiState,
+              onAddFiveMinutes = onAddSleepTimerFiveMin,
+              onCancelTimer = onCancelSleepTimer,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
           }
 
           QuranAudioDockBar(
@@ -752,6 +802,86 @@ fun SurahReaderScreen(
             if (item.surahId != currentSurahId) {
               onOpenSurah(item.surahId)
             }
+          },
+          onOpenSleepTimer = {
+            showAudioControlsSheet = false
+            showSleepTimerSheet = true
+          },
+          onAddSleepTimerFiveMin = onAddSleepTimerFiveMin,
+          onCancelSleepTimer = onCancelSleepTimer,
+        )
+      }
+
+      if (showSleepTimerSheet) {
+        SleepTimerBottomSheet(
+          audioState = audioUiState,
+          onDismiss = { showSleepTimerSheet = false },
+          onStartMinutes = onStartSleepTimerMinutes,
+          onStartUntilSurahEnd = onStartSleepTimerUntilSurahEnd,
+          onAddFiveMinutes = onAddSleepTimerFiveMin,
+          onCancelTimer = onCancelSleepTimer,
+        )
+      }
+
+      val longPressedVerse = if (longPressedAyahId != null && surahContent != null) {
+        surahContent.verses.firstOrNull { it.id == longPressedAyahId }
+      } else {
+        null
+      }
+      if (longPressedVerse != null && surahContent != null) {
+        val lpSurahId = surahContent.summary.id
+        val lpSurahName = surahContent.summary.nameAr
+        AyahActionsBottomSheet(
+          surahNameAr = lpSurahName,
+          verse = longPressedVerse,
+          isBookmarked = bookmarkedAyahIds.contains(longPressedVerse.id),
+          onDismiss = { longPressedAyahId = null },
+          onPlayFromHere = {
+            longPressedAyahId = null
+            onPlayFromAyah(lpSurahId, lpSurahName, longPressedVerse.id, null, false, 1)
+          },
+          onPlayThisAyahOnly = {
+            longPressedAyahId = null
+            onPlayFromAyah(lpSurahId, lpSurahName, longPressedVerse.id, longPressedVerse.id, true, 1)
+          },
+          onOpenRangeRepeat = {
+            longPressedAyahId = null
+            rangeRepeatInitialAyahId = longPressedVerse.id
+          },
+          onOpenTafsir = {
+            val targetId = longPressedVerse.id
+            longPressedAyahId = null
+            onSelectAyah(targetId)
+          },
+          onCopyAyah = {
+            try {
+              clipboardManager.setText(
+                AnnotatedString(
+                  "${longPressedVerse.text} ﴿${toArabicIndicDigits(longPressedVerse.id)}﴾ [سورة $lpSurahName]",
+                ),
+              )
+            } catch (_: Exception) {
+            }
+            longPressedAyahId = null
+          },
+          onToggleBookmark = {
+            onToggleBookmark(longPressedVerse)
+            longPressedAyahId = null
+          },
+        )
+      }
+
+      if (rangeRepeatInitialAyahId != null && surahContent != null) {
+        val rrSurahId = surahContent.summary.id
+        val rrSurahName = surahContent.summary.nameAr
+        val rrStart = rangeRepeatInitialAyahId ?: 1
+        AyahRangeRepeatBottomSheet(
+          surahNameAr = rrSurahName,
+          totalVerses = surahContent.summary.totalVerses,
+          initialStartAyah = rrStart,
+          onDismiss = { rangeRepeatInitialAyahId = null },
+          onStartRangeRepeat = { startAyah, endAyah, repeatCount ->
+            onPlayFromAyah(rrSurahId, rrSurahName, startAyah, endAyah, false, repeatCount)
           },
         )
       }
@@ -962,7 +1092,82 @@ fun SurahReaderScreen(
               }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Audio controls inside Tafsir sheet: "استماع" + "كرر هذه الآية" (1, 3, 5, مفتوح)
+            var showRepeatOptions by remember(surahContent.summary.id, activeVerse.id) { mutableStateOf(false) }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              FilledTonalButton(
+                onClick = {
+                  onPlayFromAyah(
+                    surahContent.summary.id,
+                    surahContent.summary.nameAr,
+                    activeVerse.id,
+                    null,
+                    false,
+                    1,
+                  )
+                  onDismissTafsir()
+                },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                  .weight(1f)
+                  .heightIn(min = 48.dp)
+                  .testTag("tafsir_listen_ayah_button"),
+              ) {
+                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("استماع")
+              }
+
+              OutlinedButton(
+                onClick = { showRepeatOptions = !showRepeatOptions },
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                  .weight(1f)
+                  .heightIn(min = 48.dp)
+                  .testTag("tafsir_repeat_ayah_button"),
+              ) {
+                Icon(Icons.Rounded.Repeat, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("كرر هذه الآية")
+              }
+            }
+
+            if (showRepeatOptions) {
+              Spacer(modifier = Modifier.height(6.dp))
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                listOf(1, 3, 5, QuranAudioLogic.REPEAT_INFINITE).forEach { rep ->
+                  val label = if (rep == QuranAudioLogic.REPEAT_INFINITE) "مفتوح" else "${toArabicIndicDigits(rep)}×"
+                  FilterChip(
+                    selected = false,
+                    onClick = {
+                      onPlayFromAyah(
+                        surahContent.summary.id,
+                        surahContent.summary.nameAr,
+                        activeVerse.id,
+                        activeVerse.id,
+                        true,
+                        rep,
+                      )
+                      onDismissTafsir()
+                    },
+                    label = { Text(label) },
+                    modifier = Modifier
+                      .heightIn(min = 48.dp)
+                      .testTag("tafsir_repeat_option_$rep"),
+                  )
+                }
+              }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             // Tafsir Source Selector (tabs appear when multiple tafsir sources exist)
             if (TafsirSources.entries.size > 1) {
@@ -1541,6 +1746,7 @@ private fun QuranChunkParagraph(
   bookmarkedAyahIds: Set<Int>,
   fontSizeSp: Float,
   onTapAyah: (Int) -> Unit,
+  onLongPressAyah: (Int) -> Unit = {},
 ) {
   val primary = MaterialTheme.colorScheme.primary
   val gold = LocalAzkarColors.current.gold
@@ -1661,18 +1867,32 @@ private fun QuranChunkParagraph(
         .fillMaxWidth()
         .padding(horizontal = 16.dp, vertical = 14.dp)
         .pointerInput(annotated) {
-          detectTapGestures { offset ->
-            val layout = layoutResult ?: return@detectTapGestures
-            val position = layout.getOffsetForPosition(offset)
-            val tappedId = annotated
-              .getStringAnnotations(tag = AYAH_TAG, start = position, end = position)
-              .firstOrNull()
-              ?.item
-              ?.toIntOrNull()
-            if (tappedId != null) {
-              onTapAyah(tappedId)
-            }
-          }
+          detectTapGestures(
+            onTap = { offset ->
+              val layout = layoutResult ?: return@detectTapGestures
+              val position = layout.getOffsetForPosition(offset)
+              val tappedId = annotated
+                .getStringAnnotations(tag = AYAH_TAG, start = position, end = position)
+                .firstOrNull()
+                ?.item
+                ?.toIntOrNull()
+              if (tappedId != null) {
+                onTapAyah(tappedId)
+              }
+            },
+            onLongPress = { offset ->
+              val layout = layoutResult ?: return@detectTapGestures
+              val position = layout.getOffsetForPosition(offset)
+              val pressedId = annotated
+                .getStringAnnotations(tag = AYAH_TAG, start = position, end = position)
+                .firstOrNull()
+                ?.item
+                ?.toIntOrNull()
+              if (pressedId != null) {
+                onLongPressAyah(pressedId)
+              }
+            },
+          )
         },
     )
   }

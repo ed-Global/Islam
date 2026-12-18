@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -419,6 +420,9 @@ fun QuranAudioControlsSheet(
   onDownloadSurah: () -> Unit,
   onCancelDownload: (reciterKey: String, surahId: Int) -> Unit,
   onPlayDownloadedItem: (DownloadedSurahAudio) -> Unit,
+  onOpenSleepTimer: (() -> Unit)? = null,
+  onAddSleepTimerFiveMin: () -> Unit = {},
+  onCancelSleepTimer: () -> Unit = {},
 ) {
   val extended = LocalAzkarColors.current
   val primary = MaterialTheme.colorScheme.primary
@@ -809,6 +813,18 @@ fun QuranAudioControlsSheet(
 
         if (isThisSurahActive && dur > 0L) {
           Column {
+            if (audioState.activeAyahId != null) {
+              val repSuffix = if (audioState.activeAyahRangeEnd != null) {
+                val repLabel = if (audioState.activeAyahRepeatTotal <= 0) "مفتوح" else "${toArabicIndicDigits(audioState.activeAyahRepeatIndex)}/${toArabicIndicDigits(audioState.activeAyahRepeatTotal)}"
+                " • تكرار ($repLabel)"
+              } else ""
+              Text(
+                text = "الآية الحالية: ${toArabicIndicDigits(audioState.activeAyahId)}$repSuffix",
+                style = MaterialTheme.typography.labelMedium,
+                color = gold,
+                fontWeight = FontWeight.Bold,
+              )
+            }
             Slider(
               value = pos.toFloat(),
               onValueChange = { onSeekTo(it.toLong()) },
@@ -879,6 +895,30 @@ fun QuranAudioControlsSheet(
               Icon(Icons.Rounded.Stop, contentDescription = "إيقاف")
             }
           }
+
+          if (onOpenSleepTimer != null) {
+            OutlinedButton(
+              onClick = onOpenSleepTimer,
+              shape = RoundedCornerShape(16.dp),
+              modifier = Modifier
+                .height(50.dp)
+                .testTag("audio_sheet_sleep_timer_button"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Bedtime,
+                contentDescription = "مؤقت النوم",
+                tint = if (audioState.isSleepTimerActive) gold else MaterialTheme.colorScheme.onSurface,
+              )
+            }
+          }
+        }
+
+        if (audioState.isSleepTimerActive) {
+          SleepTimerStatusBar(
+            audioState = audioState,
+            onAddFiveMinutes = onAddSleepTimerFiveMin,
+            onCancelTimer = onCancelSleepTimer,
+          )
         }
 
         // Speed selector

@@ -3,16 +3,20 @@ package com.example.data
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.BuildConfig
 import com.example.model.AudioPlaybackMode
 import com.example.model.AudioQualityTier
+import com.example.model.AudioRepeatMode
 import com.example.model.AyahTimingEntry
 import com.example.model.DownloadedSurahAudio
+import com.example.model.LastListenSnapshot
 import com.example.model.QuranReciterMoshaf
 import com.example.model.ReciterAudioSource
 import com.example.model.ResolvedAudioTrack
@@ -46,6 +50,10 @@ data class AudioPreferences(
   val playbackSpeed: Float = 1.0f,
   val memorizationReadSeconds: Int = 8,
   val memorizationRepeats: Int = 2,
+  // New listening preferences (stored in brand-new keys only)
+  val autoAdvanceEnabled: Boolean = true,
+  val repeatMode: AudioRepeatMode = AudioRepeatMode.OFF,
+  val lastListenSnapshot: LastListenSnapshot? = null,
 )
 
 data class CatalogLoadResult(
@@ -86,6 +94,17 @@ class QuranAudioRepository(private val context: Context) {
     val PLAYBACK_SPEED = floatPreferencesKey("audio_playback_speed")
     val MEM_READ_SECONDS = intPreferencesKey("audio_mem_read_seconds")
     val MEM_REPEATS = intPreferencesKey("audio_mem_repeats")
+    // Brand-new keys added for listening screen & resume (existing keys untouched)
+    val AUTO_ADVANCE_ENABLED = booleanPreferencesKey("audio_auto_advance_enabled")
+    val REPEAT_MODE = stringPreferencesKey("audio_repeat_mode")
+    val LAST_LISTEN_SURAH_ID = intPreferencesKey("audio_last_listen_surah_id")
+    val LAST_LISTEN_SURAH_NAME = stringPreferencesKey("audio_last_listen_surah_name")
+    val LAST_LISTEN_RECITER_KEY = stringPreferencesKey("audio_last_listen_reciter_key")
+    val LAST_LISTEN_RECITER_NAME = stringPreferencesKey("audio_last_listen_reciter_name")
+    val LAST_LISTEN_POSITION_MS = longPreferencesKey("audio_last_listen_position_ms")
+    val LAST_LISTEN_DURATION_MS = longPreferencesKey("audio_last_listen_duration_ms")
+    val LAST_LISTEN_AYAH_ID = intPreferencesKey("audio_last_listen_ayah_id")
+    val LAST_LISTEN_UPDATED_AT = longPreferencesKey("audio_last_listen_updated_at")
   }
 
   private val rootDir = File(context.filesDir, "quran_audio")
@@ -108,6 +127,22 @@ class QuranAudioRepository(private val context: Context) {
   private val quranComAyahUrlsCache = ConcurrentHashMap<String, Map<Int, String>>()
 
   val preferencesFlow: Flow<AudioPreferences> = context.quranAudioDataStore.data.map { prefs ->
+    val lastSurahId = prefs[Keys.LAST_LISTEN_SURAH_ID] ?: 0
+    val lastSurahName = prefs[Keys.LAST_LISTEN_SURAH_NAME].orEmpty()
+    val snapshot = if (lastSurahId in 1..114 && lastSurahName.isNotBlank()) {
+      LastListenSnapshot(
+        surahId = lastSurahId,
+        surahNameAr = lastSurahName,
+        reciterKey = prefs[Keys.LAST_LISTEN_RECITER_KEY].orEmpty(),
+        reciterName = prefs[Keys.LAST_LISTEN_RECITER_NAME].orEmpty(),
+        positionMs = (prefs[Keys.LAST_LISTEN_POSITION_MS] ?: 0L).coerceAtLeast(0L),
+        durationMs = (prefs[Keys.LAST_LISTEN_DURATION_MS] ?: 0L).coerceAtLeast(0L),
+        ayahId = prefs[Keys.LAST_LISTEN_AYAH_ID]?.takeIf { it > 0 },
+        updatedAtMillis = (prefs[Keys.LAST_LISTEN_UPDATED_AT] ?: 0L).coerceAtLeast(0L),
+      )
+    } else {
+      null
+    }
     AudioPreferences(
       selectedReciterKey = prefs[Keys.SELECTED_RECITER_KEY].orEmpty(),
       qualityTier = AudioQualityTier.fromId(prefs[Keys.QUALITY_TIER]),
@@ -115,6 +150,9 @@ class QuranAudioRepository(private val context: Context) {
       playbackSpeed = (prefs[Keys.PLAYBACK_SPEED] ?: 1.0f).coerceIn(0.75f, 1.5f),
       memorizationReadSeconds = (prefs[Keys.MEM_READ_SECONDS] ?: 8).coerceIn(3, 30),
       memorizationRepeats = (prefs[Keys.MEM_REPEATS] ?: 2).coerceIn(1, 10),
+      autoAdvanceEnabled = prefs[Keys.AUTO_ADVANCE_ENABLED] ?: true,
+      repeatMode = AudioRepeatMode.fromId(prefs[Keys.REPEAT_MODE]),
+      lastListenSnapshot = snapshot,
     )
   }.distinctUntilChanged()
 
@@ -138,6 +176,32 @@ class QuranAudioRepository(private val context: Context) {
     context.quranAudioDataStore.edit {
       it[Keys.MEM_READ_SECONDS] = readSeconds.coerceIn(3, 30)
       it[Keys.MEM_REPEATS] = repeats.coerceIn(1, 10)
+    }
+  }
+
+  suspend fun saveAutoAdvanceEnabled(enabled: Boolean) {
+    context.quranAudioDataStore.edit { it[Keys.AUTO_ADVANCE_ENABLED] = enabled }
+  }
+
+  suspend fun saveRepeatMode(mode: AudioRepeatMode) {
+    context.quranAudioDataStore.edit { it[Keys.REPEAT_MODE] = mode.id }
+  }
+
+  suspend fun saveLastListenSnapshot(snapshot: LastListenSnapshot) {
+    if (snapshot.surahId !in 1..114 || snapshot.surahNameAr.isBlank()) return
+    context.quranAudioDataStore.edit {
+      it[Keys.LAST_LISTEN_SURAH_ID] = snapshot.surahId
+      it[Keys.LAST_LISTEN_SURAH_NAME] = snapshot.surahNameAr
+      it[Keys.LAST_LISTEN_RECITER_KEY] = snapshot.reciterKey
+      it[Keys.LAST_LISTEN_RECITER_NAME] = snapshot.reciterName
+      it[Keys.LAST_LISTEN_POSITION_MS] = snapshot.positionMs.coerceAtLeast(0L)
+      it[Keys.LAST_LISTEN_DURATION_MS] = snapshot.durationMs.coerceAtLeast(0L)
+      if (snapshot.ayahId != null && snapshot.ayahId > 0) {
+        it[Keys.LAST_LISTEN_AYAH_ID] = snapshot.ayahId
+      } else {
+        it.remove(Keys.LAST_LISTEN_AYAH_ID)
+      }
+      it[Keys.LAST_LISTEN_UPDATED_AT] = snapshot.updatedAtMillis
     }
   }
 
@@ -665,6 +729,61 @@ class QuranAudioRepository(private val context: Context) {
       writeAtomicText(cacheFile, raw)
     }
     parsed
+  }
+
+  /**
+   * Fetches and caches official source-provided ayah timestamps from Quran.com API v4
+   * (`?segments=true`). Stored under a separate new cache filename (`qcom_segments_*`).
+   * Never alters existing downloads or MP3Quran timing caches.
+   */
+  suspend fun loadAyahTimingsForQuranCom(
+    chapterReciterId: Int,
+    surahId: Int,
+  ): List<AyahTimingEntry> = withContext(Dispatchers.IO) {
+    if (chapterReciterId <= 0 || surahId !in 1..114) return@withContext emptyList()
+    ensureDirectories()
+    val cacheFile = File(timingsDir, "qcom_segments_${chapterReciterId}_s${surahId}.json")
+    if (cacheFile.isFile) {
+      val cachedRaw = readTextSafe(cacheFile)
+      val cached = QuranAudioJsonParser.parseQuranComChapterSegmentsJson(cachedRaw, surahId)
+      if (cached.isNotEmpty()) {
+        QuranAudioJsonParser.parseQuranComChapterAudioUrl(cachedRaw, surahId)?.let { url ->
+          quranComChapterAudioUrlCache["$chapterReciterId:$surahId"] = url
+        }
+        return@withContext cached
+      }
+    }
+    if (!isNetworkAvailable()) return@withContext emptyList()
+
+    val url = "https://api.quran.com/api/v4/chapter_recitations/$chapterReciterId/$surahId?segments=true"
+    val raw = fetchJsonOrNull(url) ?: return@withContext emptyList()
+    val parsed = QuranAudioJsonParser.parseQuranComChapterSegmentsJson(raw, surahId)
+    if (parsed.isNotEmpty()) {
+      writeAtomicText(cacheFile, raw)
+      QuranAudioJsonParser.parseQuranComChapterAudioUrl(raw, surahId)?.let { audioUrl ->
+        quranComChapterAudioUrlCache["$chapterReciterId:$surahId"] = audioUrl
+      }
+    }
+    parsed
+  }
+
+  /**
+   * Loads official source-provided ayah timestamps for any reciter (Quran.com segments or MP3Quran ayat_timing).
+   * Returns emptyList() when the source provides no official timestamps — never estimates.
+   */
+  suspend fun loadAyahTimingsForReciter(
+    reciter: QuranReciterMoshaf,
+    surahId: Int,
+  ): List<AyahTimingEntry> = withContext(Dispatchers.IO) {
+    if (reciter.quranComChapterReciterId > 0) {
+      val qcomTimings = loadAyahTimingsForQuranCom(reciter.quranComChapterReciterId, surahId)
+      if (qcomTimings.isNotEmpty()) return@withContext qcomTimings
+    }
+    if (reciter.moshafId > 0) {
+      val mp3Timings = loadAyahTimingsForMp3Quran(reciter.moshafId, surahId)
+      if (mp3Timings.isNotEmpty()) return@withContext mp3Timings
+    }
+    emptyList()
   }
 
   suspend fun downloadSurah(
