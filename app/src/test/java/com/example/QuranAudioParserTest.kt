@@ -486,4 +486,162 @@ class QuranAudioParserTest {
     // Falls back gracefully when < 114 items in partial list
     assertEquals(262, computeGlobalAyahNumber(fullSummaries, surahId = 2, ayahId = 255))
   }
+
+  @Test
+  fun mergeReciterCatalogs_deduplicatesHonorificsLineageAndCompoundNamesWithoutFalseMerges() {
+    val all114 = (1..114).toSet()
+    val aqc = listOf(
+      QuranReciterMoshaf(
+        key = "aqc_1",
+        source = ReciterAudioSource.ALQURAN_CLOUD,
+        reciterName = "الشيخ أحمد بن علي الشمري",
+        riwayahName = "حفص عن عاصم - مرتل",
+        editionIdentifier = "ar.shamari",
+        availableSurahs = all114,
+        availableBitratesKbps = listOf(64),
+        hasMultiBitrateSupport = false,
+      ),
+      QuranReciterMoshaf(
+        key = "aqc_2",
+        source = ReciterAudioSource.ALQURAN_CLOUD,
+        reciterName = "عبدالله محمد القحطاني",
+        riwayahName = "حفص عن عاصم - مرتل",
+        editionIdentifier = "ar.qahtani2",
+        availableSurahs = all114,
+        availableBitratesKbps = listOf(128, 64),
+        hasMultiBitrateSupport = true,
+      ),
+      QuranReciterMoshaf(
+        key = "aqc_3",
+        source = ReciterAudioSource.ALQURAN_CLOUD,
+        reciterName = "سالم الشمري",
+        riwayahName = "حفص عن عاصم - مرتل",
+        editionIdentifier = "ar.salemshamari",
+        availableSurahs = all114,
+        availableBitratesKbps = listOf(128),
+      ),
+      QuranReciterMoshaf(
+        key = "aqc_4",
+        source = ReciterAudioSource.ALQURAN_CLOUD,
+        reciterName = "محمد صديق المنشاوي (مجود)",
+        riwayahName = "حفص عن عاصم",
+        editionIdentifier = "ar.minshawimujawwad",
+        availableSurahs = all114,
+        availableBitratesKbps = listOf(64),
+      ),
+    )
+    val mp3 = listOf(
+      QuranReciterMoshaf(
+        key = "mp3q_1",
+        source = ReciterAudioSource.MP3QURAN,
+        reciterName = "أحمد علي الشمري",
+        riwayahName = "حفص عن عاصم - مرتل",
+        moshafId = 701,
+        serverUrl = "https://server11.mp3quran.net/shamari/",
+        availableSurahs = all114,
+        availableBitratesKbps = listOf(128),
+      ),
+      QuranReciterMoshaf(
+        key = "mp3q_2",
+        source = ReciterAudioSource.MP3QURAN,
+        reciterName = "عبد الله محمد القحطاني (مرتل)",
+        riwayahName = "حفص عن عاصم - مرتل",
+        moshafId = 702,
+        serverUrl = "https://server11.mp3quran.net/qahtani2/",
+        availableSurahs = all114,
+        availableBitratesKbps = listOf(128),
+      ),
+      QuranReciterMoshaf(
+        key = "mp3q_3",
+        source = ReciterAudioSource.MP3QURAN,
+        reciterName = "محمد صديق المنشاوي",
+        riwayahName = "حفص عن عاصم - مجود",
+        moshafId = 703,
+        serverUrl = "https://server10.mp3quran.net/minsh/Almusshaf-Al-Mojawwad/",
+        availableSurahs = all114,
+        availableBitratesKbps = listOf(128),
+      ),
+      QuranReciterMoshaf(
+        key = "mp3q_4",
+        source = ReciterAudioSource.MP3QURAN,
+        reciterName = "محمد صديق المنشاوي",
+        riwayahName = "حفص عن عاصم - مرتل",
+        moshafId = 704,
+        serverUrl = "https://server10.mp3quran.net/minsh/",
+        availableSurahs = all114,
+        availableBitratesKbps = listOf(128),
+      ),
+    )
+
+    val merged = QuranAudioJsonParser.mergeReciterCatalogs(
+      mp3QuranReciters = mp3,
+      alQuranEditions = aqc,
+    )
+
+    // Honorific + lineage merged into 1 entry with unioned bitrates [128, 64]
+    val shamariMatches = merged.filter { it.reciterName.contains("أحمد") && it.reciterName.contains("الشمري") }
+    assertEquals(1, shamariMatches.size)
+    assertEquals(listOf(128, 64), shamariMatches.first().availableBitratesKbps)
+    assertTrue(shamariMatches.first().hasMultiBitrateSupport)
+    assertEquals("ar.shamari", shamariMatches.first().fallbackEditionIdentifier)
+
+    // Different given name with same surname MUST remain separate
+    assertEquals(1, merged.count { it.reciterName.contains("سالم الشمري") })
+
+    // Compound name + parenthetical (مرتل) merged into 1 entry
+    val qahtaniMatches = merged.filter { it.reciterName.contains("القحطاني") }
+    assertEquals(1, qahtaniMatches.size)
+    assertEquals(listOf(128, 64), qahtaniMatches.first().availableBitratesKbps)
+
+    // Style inside reciterName "(مجود)" merges with hafs_mujawwad and stays distinct from hafs_murattal
+    val minshawiEntries = merged.filter { it.reciterName.contains("المنشاوي") }
+    assertEquals(2, minshawiEntries.size)
+    val minshawiMujawwad = minshawiEntries.first { it.riwayahName.contains("مجود") }
+    assertEquals(listOf(128, 64), minshawiMujawwad.availableBitratesKbps)
+    assertTrue(minshawiMujawwad.hasMultiBitrateSupport)
+    assertEquals("ar.minshawimujawwad", minshawiMujawwad.fallbackEditionIdentifier)
+  }
+
+  @Test
+  fun mergeReciterCatalogs_unionsQuranComAndAlQuranCloudBitrates() {
+    val all114 = (1..114).toSet()
+    val qcom = listOf(
+      QuranReciterMoshaf(
+        key = "qcom_1",
+        source = ReciterAudioSource.QURAN_COM,
+        reciterName = "عبد الباسط عبد الصمد",
+        englishName = "AbdulBaset AbdulSamad",
+        riwayahName = "حفص عن عاصم - مرتل",
+        availableSurahs = all114,
+        availableBitratesKbps = listOf(128),
+        hasMultiBitrateSupport = false,
+        quranComChapterReciterId = 2,
+      ),
+    )
+    val aqc = listOf(
+      QuranReciterMoshaf(
+        key = "aqc_ar.abdulbasitmurattal",
+        source = ReciterAudioSource.ALQURAN_CLOUD,
+        reciterName = "عبد الباسط عبد الصمد مرتل",
+        englishName = "Abdul Basit",
+        riwayahName = "حفص عن عاصم - مرتل",
+        editionIdentifier = "ar.abdulbasitmurattal",
+        availableSurahs = all114,
+        availableBitratesKbps = listOf(192, 64),
+        hasMultiBitrateSupport = true,
+      ),
+    )
+
+    val merged = QuranAudioJsonParser.mergeReciterCatalogs(
+      mp3QuranReciters = emptyList(),
+      alQuranEditions = aqc,
+      quranComReciters = qcom,
+    )
+
+    assertEquals(1, merged.size)
+    assertEquals("qcom_1", merged[0].key)
+    assertEquals(listOf(192, 128, 64), merged[0].availableBitratesKbps)
+    assertTrue(merged[0].hasMultiBitrateSupport)
+    assertEquals("ar.abdulbasitmurattal", merged[0].fallbackEditionIdentifier)
+  }
 }

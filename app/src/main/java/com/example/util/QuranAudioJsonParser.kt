@@ -306,7 +306,7 @@ object QuranAudioJsonParser {
         val displayAr = arabicName.ifBlank { englishName }
         if (displayAr.isBlank()) continue
         val canonicalKey = canonicalIdentityKey(displayAr, englishName)
-        val styleBucket = extractStyleBucket(formatQuranComStyleAndQiratAr(style, ""))
+        val styleBucket = extractStyleBucket(formatQuranComStyleAndQiratAr(style, ""), displayAr)
         out.add(
           QuranComAyahRecitationInfo(
             id = id,
@@ -643,7 +643,7 @@ object QuranAudioJsonParser {
 
     fun mergeInto(candidate: QuranReciterMoshaf) {
       val canonical = canonicalIdentityKey(candidate.reciterName, candidate.englishName)
-      val bucket = extractStyleBucket(candidate.riwayahName)
+      val bucket = extractStyleBucket(candidate.riwayahName, candidate.reciterName)
       val mergeKey = if (canonical.isNotBlank()) "$canonical|$bucket" else candidate.key
 
       val existing = deduped[mergeKey]
@@ -681,13 +681,11 @@ object QuranAudioJsonParser {
         else -> ayahByCanonicalAndStyle["$canonical|$bucket"]?.id ?: 0
       }
 
-      val mergedBitrates = if (primary.source == ReciterAudioSource.ALQURAN_CLOUD) {
-        primary.availableBitratesKbps
-      } else if (secondary.source == ReciterAudioSource.ALQURAN_CLOUD && secondary.availableBitratesKbps.isNotEmpty()) {
-        secondary.availableBitratesKbps
-      } else {
-        primary.availableBitratesKbps
-      }
+      val mergedBitrates = (primary.availableBitratesKbps + secondary.availableBitratesKbps)
+        .filter { it in 16..320 }
+        .distinct()
+        .sortedDescending()
+        .ifEmpty { primary.availableBitratesKbps }
 
       val fallbackServer = when {
         primary.fallbackServerUrl.isNotBlank() -> primary.fallbackServerUrl
@@ -778,8 +776,51 @@ object QuranAudioJsonParser {
 
   fun canonicalIdentityKey(arabicName: String, englishName: String = ""): String {
     matchFamousProfile(arabicName, englishName)?.let { return it.canonicalKey }
-    val norm = normalizeIdentityText(arabicName).ifBlank { normalizeIdentityText(englishName) }
+    val norm = normalizeForDedup(arabicName).ifBlank { normalizeForDedup(englishName) }
     return norm.replace(" ", "")
+  }
+
+  private val PARENTHETICAL_REGEX = Regex("[\\(\\[（]([^\\)\\]）]*)[\\)\\]）]")
+  private val STYLE_DESCRIPTOR_KEYWORDS = listOf(
+    "مرتل", "مجود", "معلم", "تجويد", "ترتيل", "تعليم",
+    "حفص", "ورش", "قالون", "دوري", "سوسي", "شعبه", "خلف", "بزي", "قنبل", "رويس", "روح",
+    "روايه", "بروايه", "قصر", "توسط", "طريق", "مصحف", "كامل",
+    "murattal", "mujawwad", "muallim", "teacher", "hafs", "warsh", "qaloon", "qalun",
+  )
+  private val DEDUP_STRIP_WORDS = setOf(
+    "الشيخ", "شيخ", "القارئ", "القاري", "الامام", "امام",
+    "د", "دكتور", "الدكتور", "الاستاذ", "استاذ", "الحافظ",
+    "بن", "ابن",
+  )
+
+  private fun normalizeForDedup(raw: String): String {
+    if (raw.isBlank()) return ""
+    // Strip parenthetical descriptors that indicate style/riwayah rather than a different person
+    var cleaned = PARENTHETICAL_REGEX.replace(raw) { match ->
+      val insideNorm = normalizeIdentityText(match.groupValues[1])
+      if (STYLE_DESCRIPTOR_KEYWORDS.any { insideNorm.contains(it) }) " " else " ${match.groupValues[1]} "
+    }
+    // Strip trailing "- مرتل" / "- مجود" / "- حفص عن عاصم" style suffixes in reciter names
+    val dashParts = cleaned.split('-', '–', '—')
+    if (dashParts.size > 1) {
+      val tailNorm = normalizeIdentityText(dashParts.last())
+      if (tailNorm.isNotBlank() && STYLE_DESCRIPTOR_KEYWORDS.any { tailNorm.contains(it) }) {
+        cleaned = dashParts.dropLast(1).joinToString(" ")
+      }
+    }
+    val base = normalizeIdentityText(cleaned)
+    if (base.isBlank()) return ""
+    val filteredTokens = base
+      .split(' ')
+      .filter { token -> token.isNotBlank() && token !in DEDUP_STRIP_WORDS }
+      .map { token -> if (token == "ابي") "ابو" else token }
+    if (filteredTokens.isEmpty()) return base
+    return filteredTokens.joinToString(" ")
+      .replace("عبد ", "عبد")
+      .replace("ابو ", "ابو")
+      .replace("بو ", "بو")
+      .replace("ذو ", "ذو")
+      .trim()
   }
 
   private fun normalizeIdentityText(raw: String): String {
@@ -801,26 +842,31 @@ object QuranAudioJsonParser {
   private fun containsArabic(text: String): Boolean =
     text.any { it in '\u0600'..'\u06FF' }
 
-  private fun extractStyleBucket(riwayahName: String): String {
-    val norm = riwayahName.trim()
-    val category = when {
-      norm.contains("ورش") -> "warsh"
-      norm.contains("قالون") -> "qaloon"
-      norm.contains("الدوري") -> "douri"
-      norm.contains("السوسي") -> "sousi"
-      norm.contains("شعبة") -> "shubah"
-      norm.contains("خلف") -> "khalaf"
-      norm.contains("البزي") -> "bazzi"
-      norm.contains("قنبل") -> "qunbul"
-      norm.contains("رويس") -> "ruways"
-      norm.contains("روح") -> "rawh"
-      else -> "hafs"
+  private fun extractStyleBucket(riwayahName: String, reciterName: String = ""): String {
+    val normRiwayah = normalizeIdentityText(riwayahName)
+    val normName = normalizeIdentityText(reciterName)
+    fun detectCategory(text: String): String? = when {
+      text.contains("ورش") -> "warsh"
+      text.contains("قالون") -> "qaloon"
+      text.contains("الدوري") || text.contains("دوري") -> "douri"
+      text.contains("السوسي") || text.contains("سوسي") -> "sousi"
+      text.contains("شعبه") -> "shubah"
+      text.contains("خلف") -> "khalaf"
+      text.contains("البزي") || text.contains("بزي") -> "bazzi"
+      text.contains("قنبل") -> "qunbul"
+      text.contains("رويس") -> "ruways"
+      text.contains("روح") -> "rawh"
+      text.contains("حفص") -> "hafs"
+      else -> null
     }
-    val style = when {
-      norm.contains("مجود") || norm.contains("المجود") -> "mujawwad"
-      norm.contains("معلم") || norm.contains("المعلم") -> "muallim"
-      else -> "murattal"
+    fun detectStyle(text: String): String? = when {
+      text.contains("مجود") || text.contains("تجويد") || text.contains("mujawwad") -> "mujawwad"
+      text.contains("معلم") || text.contains("تعليم") || text.contains("muallim") -> "muallim"
+      text.contains("مرتل") || text.contains("murattal") -> "murattal"
+      else -> null
     }
+    val category = detectCategory(normRiwayah) ?: detectCategory(normName) ?: "hafs"
+    val style = detectStyle(normRiwayah) ?: detectStyle(normName) ?: "murattal"
     return "${category}_${style}"
   }
 

@@ -82,7 +82,7 @@ class QuranAudioRepository(private val context: Context) {
     private const val ALQURAN_EDITIONS_URL = "https://api.alquran.cloud/v1/edition/format/audio"
     private const val CDN_SURAH_INFO_URL = "https://cdn.islamic.network/quran/info/by-surah/info.json"
     private const val CDN_AYAH_INFO_URL = "https://cdn.islamic.network/quran/info/by-ayah/info.json"
-    private const val CATALOG_SCHEMA_VERSION = "2"
+    private const val CATALOG_SCHEMA_VERSION = "3"
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 25_000
     private const val PROBE_TIMEOUT_MS = 4_500
@@ -656,6 +656,18 @@ class QuranAudioRepository(private val context: Context) {
       }
 
       ReciterAudioSource.MP3QURAN -> {
+        if (requestedTier != AudioQualityTier.HIGH &&
+          reciter.hasMultiBitrateSupport &&
+          reciter.fallbackEditionIdentifier.isNotBlank()
+        ) {
+          resolveVerifiedAlQuranEdition(
+            editionIdentifier = reciter.fallbackEditionIdentifier,
+            knownBitrates = reciter.availableBitratesKbps,
+            surahId = surahId,
+            requestedTier = requestedTier,
+            strictTopMatchOnly = true,
+          )?.let { return@withContext it }
+        }
         resolveVerifiedMp3QuranUrl(reciter.serverUrl, surahId, requestedTier, reciter.riwayahName)
           ?: reciter.fallbackEditionIdentifier.takeIf { it.isNotBlank() }?.let { ed ->
             resolveVerifiedAlQuranEdition(ed, reciter.availableBitratesKbps, surahId, requestedTier)

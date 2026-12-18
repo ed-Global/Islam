@@ -19,6 +19,7 @@ import com.example.model.AudioPlayerUiState
 import com.example.model.AudioQualityTier
 import com.example.model.DownloadedSurahAudio
 import com.example.model.QuranJuzData
+import com.example.model.QuranReciterMoshaf
 import com.example.model.SurahDownloadProgress
 import com.example.model.DailyAdhkarProgress
 import com.example.model.DefaultObligatoryPrayerIds
@@ -303,6 +304,12 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     audioController.fullDownloadEstimate
   val isEstimatingDownloadSize: StateFlow<Boolean> =
     audioController.isEstimatingDownloadSize
+  val showFullDownloadReciterPicker: StateFlow<Boolean> =
+    audioController.showFullDownloadReciterPicker
+  val selectedFullDownloadReciter: StateFlow<QuranReciterMoshaf?> =
+    audioController.selectedFullDownloadReciter
+  val selectedFullDownloadQuality: StateFlow<AudioQualityTier?> =
+    audioController.selectedFullDownloadQuality
 
   private val _categories = MutableStateFlow<List<AdhkarCategory>>(emptyList())
   val categories: StateFlow<List<AdhkarCategory>> = _categories.asStateFlow()
@@ -1056,6 +1063,21 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun showOfflineNotDownloadedMessage() =
     audioController.showOfflineNotDownloadedMessage()
+
+  fun openFullQuranDownloadReciterPicker() =
+    audioController.openFullQuranDownloadReciterPicker()
+
+  fun closeFullQuranDownloadReciterPicker() =
+    audioController.closeFullQuranDownloadReciterPicker()
+
+  fun selectReciterForFullQuranDownload(reciter: QuranReciterMoshaf) =
+    audioController.selectReciterForFullQuranDownload(reciter)
+
+  fun backToFullQuranDownloadReciterPicker() =
+    audioController.backToFullQuranDownloadReciterPicker()
+
+  fun selectQualityForFullQuranDownload(qualityTier: AudioQualityTier) =
+    audioController.selectQualityForFullQuranDownload(qualityTier)
 
   fun prepareFullQuranDownloadEstimate() =
     audioController.prepareFullQuranDownloadEstimate()

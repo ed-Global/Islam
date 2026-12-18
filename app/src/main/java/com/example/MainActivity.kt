@@ -203,18 +203,9 @@ class MainActivity : ComponentActivity() {
       val downloadQueueState by viewModel.downloadQueueState.collectAsStateWithLifecycle()
       val fullDownloadEstimate by viewModel.fullDownloadEstimate.collectAsStateWithLifecycle()
       val isEstimatingDownloadSize by viewModel.isEstimatingDownloadSize.collectAsStateWithLifecycle()
-
-      fullDownloadEstimate?.let { estimate ->
-        com.example.ui.components.FullQuranDownloadConfirmDialog(
-          reciterName = audioUiState.selectedReciter()?.reciterName.orEmpty(),
-          qualityLabelAr = audioUiState.selectedQualityTier.labelAr,
-          estimate = estimate,
-          isEstimating = isEstimatingDownloadSize,
-          defaultWifiOnly = audioUiState.fullDownloadWifiOnly,
-          onDismiss = viewModel::clearFullQuranDownloadEstimate,
-          onConfirmStart = { wifiOnly -> viewModel.confirmStartFullQuranDownload(wifiOnly) },
-        )
-      }
+      val showFullDownloadReciterPicker by viewModel.showFullDownloadReciterPicker.collectAsStateWithLifecycle()
+      val selectedFullDownloadReciter by viewModel.selectedFullDownloadReciter.collectAsStateWithLifecycle()
+      val selectedFullDownloadQuality by viewModel.selectedFullDownloadQuality.collectAsStateWithLifecycle()
 
       val snackbarHostState = remember { SnackbarHostState() }
       val scope = rememberCoroutineScope()
@@ -574,6 +565,35 @@ class MainActivity : ComponentActivity() {
       }
 
       AzkariTheme(settings = settings) {
+        if (showFullDownloadReciterPicker) {
+          com.example.ui.components.FullDownloadReciterPickerDialog(
+            reciters = audioUiState.reciters,
+            downloadedAudios = downloadedAudios,
+            activeReciterKey = audioUiState.selectedReciterKey,
+            isCatalogLoading = audioUiState.isCatalogLoading,
+            onDismiss = viewModel::closeFullQuranDownloadReciterPicker,
+            onRefreshCatalog = viewModel::refreshAudioRecitersCatalog,
+            onSelectReciter = viewModel::selectReciterForFullQuranDownload,
+          )
+        }
+
+        fullDownloadEstimate?.let { estimate ->
+          val chosenReciter = selectedFullDownloadReciter ?: audioUiState.selectedReciter()
+          val chosenQuality = selectedFullDownloadQuality ?: audioUiState.selectedQualityTier
+          com.example.ui.components.FullQuranDownloadConfirmDialog(
+            reciter = chosenReciter,
+            reciterName = chosenReciter?.reciterName.orEmpty(),
+            selectedQualityTier = chosenQuality,
+            estimate = estimate,
+            isEstimating = isEstimatingDownloadSize,
+            defaultWifiOnly = audioUiState.fullDownloadWifiOnly,
+            onSelectQuality = viewModel::selectQualityForFullQuranDownload,
+            onChangeReciter = viewModel::backToFullQuranDownloadReciterPicker,
+            onDismiss = viewModel::clearFullQuranDownloadEstimate,
+            onConfirmStart = { wifiOnly -> viewModel.confirmStartFullQuranDownload(wifiOnly) },
+          )
+        }
+
         when (activeWelcomeStep) {
           WelcomeStep.LOCATION_CHOICE -> {
             AlertDialog(
@@ -843,7 +863,7 @@ class MainActivity : ComponentActivity() {
             downloadQueueState = downloadQueueState,
             onToggleOfflineMode = viewModel::setAudioOfflineModeEnabled,
             onTapOfflineNotDownloaded = viewModel::showOfflineNotDownloadedMessage,
-            onStartFullQuranDownload = viewModel::prepareFullQuranDownloadEstimate,
+            onStartFullQuranDownload = viewModel::openFullQuranDownloadReciterPicker,
             onPauseFullQuranDownload = viewModel::pauseFullQuranDownload,
             onResumeFullQuranDownload = viewModel::resumeFullQuranDownload,
             onCancelFullQuranDownload = viewModel::cancelFullQuranDownload,
@@ -1010,7 +1030,7 @@ class MainActivity : ComponentActivity() {
                   },
                   downloadProgressMap = downloadProgressMap,
                   downloadQueueState = downloadQueueState,
-                  onStartFullQuranDownload = viewModel::prepareFullQuranDownloadEstimate,
+                  onStartFullQuranDownload = viewModel::openFullQuranDownloadReciterPicker,
                   onPauseFullQuranDownload = viewModel::pauseFullQuranDownload,
                   onResumeFullQuranDownload = viewModel::resumeFullQuranDownload,
                   onCancelFullQuranDownload = viewModel::cancelFullQuranDownload,

@@ -156,6 +156,18 @@ class QuranAudioPlayerController(
   private val _isEstimatingDownloadSize = MutableStateFlow(false)
   val isEstimatingDownloadSize: StateFlow<Boolean> = _isEstimatingDownloadSize.asStateFlow()
 
+  private val _showFullDownloadReciterPicker = MutableStateFlow(false)
+  val showFullDownloadReciterPicker: StateFlow<Boolean> =
+    _showFullDownloadReciterPicker.asStateFlow()
+
+  private val _selectedFullDownloadReciter = MutableStateFlow<QuranReciterMoshaf?>(null)
+  val selectedFullDownloadReciter: StateFlow<QuranReciterMoshaf?> =
+    _selectedFullDownloadReciter.asStateFlow()
+
+  private val _selectedFullDownloadQuality = MutableStateFlow<AudioQualityTier?>(null)
+  val selectedFullDownloadQuality: StateFlow<AudioQualityTier?> =
+    _selectedFullDownloadQuality.asStateFlow()
+
   private var estimateJob: Job? = null
   private val activeDownloadJobs = ConcurrentHashMap<String, Job>()
   private var mediaPlayer: MediaPlayer? = null
@@ -2347,12 +2359,51 @@ class QuranAudioPlayerController(
     )
   }
 
+  fun openFullQuranDownloadReciterPicker() {
+    clearFullQuranDownloadEstimate()
+    _showFullDownloadReciterPicker.value = true
+  }
+
+  fun closeFullQuranDownloadReciterPicker() {
+    _showFullDownloadReciterPicker.value = false
+  }
+
+  fun selectReciterForFullQuranDownload(reciter: QuranReciterMoshaf) {
+    _showFullDownloadReciterPicker.value = false
+    val initialTier = _uiState.value.selectedQualityTier
+    _selectedFullDownloadReciter.value = reciter
+    _selectedFullDownloadQuality.value = initialTier
+    prepareFullQuranDownloadEstimate(reciter = reciter, qualityTier = initialTier)
+  }
+
+  fun backToFullQuranDownloadReciterPicker() {
+    clearFullQuranDownloadEstimate()
+    _showFullDownloadReciterPicker.value = true
+  }
+
+  fun selectQualityForFullQuranDownload(qualityTier: AudioQualityTier) {
+    val reciter = _selectedFullDownloadReciter.value ?: _uiState.value.selectedReciter() ?: return
+    if (_selectedFullDownloadQuality.value == qualityTier) return
+    _selectedFullDownloadReciter.value = reciter
+    _selectedFullDownloadQuality.value = qualityTier
+    prepareFullQuranDownloadEstimate(reciter = reciter, qualityTier = qualityTier)
+  }
+
   fun prepareFullQuranDownloadEstimate() {
     val state = _uiState.value
     val reciter = state.selectedReciter() ?: run {
       _uiState.value = state.copy(errorMessage = "يرجى اختيار قارئ أولًا.")
       return
     }
+    _selectedFullDownloadReciter.value = reciter
+    _selectedFullDownloadQuality.value = state.selectedQualityTier
+    prepareFullQuranDownloadEstimate(reciter = reciter, qualityTier = state.selectedQualityTier)
+  }
+
+  private fun prepareFullQuranDownloadEstimate(
+    reciter: QuranReciterMoshaf,
+    qualityTier: AudioQualityTier,
+  ) {
     estimateJob?.cancel()
     val allIds = (1..114).toList()
     val remaining = QuranDownloadLogic.computeRemainingSurahIds(allIds, reciter, _downloadedAudios.value)
@@ -2376,7 +2427,7 @@ class QuranAudioPlayerController(
       val result = repository.estimateRemainingDownloadSize(
         reciter = reciter,
         remainingSurahIds = remaining,
-        requestedTier = state.selectedQualityTier,
+        requestedTier = qualityTier,
         onProgress = { probed, total, knownBytes, unknownCount ->
           _fullDownloadEstimate.value = com.example.model.FullDownloadEstimate(
             reciterKey = reciter.key,
@@ -2400,11 +2451,14 @@ class QuranAudioPlayerController(
     estimateJob = null
     _isEstimatingDownloadSize.value = false
     _fullDownloadEstimate.value = null
+    _selectedFullDownloadReciter.value = null
+    _selectedFullDownloadQuality.value = null
   }
 
   fun confirmStartFullQuranDownload(wifiOnly: Boolean) {
     val state = _uiState.value
-    val reciter = state.selectedReciter() ?: return
+    val reciter = _selectedFullDownloadReciter.value ?: state.selectedReciter() ?: return
+    val qualityTier = _selectedFullDownloadQuality.value ?: state.selectedQualityTier
     val estimate = _fullDownloadEstimate.value
     val allIds = (1..114).toList()
     val remaining = estimate?.remainingSurahIds
@@ -2422,11 +2476,12 @@ class QuranAudioPlayerController(
       return
     }
     setFullDownloadWifiOnly(wifiOnly)
+    _showFullDownloadReciterPicker.value = false
     clearFullQuranDownloadEstimate()
     QuranDownloadQueueManager.startQueue(
       reciter = reciter,
       surahIds = remaining,
-      qualityTier = state.selectedQualityTier,
+      qualityTier = qualityTier,
       wifiOnly = wifiOnly,
       estimatedTotalBytes = knownBytes,
       alreadyDownloadedCount = alreadyDoneCount,
