@@ -32,7 +32,11 @@ class ReleaseNotesTest {
   }
 
   @Test
-  fun whatsNewReleasesContainVersion230AndTriggerOncePerVersion() {
+  fun whatsNewReleasesContainVersion240AndTriggerOncePerVersion() {
+    val release240 = WhatsNewReleases.forVersion("2.4.0")
+    assertEquals("2.4.0", release240.versionName)
+    assertTrue(release240.features.size >= 3)
+
     val release230 = WhatsNewReleases.forVersion("2.3.0")
     assertEquals("2.3.0", release230.versionName)
     assertTrue(release230.features.size >= 2)
@@ -72,10 +76,10 @@ class ReleaseNotesTest {
     assertEquals("2.1.2", release.versionName)
     assertTrue(release.features.size >= 5)
 
-    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = null, currentVersion = "2.3.0"))
-    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.2.0", currentVersion = "2.3.0"))
-    assertFalse(shouldShowWhatsNewForVersion(lastSeenVersion = "2.3.0", currentVersion = "2.3.0"))
-    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.8", currentVersion = "2.3.0"))
+    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = null, currentVersion = "2.4.0"))
+    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.3.0", currentVersion = "2.4.0"))
+    assertFalse(shouldShowWhatsNewForVersion(lastSeenVersion = "2.4.0", currentVersion = "2.4.0"))
+    assertTrue(shouldShowWhatsNewForVersion(lastSeenVersion = "2.1.8", currentVersion = "2.4.0"))
   }
 
   @Test

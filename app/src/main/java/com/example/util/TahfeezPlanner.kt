@@ -49,17 +49,14 @@ object TahfeezPlanner {
     fallbackReadingPage: Int = 0,
     useFrozenOverrideIfSaved: Boolean = false,
   ): Int {
-    val safeTotal = config.totalMushafPages.coerceIn(
-      QuranJuzData.MIN_TOTAL_PAGES,
-      QuranJuzData.MAX_TOTAL_PAGES,
-    )
+    val safeTotal = QuranJuzData.DEFAULT_TOTAL_PAGES
     if (useFrozenOverrideIfSaved && config.startPageOverride in 1..safeTotal) {
       return config.startPageOverride
     }
     return when (config.startType) {
       TahfeezStartType.FROM_FATIHAH -> 1
       TahfeezStartType.FROM_JUZ ->
-        QuranJuzData.startPageForJuz(config.startJuz.coerceIn(1, 30), safeTotal)
+        QuranJuzData.startPageForJuz(config.startJuz.coerceIn(1, 30))
       TahfeezStartType.FROM_LAST_MEMORIZED -> {
         when {
           lastMemorizedPage in 1 until safeTotal -> lastMemorizedPage + 1
@@ -77,10 +74,7 @@ object TahfeezPlanner {
     fallbackReadingPage: Int = 0,
     useFrozenOverride: Boolean = false,
   ): TahfeezPlanSummary {
-    val safeTotal = config.totalMushafPages.coerceIn(
-      QuranJuzData.MIN_TOTAL_PAGES,
-      QuranJuzData.MAX_TOTAL_PAGES,
-    )
+    val safeTotal = QuranJuzData.DEFAULT_TOTAL_PAGES
     val startPage = resolveStartPageForConfig(
       config = config,
       lastMemorizedPage = lastMemorizedPage,
@@ -284,15 +278,9 @@ object TahfeezPlanner {
   fun findSurahNameForPage(
     surahs: List<SurahSummary>,
     pageNumber: Int,
-    totalMushafPages: Int = QuranJuzData.DEFAULT_TOTAL_PAGES,
   ): String? {
     if (surahs.isEmpty() || pageNumber <= 0) return null
-    val mappedPage = if (totalMushafPages == QuranJuzData.DEFAULT_TOTAL_PAGES) {
-      pageNumber
-    } else {
-      val ratio = (pageNumber - 1).toDouble() / (totalMushafPages - 1).coerceAtLeast(1).toDouble()
-      (ratio * 603.0).roundToInt() + 1
-    }.coerceIn(1, QuranJuzData.DEFAULT_TOTAL_PAGES)
+    val mappedPage = pageNumber.coerceIn(1, QuranJuzData.DEFAULT_TOTAL_PAGES)
 
     return surahs.firstOrNull { s ->
       s.startPage > 0 && mappedPage in s.startPage..s.endPage
@@ -392,21 +380,18 @@ object TahfeezPlanner {
       .sorted()
       .take(MAX_COMPLETED_ENTRIES)
       .toList()
-    val safeTotal = cfg.totalMushafPages.coerceIn(
-      QuranJuzData.MIN_TOTAL_PAGES,
-      QuranJuzData.MAX_TOTAL_PAGES,
-    )
+    val fixedTotal = QuranJuzData.DEFAULT_TOTAL_PAGES
     return buildString {
       append('{')
       append("\"hasSavedPlan\":").append(state.hasSavedPlan).append(',')
-      append("\"lastMemorizedPage\":").append(state.lastMemorizedPage.coerceIn(0, QuranJuzData.MAX_TOTAL_PAGES)).append(',')
+      append("\"lastMemorizedPage\":").append(state.lastMemorizedPage.coerceIn(0, fixedTotal)).append(',')
       append("\"mode\":\"").append(cfg.mode.id).append("\",")
       append("\"targetMonths\":").append(cfg.targetMonths.coerceIn(1, MAX_MONTHS)).append(',')
-      append("\"dailyPagesTarget\":").append(cfg.dailyPagesTarget.coerceIn(1, QuranJuzData.MAX_TOTAL_PAGES)).append(',')
-      append("\"totalMushafPages\":").append(safeTotal).append(',')
+      append("\"dailyPagesTarget\":").append(cfg.dailyPagesTarget.coerceIn(1, fixedTotal)).append(',')
+      append("\"totalMushafPages\":").append(fixedTotal).append(',')
       append("\"startType\":\"").append(cfg.startType.id).append("\",")
       append("\"startJuz\":").append(cfg.startJuz.coerceIn(1, 30)).append(',')
-      append("\"startPageOverride\":").append(cfg.startPageOverride.coerceIn(1, QuranJuzData.MAX_TOTAL_PAGES)).append(',')
+      append("\"startPageOverride\":").append(cfg.startPageOverride.coerceIn(1, fixedTotal)).append(',')
       append("\"breakMode\":\"").append(cfg.breakMode.id).append("\",")
       append("\"startWeekday\":").append(cfg.startWeekday).append(',')
       append("\"createdAtMillis\":").append(cfg.createdAtMillis.coerceAtLeast(0L)).append(',')
@@ -453,8 +438,7 @@ object TahfeezPlanner {
           .toList()
       }
 
-      val totalPages = extractInt("totalMushafPages", QuranJuzData.DEFAULT_TOTAL_PAGES)
-        .coerceIn(QuranJuzData.MIN_TOTAL_PAGES, QuranJuzData.MAX_TOTAL_PAGES)
+      val totalPages = QuranJuzData.DEFAULT_TOTAL_PAGES
       val breakSet = extractIntArray("breakWeekdays", 7)
         .filter { it in Calendar.SUNDAY..Calendar.SATURDAY }
         .toSet()

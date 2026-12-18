@@ -148,8 +148,6 @@ fun TahfeezScreen(
   var draftMonthsText by rememberSaveable { mutableStateOf(tahfeezState.config.targetMonths.toString()) }
   var draftDailyPages by rememberSaveable { mutableIntStateOf(tahfeezState.config.dailyPagesTarget) }
   var draftDailyPagesText by rememberSaveable { mutableStateOf(tahfeezState.config.dailyPagesTarget.toString()) }
-  var draftTotalPages by rememberSaveable { mutableIntStateOf(tahfeezState.config.totalMushafPages) }
-  var draftTotalPagesText by rememberSaveable { mutableStateOf(tahfeezState.config.totalMushafPages.toString()) }
   var draftStartTypeId by rememberSaveable { mutableStateOf(tahfeezState.config.startType.id) }
   var draftStartJuz by rememberSaveable { mutableIntStateOf(tahfeezState.config.startJuz) }
   var draftBreakModeId by rememberSaveable { mutableStateOf(tahfeezState.config.breakMode.id) }
@@ -167,10 +165,8 @@ fun TahfeezScreen(
     draftModeId = cfg.mode.id
     draftMonths = cfg.targetMonths
     draftMonthsText = cfg.targetMonths.toString()
-    draftDailyPages = cfg.dailyPagesTarget
-    draftDailyPagesText = cfg.dailyPagesTarget.toString()
-    draftTotalPages = cfg.totalMushafPages
-    draftTotalPagesText = cfg.totalMushafPages.toString()
+    draftDailyPages = cfg.dailyPagesTarget.coerceIn(1, QuranJuzData.DEFAULT_TOTAL_PAGES)
+    draftDailyPagesText = draftDailyPages.toString()
     draftStartTypeId = cfg.startType.id
     draftStartJuz = cfg.startJuz
     draftBreakModeId = cfg.breakMode.id
@@ -188,7 +184,6 @@ fun TahfeezScreen(
     draftModeId,
     draftMonths,
     draftDailyPages,
-    draftTotalPages,
     draftStartTypeId,
     draftStartJuz,
     draftBreakModeId,
@@ -198,11 +193,8 @@ fun TahfeezScreen(
     TahfeezPlanConfig(
       mode = TahfeezPlanMode.fromId(draftModeId),
       targetMonths = draftMonths.coerceIn(1, TahfeezPlanner.MAX_MONTHS),
-      dailyPagesTarget = draftDailyPages.coerceIn(1, draftTotalPages.coerceAtLeast(1)),
-      totalMushafPages = draftTotalPages.coerceIn(
-        QuranJuzData.MIN_TOTAL_PAGES,
-        QuranJuzData.MAX_TOTAL_PAGES,
-      ),
+      dailyPagesTarget = draftDailyPages.coerceIn(1, QuranJuzData.DEFAULT_TOTAL_PAGES),
+      totalMushafPages = QuranJuzData.DEFAULT_TOTAL_PAGES,
       startType = TahfeezStartType.fromId(draftStartTypeId),
       startJuz = draftStartJuz.coerceIn(1, 30),
       breakWeekdays = TahfeezPlanner.sanitizeBreakWeekdays(draftBreakWeekdaysList.toSet()),
@@ -268,7 +260,7 @@ fun TahfeezScreen(
         ) {
           items(QuranJuzData.entries, key = { it.number }) { juz ->
             val selected = juz.number == draftStartJuz
-            val mappedPage = QuranJuzData.startPageForJuz(juz.number, draftTotalPages)
+            val mappedPage = QuranJuzData.startPageForJuz(juz.number)
             Surface(
               onClick = {
                 draftStartJuz = juz.number
@@ -481,8 +473,6 @@ fun TahfeezScreen(
             draftMonthsText = draftMonthsText,
             draftDailyPages = draftDailyPages,
             draftDailyPagesText = draftDailyPagesText,
-            draftTotalPages = draftTotalPages,
-            draftTotalPagesText = draftTotalPagesText,
             draftStartType = TahfeezStartType.fromId(draftStartTypeId),
             draftStartJuz = draftStartJuz,
             draftBreakMode = TahfeezBreakMode.fromId(draftBreakModeId),
@@ -509,27 +499,9 @@ fun TahfeezScreen(
             },
             onDailyPagesInputChanged = { input ->
               draftDailyPagesText = input
-              TahfeezPlanner.parsePositiveIntInput(input, 1, draftTotalPages.coerceAtLeast(1))?.let { parsed ->
+              TahfeezPlanner.parsePositiveIntInput(input, 1, QuranJuzData.DEFAULT_TOTAL_PAGES)?.let { parsed ->
                 draftDailyPages = parsed
               }
-            },
-            onTotalPagesInputChanged = { input ->
-              draftTotalPagesText = input
-              TahfeezPlanner.parsePositiveIntInput(
-                input,
-                QuranJuzData.MIN_TOTAL_PAGES,
-                QuranJuzData.MAX_TOTAL_PAGES,
-              )?.let { parsed ->
-                draftTotalPages = parsed
-                if (draftDailyPages > parsed) {
-                  draftDailyPages = parsed
-                  draftDailyPagesText = parsed.toString()
-                }
-              }
-            },
-            onResetTotalPagesDefault = {
-              draftTotalPages = QuranJuzData.DEFAULT_TOTAL_PAGES
-              draftTotalPagesText = QuranJuzData.DEFAULT_TOTAL_PAGES.toString()
             },
             onSelectStartType = { st ->
               draftStartTypeId = st.id
@@ -598,8 +570,6 @@ private fun TahfeezSetupContent(
   draftMonthsText: String,
   draftDailyPages: Int,
   draftDailyPagesText: String,
-  draftTotalPages: Int,
-  draftTotalPagesText: String,
   draftStartType: TahfeezStartType,
   draftStartJuz: Int,
   draftBreakMode: TahfeezBreakMode,
@@ -614,8 +584,6 @@ private fun TahfeezSetupContent(
   onMonthsInputChanged: (String) -> Unit,
   onSelectDailyPagesPreset: (Int) -> Unit,
   onDailyPagesInputChanged: (String) -> Unit,
-  onTotalPagesInputChanged: (String) -> Unit,
-  onResetTotalPagesDefault: () -> Unit,
   onSelectStartType: (TahfeezStartType) -> Unit,
   onOpenJuzPicker: () -> Unit,
   onSelectBreakMode: (TahfeezBreakMode) -> Unit,
@@ -630,12 +598,7 @@ private fun TahfeezSetupContent(
   val gold = extended.gold
 
   val monthsValid = TahfeezPlanner.parsePositiveIntInput(draftMonthsText, 1, TahfeezPlanner.MAX_MONTHS) != null
-  val dailyValid = TahfeezPlanner.parsePositiveIntInput(draftDailyPagesText, 1, draftTotalPages) != null
-  val totalValid = TahfeezPlanner.parsePositiveIntInput(
-    draftTotalPagesText,
-    QuranJuzData.MIN_TOTAL_PAGES,
-    QuranJuzData.MAX_TOTAL_PAGES,
-  ) != null
+  val dailyValid = TahfeezPlanner.parsePositiveIntInput(draftDailyPagesText, 1, QuranJuzData.DEFAULT_TOTAL_PAGES) != null
 
   LazyColumn(
     modifier = modifier.navigationBarsPadding(),
@@ -776,7 +739,7 @@ private fun TahfeezSetupContent(
               singleLine = true,
               isError = !dailyValid,
               supportingText = if (!dailyValid) {
-                { Text("أدخل عددًا صحيحًا بين ١ و ${toArabicIndicDigits(draftTotalPages)}") }
+                { Text("أدخل عددًا صحيحًا بين ١ و ${toArabicIndicDigits(QuranJuzData.DEFAULT_TOTAL_PAGES)}") }
               } else {
                 null
               },
@@ -787,38 +750,11 @@ private fun TahfeezSetupContent(
             )
           }
 
-          // Editable total Mushaf pages (available in both modes, emphasized in daily pages mode)
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            OutlinedTextField(
-              value = draftTotalPagesText,
-              onValueChange = onTotalPagesInputChanged,
-              label = { Text("إجمالي صفحات المصحف") },
-              singleLine = true,
-              isError = !totalValid,
-              supportingText = if (!totalValid) {
-                { Text("النطاق: ١٠٠ - ١٢٠٠ صفحة") }
-              } else {
-                null
-              },
-              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-              modifier = Modifier
-                .weight(1f)
-                .testTag("tahfeez_total_pages_input"),
-            )
-            if (draftTotalPages != QuranJuzData.DEFAULT_TOTAL_PAGES) {
-              OutlinedButton(
-                onClick = onResetTotalPagesDefault,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.height(48.dp),
-              ) {
-                Text("٦٠٤ الافتراضي")
-              }
-            }
-          }
+          Text(
+            text = "تُحسب الخطة على مصحف المدينة القياسي (٦٠٤ صفحة).",
+            style = MaterialTheme.typography.bodySmall,
+            color = extended.mutedText,
+          )
         }
       }
     }
@@ -868,7 +804,7 @@ private fun TahfeezSetupContent(
           when (draftStartType) {
             TahfeezStartType.FROM_JUZ -> {
               val juzInfo = QuranJuzData.entries.firstOrNull { it.number == draftStartJuz } ?: QuranJuzData.entries.first()
-              val mappedPage = QuranJuzData.startPageForJuz(draftStartJuz, draftTotalPages)
+              val mappedPage = QuranJuzData.startPageForJuz(draftStartJuz)
               Surface(
                 onClick = onOpenJuzPicker,
                 shape = RoundedCornerShape(16.dp),
@@ -912,7 +848,6 @@ private fun TahfeezSetupContent(
               val resolvedPage = TahfeezPlanner.resolveStartPageForConfig(
                 config = TahfeezPlanConfig(
                   startType = TahfeezStartType.FROM_LAST_MEMORIZED,
-                  totalMushafPages = draftTotalPages,
                 ),
                 lastMemorizedPage = lastMemorizedPage,
                 fallbackReadingPage = fallbackReadingPage,
@@ -1092,8 +1027,8 @@ private fun TahfeezLiveSummaryCard(
   val extended = LocalAzkarColors.current
   val primary = MaterialTheme.colorScheme.primary
   val gold = extended.gold
-  val startSurah = remember(surahs, summary.effectiveStartPage, summary.totalMushafPages) {
-    TahfeezPlanner.findSurahNameForPage(surahs, summary.effectiveStartPage, summary.totalMushafPages)
+  val startSurah = remember(surahs, summary.effectiveStartPage) {
+    TahfeezPlanner.findSurahNameForPage(surahs, summary.effectiveStartPage)
   }
 
   Card(
@@ -1194,7 +1129,7 @@ private fun TahfeezLiveSummaryCard(
           val lineText = if (day.isBreakDay) {
             "اليوم ${toArabicIndicDigits(day.dayIndex)} ($weekdayName): ${day.breakMode?.labelAr ?: "مراجعة"}"
           } else {
-            val sName = TahfeezPlanner.findSurahNameForPage(surahs, day.startPage, summary.totalMushafPages)
+            val sName = TahfeezPlanner.findSurahNameForPage(surahs, day.startPage)
             val range = if (day.startPage == day.endPage) {
               "صفحة ${toArabicIndicDigits(day.startPage)}"
             } else {
@@ -1440,9 +1375,9 @@ private fun TahfeezTrackingContent(
       if (nextPendingDay != null) {
         val weekdayName = TahfeezWeekday.labelFor(nextPendingDay.weekdayCalendar)
         val surahAtStart = if (!nextPendingDay.isBreakDay) {
-          TahfeezPlanner.findSurahNameForPage(surahs, nextPendingDay.startPage, summary.totalMushafPages)
+          TahfeezPlanner.findSurahNameForPage(surahs, nextPendingDay.startPage)
         } else if (nextPendingDay.reviewFromPage > 0) {
-          TahfeezPlanner.findSurahNameForPage(surahs, nextPendingDay.reviewFromPage, summary.totalMushafPages)
+          TahfeezPlanner.findSurahNameForPage(surahs, nextPendingDay.reviewFromPage)
         } else {
           null
         }
@@ -1682,7 +1617,7 @@ private fun TahfeezTrackingContent(
         val isCompleted = day.dayIndex in tahfeezState.completedDayIndices
         val isNextPending = nextPendingDay?.dayIndex == day.dayIndex
         val surahName = if (!day.isBreakDay) {
-          TahfeezPlanner.findSurahNameForPage(surahs, day.startPage, summary.totalMushafPages)
+          TahfeezPlanner.findSurahNameForPage(surahs, day.startPage)
         } else {
           null
         }

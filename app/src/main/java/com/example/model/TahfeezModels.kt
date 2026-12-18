@@ -62,8 +62,6 @@ data class JuzInfo(
 
 object QuranJuzData {
   const val DEFAULT_TOTAL_PAGES = 604
-  const val MIN_TOTAL_PAGES = 100
-  const val MAX_TOTAL_PAGES = 1200
 
   val entries: List<JuzInfo> = listOf(
     JuzInfo(1, "الجزء الأول — الفاتحة", 1),
@@ -98,15 +96,9 @@ object QuranJuzData {
     JuzInfo(30, "الجزء الثلاثون — عمّ", 582),
   )
 
-  fun startPageForJuz(juzNumber: Int, totalMushafPages: Int = DEFAULT_TOTAL_PAGES): Int {
-    val safeTotal = totalMushafPages.coerceIn(MIN_TOTAL_PAGES, MAX_TOTAL_PAGES)
+  fun startPageForJuz(juzNumber: Int): Int {
     val info = entries.firstOrNull { it.number == juzNumber } ?: entries.first()
-    if (safeTotal == DEFAULT_TOTAL_PAGES) {
-      return info.standardStartPage
-    }
-    val scaled = (((info.standardStartPage - 1).toDouble() * (safeTotal - 1).toDouble()) / 603.0)
-      .let { kotlin.math.round(it).toInt() + 1 }
-    return scaled.coerceIn(1, safeTotal)
+    return info.standardStartPage
   }
 }
 

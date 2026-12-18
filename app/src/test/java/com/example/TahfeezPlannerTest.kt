@@ -70,7 +70,7 @@ class TahfeezPlannerTest {
   }
 
   @Test
-  fun byDailyPagesPlan_computesExpectedDaysAndMonthsAndSupportsCustomMushafTotal() {
+  fun byDailyPagesPlan_computesExpectedDaysAndMonthsAndLocksMushafTo604() {
     val standard = TahfeezPlanner.buildPlan(
       TahfeezPlanConfig(
         mode = TahfeezPlanMode.BY_DAILY_PAGES,
@@ -79,21 +79,22 @@ class TahfeezPlannerTest {
         breakWeekdays = emptySet(),
       ),
     )
+    assertEquals(604, standard.totalMushafPages)
     assertEquals(302, standard.memorizationDaysCount)
     assertEquals(0, standard.breakDaysCount)
     assertEquals(302, standard.totalScheduleDays)
     assertEquals(302.0 / 30.0, standard.estimatedMonths, 0.001)
 
-    val customMushaf = TahfeezPlanner.buildPlan(
+    val lockedEvenIfConfigDiffers = TahfeezPlanner.buildPlan(
       TahfeezPlanConfig(
         mode = TahfeezPlanMode.BY_DAILY_PAGES,
         dailyPagesTarget = 5,
-        totalMushafPages = 600,
+        totalMushafPages = 500,
         breakWeekdays = emptySet(),
       ),
     )
-    assertEquals(120, customMushaf.memorizationDaysCount)
-    assertEquals(4.0, customMushaf.estimatedMonths, 0.001)
+    assertEquals(604, lockedEvenIfConfigDiffers.totalMushafPages)
+    assertEquals(121, lockedEvenIfConfigDiffers.memorizationDaysCount)
   }
 
   @Test

@@ -23,6 +23,24 @@ object WhatsNewReleases {
 
   val releases: List<WhatsNewRelease> = listOf(
     WhatsNewRelease(
+      versionName = "2.4.0",
+      headline = "تلاوات القرآن الكريم بعدة قراء وجودات وحفظ أوفلاين",
+      features = listOf(
+        WhatsNewFeature(
+          title = "مكتبة القراء والروايات من الإنترنت",
+          description = "تصفّح وابحث في قائمة شاملة للمشايخ والروايات يتم جلبها ديناميكيًا، مع حفظ آخر قارئ مختار تلقائيًا.",
+        ),
+        WhatsNewFeature(
+          title = "اختيار الجودة وتنزيل السور أوفلاين",
+          description = "اختر الجودة المناسبة قبل الاستماع أو التنزيل، وأدر تنزيلاتك الصوتية بسهولة من تبويب «التنزيلات» في المصحف.",
+        ),
+        WhatsNewFeature(
+          title = "وضع الحفظ (اقرأ ثم اسمع)",
+          description = "اقرأ الآية أولًا خلال المهلة المحددة ثم استمع إليها بالتكرار المطلوب لتثبيت الحفظ، مع اعتماد مصحف ٦٠٤ صفحة في التحفيظ.",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
       versionName = "2.3.0",
       headline = "تحفيظ القرآن والتنقل السريع بين السور",
       features = listOf(

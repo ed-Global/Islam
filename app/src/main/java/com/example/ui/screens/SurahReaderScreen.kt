@@ -105,13 +105,23 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppSettings
+import com.example.model.AudioPlaybackMode
+import com.example.model.AudioPlayerUiState
+import com.example.model.AudioQualityTier
+import com.example.model.DownloadedSurahAudio
+import com.example.model.MemorizationPhase
 import com.example.model.MushafBookmark
 import com.example.model.QuranVerse
 import com.example.model.SurahContent
+import com.example.model.SurahDownloadProgress
 import com.example.model.SurahSummary
 import com.example.model.TafsirSources
 import com.example.model.toArabicIndicDigits
 import com.example.ui.components.ArabesqueHeaderBackground
+import com.example.ui.components.QuranAudioControlsSheet
+import com.example.ui.components.QuranAudioDockBar
+import com.example.ui.components.ReciterPickerBottomSheet
+import com.example.ui.components.SavedDownloadsBottomSheet
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.AmiriQuranFontFamily
 import com.example.ui.theme.AzkarDimens
@@ -155,13 +165,39 @@ fun SurahReaderScreen(
   onOpenSurah: (Int) -> Unit,
   onOpenPage: (Int) -> Unit,
   onBack: () -> Unit,
+  audioUiState: AudioPlayerUiState = AudioPlayerUiState(),
+  downloadedAudios: List<DownloadedSurahAudio> = emptyList(),
+  downloadProgressMap: Map<String, SurahDownloadProgress> = emptyMap(),
+  onRefreshAudioReciters: () -> Unit = {},
+  onSelectAudioReciter: (String) -> Unit = {},
+  onSelectAudioQualityTier: (AudioQualityTier) -> Unit = {},
+  onSelectAudioPlaybackMode: (AudioPlaybackMode) -> Unit = {},
+  onSetAudioSpeed: (Float) -> Unit = {},
+  onPlayOrToggleNormalSurah: (surahId: Int, surahNameAr: String) -> Unit = { _, _ -> },
+  onSeekAudio: (Long) -> Unit = {},
+  onStopAudio: () -> Unit = {},
+  onStartMemorization: (surahId: Int, surahNameAr: String, startAyah: Int, endAyah: Int, readSeconds: Int, repeats: Int, totalSurahVerses: Int) -> Unit = { _, _, _, _, _, _, _ -> },
+  onSkipMemorizationRead: () -> Unit = {},
+  onDownloadSurahAudio: (surahId: Int, surahNameAr: String) -> Unit = { _, _ -> },
+  onCancelSurahDownload: (reciterKey: String, surahId: Int) -> Unit = { _, _ -> },
+  onPlayDownloadedAudio: (DownloadedSurahAudio) -> Unit = {},
+  onDeleteDownloadedAudio: (String) -> Unit = {},
+  onClearAllDownloads: () -> Unit = {},
+  onClearAudioMessages: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var showJumpPageDialog by rememberSaveable { mutableStateOf(false) }
   var showSurahPickerSheet by rememberSaveable { mutableStateOf(false) }
+  var showAudioControlsSheet by rememberSaveable { mutableStateOf(false) }
+  var showReciterPickerSheet by rememberSaveable { mutableStateOf(false) }
+  var showDownloadsSheet by rememberSaveable { mutableStateOf(false) }
 
   BackHandler(
-    enabled = selectedAyahId == null && !showSurahPickerSheet,
+    enabled = selectedAyahId == null &&
+      !showSurahPickerSheet &&
+      !showAudioControlsSheet &&
+      !showReciterPickerSheet &&
+      !showDownloadsSheet,
     onBack = onBack,
   )
 
@@ -270,6 +306,37 @@ fun SurahReaderScreen(
       val targetPage = pageChunks[chunkIndex].page
       if (targetPage > 0) currentVisiblePage = targetPage
       onClearPendingScroll()
+    }
+  }
+
+  val activeMemorizedAyahId = remember(
+    audioUiState.memorization.phase,
+    audioUiState.memorization.currentAyah,
+    audioUiState.activeSurahId,
+    surahContent?.summary?.id,
+  ) {
+    val activeSurah = surahContent?.summary?.id
+    if (
+      activeSurah != null &&
+      audioUiState.activeSurahId == activeSurah &&
+      audioUiState.memorization.phase != MemorizationPhase.IDLE
+    ) {
+      audioUiState.memorization.currentAyah
+    } else {
+      null
+    }
+  }
+
+  LaunchedEffect(activeMemorizedAyahId, totalVerses, pageChunks.size) {
+    val memAyah = activeMemorizedAyahId ?: return@LaunchedEffect
+    if (surahContent == null) return@LaunchedEffect
+    if (memAyah > loadedVerseCount && totalVerses > 0) {
+      loadedVerseCount = (memAyah + VERSES_PER_CHUNK).coerceAtMost(totalVerses)
+    }
+    val chunkIndex = pageChunks.indexOfFirst { chunk -> chunk.verses.any { it.id == memAyah } }
+    if (chunkIndex >= 0) {
+      val headerItemCount = 1 + if (surahContent.basmalahText != null) 1 else 0
+      listState.animateScrollToItem(chunkIndex + headerItemCount)
     }
   }
 
@@ -521,6 +588,7 @@ fun SurahReaderScreen(
                 QuranChunkParagraph(
                   verses = chunk.verses,
                   selectedAyahId = selectedAyahId,
+                  memorizedAyahId = activeMemorizedAyahId,
                   bookmarkedAyahIds = bookmarkedAyahIds,
                   fontSizeSp = settings.dhikrFontSizeSp,
                   onTapAyah = onSelectAyah,
@@ -552,9 +620,75 @@ fun SurahReaderScreen(
           }
 
           val currentSurahId = surahContent.summary.id
+          val currentSurahName = surahContent.summary.nameAr
+          val inlineAudioAlert = if (!showAudioControlsSheet) {
+            audioUiState.errorMessage ?: audioUiState.statusNotice
+          } else {
+            null
+          }
+          val isInlineError = audioUiState.errorMessage != null
+          if (!inlineAudioAlert.isNullOrBlank()) {
+            Surface(
+              color = if (isInlineError) {
+                MaterialTheme.colorScheme.errorContainer
+              } else {
+                LocalAzkarColors.current.goldContainer
+              },
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("audio_inline_alert_banner"),
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = inlineAudioAlert,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = if (isInlineError) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                  } else {
+                    MaterialTheme.colorScheme.onSurface
+                  },
+                  modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                  onClick = onClearAudioMessages,
+                  modifier = Modifier.size(48.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "إغلاق التنبيه",
+                  )
+                }
+              }
+            }
+          }
+
+          QuranAudioDockBar(
+            surahId = currentSurahId,
+            surahNameAr = currentSurahName,
+            audioState = audioUiState,
+            downloadedAudios = downloadedAudios,
+            downloadProgressMap = downloadProgressMap,
+            onPlayOrToggleNormal = {
+              onPlayOrToggleNormalSurah(currentSurahId, currentSurahName)
+            },
+            onSkipMemorizationRead = onSkipMemorizationRead,
+            onStopPlayback = onStopAudio,
+            onDownloadSurah = {
+              onDownloadSurahAudio(currentSurahId, currentSurahName)
+            },
+            onOpenControlsSheet = { showAudioControlsSheet = true },
+            onOpenReciterPicker = { showReciterPickerSheet = true },
+          )
+
           SurahReaderFooterBar(
             surahId = currentSurahId,
-            surahName = surahContent.summary.nameAr,
+            surahName = currentSurahName,
             currentPage = currentVisiblePage,
             hasSurahList = surahs.isNotEmpty(),
             onPrevSurah = {
@@ -571,6 +705,81 @@ fun SurahReaderScreen(
             onJumpPage = { showJumpPageDialog = true },
           )
         }
+      }
+
+      if (showAudioControlsSheet && surahContent != null) {
+        val currentSurahId = surahContent.summary.id
+        val currentSurahName = surahContent.summary.nameAr
+        QuranAudioControlsSheet(
+          surahId = currentSurahId,
+          surahNameAr = currentSurahName,
+          totalSurahVerses = surahContent.summary.totalVerses,
+          audioState = audioUiState,
+          downloadedAudios = downloadedAudios,
+          downloadProgressMap = downloadProgressMap,
+          onDismiss = { showAudioControlsSheet = false },
+          onOpenReciterPicker = { showReciterPickerSheet = true },
+          onOpenDownloadsManager = {
+            showAudioControlsSheet = false
+            showDownloadsSheet = true
+          },
+          onSelectQualityTier = onSelectAudioQualityTier,
+          onSelectPlaybackMode = onSelectAudioPlaybackMode,
+          onPlayOrToggleNormal = {
+            onPlayOrToggleNormalSurah(currentSurahId, currentSurahName)
+          },
+          onSeekTo = onSeekAudio,
+          onSetSpeed = onSetAudioSpeed,
+          onStopPlayback = onStopAudio,
+          onStartMemorization = { startAyah, endAyah, readSec, repeats ->
+            onStartMemorization(
+              currentSurahId,
+              currentSurahName,
+              startAyah,
+              endAyah,
+              readSec,
+              repeats,
+              surahContent.summary.totalVerses,
+            )
+          },
+          onSkipMemorizationRead = onSkipMemorizationRead,
+          onDownloadSurah = {
+            onDownloadSurahAudio(currentSurahId, currentSurahName)
+          },
+          onCancelDownload = onCancelSurahDownload,
+          onPlayDownloadedItem = { item ->
+            onPlayDownloadedAudio(item)
+            if (item.surahId != currentSurahId) {
+              onOpenSurah(item.surahId)
+            }
+          },
+        )
+      }
+
+      if (showReciterPickerSheet) {
+        ReciterPickerBottomSheet(
+          audioState = audioUiState,
+          onDismiss = { showReciterPickerSheet = false },
+          onSelectReciter = onSelectAudioReciter,
+          onRefreshCatalog = onRefreshAudioReciters,
+        )
+      }
+
+      if (showDownloadsSheet) {
+        SavedDownloadsBottomSheet(
+          downloadedAudios = downloadedAudios,
+          activeSurahId = audioUiState.activeSurahId,
+          isPlaying = audioUiState.isPlaying,
+          onDismiss = { showDownloadsSheet = false },
+          onPlayDownloaded = { item ->
+            onPlayDownloadedAudio(item)
+            if (item.surahId != surahContent?.summary?.id) {
+              onOpenSurah(item.surahId)
+            }
+          },
+          onDeleteDownloaded = onDeleteDownloadedAudio,
+          onClearAllDownloads = onClearAllDownloads,
+        )
       }
 
       // Tafsir Bottom Sheet when an ayah is selected
@@ -1328,6 +1537,7 @@ private fun QuickSurahPickerBottomSheet(
 private fun QuranChunkParagraph(
   verses: List<QuranVerse>,
   selectedAyahId: Int?,
+  memorizedAyahId: Int?,
   bookmarkedAyahIds: Set<Int>,
   fontSizeSp: Float,
   onTapAyah: (Int) -> Unit,
@@ -1335,18 +1545,21 @@ private fun QuranChunkParagraph(
   val primary = MaterialTheme.colorScheme.primary
   val gold = LocalAzkarColors.current.gold
   val highlightBg = primary.copy(alpha = 0.22f)
+  val memorizedBg = gold.copy(alpha = 0.26f)
   val bookmarkBg = gold.copy(alpha = 0.14f)
   val onSurface = MaterialTheme.colorScheme.onSurface
 
-  val annotated = remember(verses, selectedAyahId, bookmarkedAyahIds, primary, gold, onSurface) {
+  val annotated = remember(verses, selectedAyahId, memorizedAyahId, bookmarkedAyahIds, primary, gold, onSurface) {
     buildAnnotatedString {
       verses.forEachIndexed { idx, verse ->
         val isSelected = verse.id == selectedAyahId
+        val isMemorizedActive = verse.id == memorizedAyahId
         val isBookmarked = bookmarkedAyahIds.contains(verse.id)
 
         pushStringAnnotation(tag = AYAH_TAG, annotation = verse.id.toString())
         val verseStyle = when {
           isSelected -> SpanStyle(color = primary, background = highlightBg)
+          isMemorizedActive -> SpanStyle(color = gold, background = memorizedBg)
           isBookmarked -> SpanStyle(color = onSurface, background = bookmarkBg)
           else -> SpanStyle(color = onSurface)
         }
@@ -1367,10 +1580,11 @@ private fun QuranChunkParagraph(
     }
   }
 
-  val inlineContent = remember(verses, selectedAyahId, fontSizeSp, primary, gold) {
+  val inlineContent = remember(verses, selectedAyahId, memorizedAyahId, fontSizeSp, primary, gold) {
     val badgeSizeSp = (fontSizeSp * 1.18f).coerceIn(22f, 44f)
     verses.associate { verse ->
       val isSelected = verse.id == selectedAyahId
+      val isMemorizedActive = verse.id == memorizedAyahId
       val ringColor = if (isSelected) primary else gold
       val labelScale = when {
         verse.id >= 100 -> 0.42f

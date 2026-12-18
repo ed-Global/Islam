@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -31,8 +32,12 @@ import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -67,15 +72,20 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.AudioPlayerUiState
+import com.example.model.DownloadedSurahAudio
 import com.example.model.MushafBookmark
 import com.example.model.MushafReadingPosition
 import com.example.model.SurahSummary
 import com.example.model.toArabicIndicDigits
 import com.example.ui.components.ArabesqueHeaderBackground
+import com.example.ui.components.DownloadedSurahCard
 import com.example.ui.components.SecurityIntegrityBanner
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.AmiriQuranFontFamily
+import com.example.ui.theme.AzkarDimens
 import com.example.ui.theme.LocalAzkarColors
+import com.example.util.QuranAudioJsonParser
 import com.example.viewmodel.normalizeArabicForSearch
 import java.util.Locale
 
@@ -88,12 +98,21 @@ fun MushafScreen(
   onOpenPage: (Int) -> Unit,
   onRemoveBookmark: (surahId: Int, ayahId: Int) -> Unit,
   integrityWarning: String? = null,
+  audioUiState: AudioPlayerUiState = AudioPlayerUiState(),
+  downloadedAudios: List<DownloadedSurahAudio> = emptyList(),
+  onPlayDownloadedAudio: (DownloadedSurahAudio) -> Unit = {},
+  onDeleteDownloadedAudio: (String) -> Unit = {},
+  onClearAllDownloads: () -> Unit = {},
+  onPauseAudio: () -> Unit = {},
+  onResumeAudio: () -> Unit = {},
+  onStopAudio: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-  var selectedSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Surahs, 1 = Bookmarks
+  var selectedSubTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Surahs, 1 = Bookmarks, 2 = Downloads
   var searchQuery by rememberSaveable { mutableStateOf("") }
   var showJumpPageDialog by rememberSaveable { mutableStateOf(false) }
+  var confirmClearAllDownloads by rememberSaveable { mutableStateOf(false) }
 
   if (showJumpPageDialog) {
     JumpToPageDialog(
@@ -102,6 +121,30 @@ fun MushafScreen(
       onConfirm = { page ->
         showJumpPageDialog = false
         onOpenPage(page)
+      },
+    )
+  }
+
+  if (confirmClearAllDownloads) {
+    AlertDialog(
+      onDismissRequest = { confirmClearAllDownloads = false },
+      title = { Text("مسح جميع التنزيلات") },
+      text = { Text("هل تريد حذف جميع السور الصوتية المنزّلة من الجهاز؟") },
+      confirmButton = {
+        Button(
+          onClick = {
+            confirmClearAllDownloads = false
+            onClearAllDownloads()
+          },
+          modifier = Modifier.testTag("mushaf_confirm_clear_downloads"),
+        ) {
+          Text("حذف الكل")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirmClearAllDownloads = false }) {
+          Text("إلغاء")
+        }
       },
     )
   }
@@ -177,25 +220,21 @@ fun MushafScreen(
           modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           FilterChip(
             selected = selectedSubTab == 0,
             onClick = { selectedSubTab = 0 },
-            leadingIcon = {
-              Icon(
-                imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-              )
-            },
             label = {
               Text(
-                if (surahs.isNotEmpty()) {
+                text = if (surahs.isNotEmpty()) {
                   "السور (${toArabicIndicDigits(surahs.size)})"
                 } else {
                   "السور"
                 },
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
               )
             },
             colors = FilterChipDefaults.filterChipColors(
@@ -204,24 +243,20 @@ fun MushafScreen(
             ),
             modifier = Modifier
               .weight(1f)
-              .height(48.dp)
+              .heightIn(min = 48.dp)
               .testTag("mushaf_tab_surahs"),
           )
 
           FilterChip(
             selected = selectedSubTab == 1,
             onClick = { selectedSubTab = 1 },
-            leadingIcon = {
-              Icon(
-                imageVector = Icons.Rounded.Bookmark,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-              )
-            },
             label = {
               Text(
-                if (bookmarks.isEmpty()) "العلامات"
+                text = if (bookmarks.isEmpty()) "العلامات"
                 else "العلامات (${toArabicIndicDigits(bookmarks.size)})",
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
               )
             },
             colors = FilterChipDefaults.filterChipColors(
@@ -230,9 +265,102 @@ fun MushafScreen(
             ),
             modifier = Modifier
               .weight(1f)
-              .height(48.dp)
+              .heightIn(min = 48.dp)
               .testTag("mushaf_tab_bookmarks"),
           )
+
+          FilterChip(
+            selected = selectedSubTab == 2,
+            onClick = { selectedSubTab = 2 },
+            label = {
+              Text(
+                text = if (downloadedAudios.isEmpty()) "التنزيلات"
+                else "التنزيلات (${toArabicIndicDigits(downloadedAudios.size)})",
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+              )
+            },
+            colors = FilterChipDefaults.filterChipColors(
+              selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+              selectedLabelColor = MaterialTheme.colorScheme.primary,
+            ),
+            modifier = Modifier
+              .weight(1f)
+              .heightIn(min = 48.dp)
+              .testTag("mushaf_tab_downloads"),
+          )
+        }
+      }
+
+      val activeSurahId = audioUiState.activeSurahId
+      if (activeSurahId != null && (audioUiState.isPlaying || audioUiState.isBuffering || audioUiState.currentPositionMs > 0L)) {
+        item(key = "mushaf_active_audio_bar") {
+          Card(
+            onClick = { onOpenSurah(activeSurahId, null) },
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = LocalAzkarColors.current.goldContainer),
+            border = BorderStroke(1.2.dp, LocalAzkarColors.current.gold.copy(alpha = 0.6f)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp)
+              .testTag("mushaf_active_audio_bar"),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.GraphicEq,
+                contentDescription = null,
+                tint = LocalAzkarColors.current.gold,
+                modifier = Modifier.size(22.dp),
+              )
+              Spacer(modifier = Modifier.width(10.dp))
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = "سورة ${audioUiState.activeSurahNameAr}",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text = "${audioUiState.activeReciterName} • ${audioUiState.activeQualityLabel}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = LocalAzkarColors.current.mutedText,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              IconButton(
+                onClick = {
+                  if (audioUiState.isPlaying) onPauseAudio() else onResumeAudio()
+                },
+                modifier = Modifier.size(48.dp),
+              ) {
+                Icon(
+                  imageVector = if (audioUiState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                  contentDescription = if (audioUiState.isPlaying) "إيقاف مؤقت" else "استئناف التلاوة",
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+              }
+              IconButton(
+                onClick = onStopAudio,
+                modifier = Modifier.size(48.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Stop,
+                  contentDescription = "إيقاف التلاوة",
+                  tint = MaterialTheme.colorScheme.error,
+                )
+              }
+            }
+          }
         }
       }
 
@@ -422,7 +550,7 @@ fun MushafScreen(
             )
           }
         }
-      } else {
+      } else if (selectedSubTab == 1) {
         if (bookmarks.isEmpty()) {
           item(key = "mushaf_no_bookmarks") {
             Card(
@@ -514,6 +642,106 @@ fun MushafScreen(
                 }
               }
             }
+          }
+        }
+      } else {
+        if (downloadedAudios.isEmpty()) {
+          item(key = "mushaf_no_downloads") {
+            Card(
+              shape = MaterialTheme.shapes.large,
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+              border = BorderStroke(AzkarDimens.BorderWidth, LocalAzkarColors.current.cardBorder),
+              elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .testTag("mushaf_downloads_empty"),
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.LibraryMusic,
+                  contentDescription = null,
+                  tint = LocalAzkarColors.current.mutedText,
+                  modifier = Modifier.size(36.dp),
+                )
+                Text(
+                  text = "لا توجد تنزيلات صوتية محفوظة بعد",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = "افتح أي سورة ثم اضغط على أيقونة التنزيل لحفظها والاستماع إليها بدون إنترنت.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = LocalAzkarColors.current.mutedText,
+                )
+              }
+            }
+          }
+        } else {
+          item(key = "mushaf_downloads_summary") {
+            val totalBytes = remember(downloadedAudios) {
+              downloadedAudios.sumOf { it.fileSizeBytes }
+            }
+            Surface(
+              shape = RoundedCornerShape(16.dp),
+              color = LocalAzkarColors.current.softPrimaryContainer,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "${toArabicIndicDigits(downloadedAudios.size)} سورة محفوظة",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                  )
+                  Text(
+                    text = "المساحة المستخدمة: ${QuranAudioJsonParser.formatFileSizeAr(totalBytes)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LocalAzkarColors.current.mutedText,
+                  )
+                }
+                TextButton(
+                  onClick = { confirmClearAllDownloads = true },
+                  modifier = Modifier
+                    .height(48.dp)
+                    .testTag("mushaf_clear_all_downloads_button"),
+                ) {
+                  Text("مسح الكل", color = MaterialTheme.colorScheme.error)
+                }
+              }
+            }
+          }
+
+          items(
+            items = downloadedAudios,
+            key = { "mushaf_dl_${it.id}" },
+          ) { item ->
+            DownloadedSurahCard(
+              item = item,
+              isCurrentlyPlaying = audioUiState.isPlaying && audioUiState.activeSurahId == item.surahId,
+              onPlay = {
+                onPlayDownloadedAudio(item)
+                onOpenSurah(item.surahId, null)
+              },
+              onDelete = { onDeleteDownloadedAudio(item.id) },
+              modifier = Modifier.padding(horizontal = 16.dp),
+            )
           }
         }
       }

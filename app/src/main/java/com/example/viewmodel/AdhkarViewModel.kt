@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.audio.QuranAudioPlayerController
 import com.example.data.AdhkarRepository
 import com.example.data.MushafRepository
 import com.example.model.AdhkarCategory
@@ -13,6 +14,12 @@ import com.example.model.AfterPrayerCycleProgress
 import com.example.model.AppSettings
 import com.example.model.AppTab
 import com.example.model.AppThemeId
+import com.example.model.AudioPlaybackMode
+import com.example.model.AudioPlayerUiState
+import com.example.model.AudioQualityTier
+import com.example.model.DownloadedSurahAudio
+import com.example.model.QuranJuzData
+import com.example.model.SurahDownloadProgress
 import com.example.model.DailyAdhkarProgress
 import com.example.model.DefaultObligatoryPrayerIds
 import com.example.model.DefaultTasbeehPresets
@@ -279,6 +286,19 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val feedback = FeedbackHelper(application)
   val currentInstallTimeMillis: Long = repository.getPackageFirstInstallTimeMillis()
 
+  private val _surahSummaries = MutableStateFlow<List<SurahSummary>>(emptyList())
+  val surahSummaries: StateFlow<List<SurahSummary>> = _surahSummaries.asStateFlow()
+
+  private val audioController = QuranAudioPlayerController(
+    application = application,
+    scope = viewModelScope,
+    surahSummariesProvider = { _surahSummaries.value },
+  )
+  val audioUiState: StateFlow<AudioPlayerUiState> = audioController.uiState
+  val downloadedAudios: StateFlow<List<DownloadedSurahAudio>> = audioController.downloadedAudios
+  val downloadProgressMap: StateFlow<Map<String, SurahDownloadProgress>> =
+    audioController.downloadProgressMap
+
   private val _categories = MutableStateFlow<List<AdhkarCategory>>(emptyList())
   val categories: StateFlow<List<AdhkarCategory>> = _categories.asStateFlow()
 
@@ -356,8 +376,6 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   val showCategoryCompleted: StateFlow<Boolean> = _showCategoryCompleted.asStateFlow()
 
   // Mushaf states
-  private val _surahSummaries = MutableStateFlow<List<SurahSummary>>(emptyList())
-  val surahSummaries: StateFlow<List<SurahSummary>> = _surahSummaries.asStateFlow()
 
   private val _activeSurahContent = MutableStateFlow<SurahContent?>(null)
   val activeSurahContent: StateFlow<SurahContent?> = _activeSurahContent.asStateFlow()
@@ -622,6 +640,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   override fun onCleared() {
     super.onCleared()
+    audioController.release()
     feedback.release()
   }
 
@@ -916,15 +935,16 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   fun saveTahfeezPlan(config: TahfeezPlanConfig) {
     val currentState = _tahfeezState.value
     val fallbackReadingPage = _mushafReadingPosition.value?.pageNumber ?: 0
+    val normalizedConfig = config.copy(totalMushafPages = QuranJuzData.DEFAULT_TOTAL_PAGES)
     val resolvedStartPage = TahfeezPlanner.resolveStartPageForConfig(
-      config = config,
+      config = normalizedConfig,
       lastMemorizedPage = currentState.lastMemorizedPage,
       fallbackReadingPage = fallbackReadingPage,
       useFrozenOverrideIfSaved = false,
     )
-    val frozenConfig = config.copy(
+    val frozenConfig = normalizedConfig.copy(
       startPageOverride = resolvedStartPage,
-      breakWeekdays = TahfeezPlanner.sanitizeBreakWeekdays(config.breakWeekdays),
+      breakWeekdays = TahfeezPlanner.sanitizeBreakWeekdays(normalizedConfig.breakWeekdays),
       createdAtMillis = System.currentTimeMillis(),
     )
     val updated = currentState.copy(
@@ -937,6 +957,67 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       mushafRepository.saveTahfeezState(updated)
     }
   }
+
+  // Quran audio playback, quality, downloads, and memorization controls
+  fun refreshAudioRecitersCatalog() = audioController.loadRecitersCatalog(forceRefresh = true)
+
+  fun selectAudioReciter(reciterKey: String) = audioController.selectReciter(reciterKey)
+
+  fun selectAudioQualityTier(tier: AudioQualityTier) = audioController.selectQualityTier(tier)
+
+  fun selectAudioPlaybackMode(mode: AudioPlaybackMode) = audioController.selectPlaybackMode(mode)
+
+  fun setAudioPlaybackSpeed(speed: Float) = audioController.setPlaybackSpeed(speed)
+
+  fun playOrToggleNormalSurahAudio(surahId: Int, surahNameAr: String) =
+    audioController.playOrToggleNormalSurah(surahId, surahNameAr)
+
+  fun startAudioMemorizationSession(
+    surahId: Int,
+    surahNameAr: String,
+    startAyah: Int,
+    endAyah: Int,
+    readSeconds: Int,
+    repeats: Int,
+    totalSurahVerses: Int,
+  ) = audioController.startMemorizationSession(
+    surahId = surahId,
+    surahNameAr = surahNameAr,
+    startAyah = startAyah,
+    endAyah = endAyah,
+    readSeconds = readSeconds,
+    repeats = repeats,
+    totalSurahVerses = totalSurahVerses,
+  )
+
+  fun skipAudioMemorizationReadWait() = audioController.skipMemorizationReadWait()
+
+  fun pauseAudioPlayback() = audioController.pausePlayback()
+
+  fun resumeAudioPlayback() = audioController.resumePlayback()
+
+  fun seekAudioPlayback(positionMs: Long) = audioController.seekTo(positionMs)
+
+  fun stopAudioPlayback() = audioController.stopPlayback()
+
+  fun downloadSurahAudio(surahId: Int, surahNameAr: String) =
+    audioController.downloadSurahForCurrentReciter(surahId, surahNameAr)
+
+  fun cancelSurahAudioDownload(reciterKey: String, surahId: Int) =
+    audioController.cancelDownload(reciterKey, surahId)
+
+  fun dismissSurahDownloadError(reciterKey: String, surahId: Int) =
+    audioController.dismissDownloadError(reciterKey, surahId)
+
+  fun playDownloadedSurahAudio(item: DownloadedSurahAudio) =
+    audioController.playDownloadedItem(item)
+
+  fun deleteDownloadedSurahAudio(downloadId: String) =
+    audioController.deleteDownloadedAudio(downloadId)
+
+  fun clearAllDownloadedSurahAudio() = audioController.clearAllDownloadedAudio()
+
+  fun clearAudioErrorAndNotice() = audioController.clearErrorAndNotice()
 
   fun toggleTahfeezDayCompleted(dayIndex: Int, planSummary: TahfeezPlanSummary) {
     val currentState = _tahfeezState.value

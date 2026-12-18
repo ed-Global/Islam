@@ -194,6 +194,9 @@ class MainActivity : ComponentActivity() {
       val dhikrInfoMap by viewModel.dhikrInfoMap.collectAsStateWithLifecycle()
       val hasSeenDhikrInfoHint by viewModel.hasSeenDhikrInfoHint.collectAsStateWithLifecycle()
       val integrityWarning by viewModel.integrityWarning.collectAsStateWithLifecycle()
+      val audioUiState by viewModel.audioUiState.collectAsStateWithLifecycle()
+      val downloadedAudios by viewModel.downloadedAudios.collectAsStateWithLifecycle()
+      val downloadProgressMap by viewModel.downloadProgressMap.collectAsStateWithLifecycle()
 
       val snackbarHostState = remember { SnackbarHostState() }
       val scope = rememberCoroutineScope()
@@ -756,6 +759,25 @@ class MainActivity : ComponentActivity() {
             onOpenSurah = { surahId -> viewModel.openSurah(surahId, null) },
             onOpenPage = viewModel::openPage,
             onBack = viewModel::closeSurah,
+            audioUiState = audioUiState,
+            downloadedAudios = downloadedAudios,
+            downloadProgressMap = downloadProgressMap,
+            onRefreshAudioReciters = viewModel::refreshAudioRecitersCatalog,
+            onSelectAudioReciter = viewModel::selectAudioReciter,
+            onSelectAudioQualityTier = viewModel::selectAudioQualityTier,
+            onSelectAudioPlaybackMode = viewModel::selectAudioPlaybackMode,
+            onSetAudioSpeed = viewModel::setAudioPlaybackSpeed,
+            onPlayOrToggleNormalSurah = viewModel::playOrToggleNormalSurahAudio,
+            onSeekAudio = viewModel::seekAudioPlayback,
+            onStopAudio = viewModel::stopAudioPlayback,
+            onStartMemorization = viewModel::startAudioMemorizationSession,
+            onSkipMemorizationRead = viewModel::skipAudioMemorizationReadWait,
+            onDownloadSurahAudio = viewModel::downloadSurahAudio,
+            onCancelSurahDownload = viewModel::cancelSurahAudioDownload,
+            onPlayDownloadedAudio = viewModel::playDownloadedSurahAudio,
+            onDeleteDownloadedAudio = viewModel::deleteDownloadedSurahAudio,
+            onClearAllDownloads = viewModel::clearAllDownloadedSurahAudio,
+            onClearAudioMessages = viewModel::clearAudioErrorAndNotice,
           )
         } else if (currentTab == AppTab.HOME && homeSubScreen == HomeSubScreen.PRAYER_TIMES) {
           PrayerTimesScreen(
@@ -860,6 +882,14 @@ class MainActivity : ComponentActivity() {
                 onOpenPage = viewModel::openPage,
                 onRemoveBookmark = viewModel::removeMushafBookmark,
                 integrityWarning = integrityWarning,
+                audioUiState = audioUiState,
+                downloadedAudios = downloadedAudios,
+                onPlayDownloadedAudio = viewModel::playDownloadedSurahAudio,
+                onDeleteDownloadedAudio = viewModel::deleteDownloadedSurahAudio,
+                onClearAllDownloads = viewModel::clearAllDownloadedSurahAudio,
+                onPauseAudio = viewModel::pauseAudioPlayback,
+                onResumeAudio = viewModel::resumeAudioPlayback,
+                onStopAudio = viewModel::stopAudioPlayback,
                 modifier = modifier,
               )
 
