@@ -76,14 +76,22 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import com.example.audio.QuranAudioPlayerController
+import com.example.audio.QuranDownloadLogic
 import com.example.model.AudioPlayerUiState
 import com.example.model.DownloadedSurahAudio
+import com.example.model.FullDownloadQueueState
 import com.example.model.MushafBookmark
 import com.example.model.MushafReadingPosition
+import com.example.model.SurahDownloadProgress
 import com.example.model.SurahSummary
 import com.example.model.toArabicIndicDigits
 import com.example.ui.components.ArabesqueHeaderBackground
+import com.example.ui.components.ConfirmDeleteSingleSurahDialog
 import com.example.ui.components.DownloadedSurahCard
+import com.example.ui.components.FullQuranDownloadCard
 import com.example.ui.components.SecurityIntegrityBanner
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.AmiriQuranFontFamily
@@ -126,13 +134,31 @@ fun MushafScreen(
   onSaveDownloadsScroll: (Int, Int) -> Unit = { _, _ -> },
   onConsumePendingScrollToSurah: () -> Unit = {},
   onOpenSurahFromList: (surahId: Int) -> Unit = { onOpenSurah(it, null) },
+  downloadProgressMap: Map<String, SurahDownloadProgress> = emptyMap(),
+  downloadQueueState: FullDownloadQueueState = FullDownloadQueueState(),
+  onStartFullQuranDownload: () -> Unit = {},
+  onPauseFullQuranDownload: () -> Unit = {},
+  onResumeFullQuranDownload: () -> Unit = {},
+  onCancelFullQuranDownload: () -> Unit = {},
+  onRetryFailedFullQuranDownloads: () -> Unit = {},
+  onDismissFullQuranDownloadSummary: () -> Unit = {},
+  onDownloadSingleSurah: (surahId: Int, surahNameAr: String) -> Unit = { _, _ -> },
+  onCancelSingleSurah: (reciterKey: String, surahId: Int) -> Unit = { _, _ -> },
+  onDeleteSingleSurah: (reciterKey: String, surahId: Int) -> Unit = { _, _ -> },
   modifier: Modifier = Modifier,
 ) {
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   var selectedSubTab by rememberSaveable { mutableIntStateOf(initialSelectedSubTab) } // 0 = Surahs, 1 = Bookmarks, 2 = Downloads
   var searchQuery by rememberSaveable { mutableStateOf(initialSearchQuery) }
+  var downloadedOnlyFilter by rememberSaveable { mutableStateOf(false) }
   var showJumpPageDialog by rememberSaveable { mutableStateOf(false) }
   var confirmClearAllDownloads by rememberSaveable { mutableStateOf(false) }
+  var pendingDeleteSurah by remember { mutableStateOf<Pair<Int, String>?>(null) }
+
+  val currentReciterKey = audioUiState.selectedReciter()?.key ?: audioUiState.selectedReciterKey
+  val downloadedSurahIdsForReciter = remember(downloadedAudios, currentReciterKey) {
+    QuranDownloadLogic.downloadedSurahIdsForReciter(downloadedAudios, currentReciterKey)
+  }
 
   val surahsListState = rememberLazyListState(
     initialFirstVisibleItemIndex = initialSurahsScroll.firstVisibleItemIndex,
@@ -182,17 +208,27 @@ fun MushafScreen(
     )
   }
 
-  val filteredSurahs = remember(surahs, searchQuery) {
+  pendingDeleteSurah?.let { (surahId, surahName) ->
+    ConfirmDeleteSingleSurahDialog(
+      surahNameAr = surahName,
+      onDismiss = { pendingDeleteSurah = null },
+      onConfirmDelete = {
+        onDeleteSingleSurah(currentReciterKey, surahId)
+        pendingDeleteSurah = null
+      },
+    )
+  }
+
+  val filteredSurahs = remember(surahs, searchQuery, downloadedOnlyFilter, downloadedSurahIdsForReciter) {
     val q = normalizeArabicForSearch(searchQuery)
-    if (q.isEmpty()) {
-      surahs
-    } else {
-      surahs.filter { surah ->
+    surahs.filter { surah ->
+      val matchesSearch = q.isEmpty() ||
         normalizeArabicForSearch(surah.nameAr).contains(q) ||
-          surah.transliteration.lowercase(Locale.ROOT).contains(q) ||
-          surah.id.toString() == q ||
-          toArabicIndicDigits(surah.id) == q
-      }
+        surah.transliteration.lowercase(Locale.ROOT).contains(q) ||
+        surah.id.toString() == q ||
+        toArabicIndicDigits(surah.id) == q
+      val matchesDownload = !downloadedOnlyFilter || surah.id in downloadedSurahIdsForReciter
+      matchesSearch && matchesDownload
     }
   }
 
@@ -632,6 +668,48 @@ fun MushafScreen(
                 overflow = TextOverflow.Ellipsis,
               )
             }
+
+            FullQuranDownloadCard(
+              reciterName = audioUiState.selectedReciter()?.reciterName.orEmpty(),
+              downloadedCountForReciter = downloadedSurahIdsForReciter.size,
+              queueState = downloadQueueState,
+              onStartClick = onStartFullQuranDownload,
+              onPauseClick = onPauseFullQuranDownload,
+              onResumeClick = onResumeFullQuranDownload,
+              onCancelClick = onCancelFullQuranDownload,
+              onRetryFailedClick = onRetryFailedFullQuranDownloads,
+              onDismissSummaryClick = onDismissFullQuranDownloadSummary,
+            )
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              FilterChip(
+                selected = !downloadedOnlyFilter,
+                onClick = { downloadedOnlyFilter = false },
+                label = { Text("الكل (${toArabicIndicDigits(surahs.size)})") },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                  selectedLabelColor = MaterialTheme.colorScheme.primary,
+                ),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("mushaf_filter_all"),
+              )
+              FilterChip(
+                selected = downloadedOnlyFilter,
+                onClick = { downloadedOnlyFilter = true },
+                label = { Text("المحمّل فقط (${toArabicIndicDigits(downloadedSurahIdsForReciter.size)})") },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                  selectedLabelColor = MaterialTheme.colorScheme.primary,
+                ),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("mushaf_filter_downloaded_only"),
+              )
+            }
           }
         }
 
@@ -682,9 +760,15 @@ fun MushafScreen(
             items = filteredSurahs,
             key = { "surah_${it.id}" },
           ) { surah ->
+            val progressKey = QuranAudioPlayerController.downloadProgressKey(currentReciterKey, surah.id)
             SurahRowCard(
               surah = surah,
+              isDownloaded = surah.id in downloadedSurahIdsForReciter,
+              downloadProgress = downloadProgressMap[progressKey],
               onClick = { onOpenSurahFromList(surah.id) },
+              onDownloadClick = { onDownloadSingleSurah(surah.id, surah.nameAr) },
+              onCancelDownloadClick = { onCancelSingleSurah(currentReciterKey, surah.id) },
+              onDeleteDownloadedClick = { pendingDeleteSurah = surah.id to surah.nameAr },
               modifier = Modifier.padding(horizontal = 16.dp),
             )
           }
@@ -891,9 +975,15 @@ fun MushafScreen(
 @Composable
 private fun SurahRowCard(
   surah: SurahSummary,
+  isDownloaded: Boolean = false,
+  downloadProgress: SurahDownloadProgress? = null,
   onClick: () -> Unit,
+  onDownloadClick: () -> Unit = {},
+  onCancelDownloadClick: () -> Unit = {},
+  onDeleteDownloadedClick: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
+  val isDownloading = downloadProgress?.isActive == true
   Card(
     onClick = onClick,
     shape = MaterialTheme.shapes.large,
@@ -907,7 +997,7 @@ private fun SurahRowCard(
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 14.dp, vertical = 12.dp),
+        .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Surface(
@@ -925,7 +1015,7 @@ private fun SurahRowCard(
         }
       }
 
-      Spacer(modifier = Modifier.width(14.dp))
+      Spacer(modifier = Modifier.width(12.dp))
 
       Column(modifier = Modifier.weight(1f)) {
         Text(
@@ -956,7 +1046,69 @@ private fun SurahRowCard(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
           )
         }
-        Spacer(modifier = Modifier.width(6.dp))
+      }
+
+      when {
+        isDownloading -> {
+          val pct = if (downloadProgress.progressFraction in 0f..1f) {
+            (downloadProgress.progressFraction * 100f).toInt()
+          } else -1
+          IconButton(
+            onClick = onCancelDownloadClick,
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("mushaf_surah_cancel_${surah.id}"),
+          ) {
+            Box(contentAlignment = Alignment.Center) {
+              if (pct >= 0) {
+                CircularProgressIndicator(
+                  progress = { downloadProgress.progressFraction.coerceIn(0f, 1f) },
+                  modifier = Modifier.size(28.dp),
+                  strokeWidth = 2.5.dp,
+                )
+                Text(
+                  text = "$pct%",
+                  fontSize = 8.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              } else {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(22.dp),
+                  strokeWidth = 2.5.dp,
+                )
+              }
+            }
+          }
+        }
+        isDownloaded -> {
+          IconButton(
+            onClick = onDeleteDownloadedClick,
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("mushaf_surah_downloaded_${surah.id}"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.DownloadDone,
+              contentDescription = "محمّلة — اضغط للحذف",
+              tint = MaterialTheme.colorScheme.primary,
+            )
+          }
+        }
+        else -> {
+          IconButton(
+            onClick = onDownloadClick,
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("mushaf_surah_download_${surah.id}"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Download,
+              contentDescription = "تنزيل سورة ${surah.nameAr}",
+              tint = LocalAzkarColors.current.mutedText,
+            )
+          }
+        }
       }
 
       Icon(

@@ -40,6 +40,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -151,6 +153,11 @@ fun SettingsScreen(
   integrityWarning: String? = null,
   initialScroll: com.example.viewmodel.ListScrollPosition = com.example.viewmodel.ListScrollPosition(),
   onSaveScroll: (Int, Int) -> Unit = { _, _ -> },
+  offlineModeEnabled: Boolean = false,
+  downloadedAudiosCount: Int = 0,
+  downloadedAudiosBytes: Long = 0L,
+  onToggleOfflineMode: (Boolean) -> Unit = {},
+  onClearAllDownloadedAudio: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -160,6 +167,7 @@ fun SettingsScreen(
 
   var confirmResetToday by rememberSaveable { mutableStateOf(false) }
   var confirmResetLifetime by rememberSaveable { mutableStateOf(false) }
+  var confirmClearAllDownloads by rememberSaveable { mutableStateOf(false) }
   var showCountryDialog by rememberSaveable { mutableStateOf(false) }
   var showMethodDialog by rememberSaveable { mutableStateOf(false) }
   var backupInput by rememberSaveable { mutableStateOf("") }
@@ -167,6 +175,18 @@ fun SettingsScreen(
   var telegramOpenFailed by remember { mutableStateOf(false) }
   var telegramCopied by remember { mutableStateOf(false) }
   var aboutShareError by remember { mutableStateOf(false) }
+
+  if (confirmClearAllDownloads) {
+    com.example.ui.components.ConfirmClearAllDownloadsDialog(
+      count = downloadedAudiosCount,
+      totalSizeLabel = com.example.audio.QuranDownloadLogic.formatMegabytesAr(downloadedAudiosBytes),
+      onDismiss = { confirmClearAllDownloads = false },
+      onConfirmClear = {
+        confirmClearAllDownloads = false
+        onClearAllDownloadedAudio()
+      },
+    )
+  }
 
   if (showCountryDialog) {
     AlertDialog(
@@ -1198,6 +1218,73 @@ fun SettingsScreen(
         }
       }
 
+      val downloadedAudioSection: @Composable (Modifier) -> Unit = { sectionModifier ->
+        SettingsSectionCard(
+          title = "الصوت المحمّل",
+          icon = Icons.Rounded.DownloadDone,
+          modifier = sectionModifier,
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "وضع عدم الاتصال",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Text(
+                text = "عند التفعيل لن يستهلك الصوت أي إنترنت، وستعمل السور المحمّلة فقط دون التأثير على القراءة والتفسير والأذكار والمواقيت.",
+                style = MaterialTheme.typography.bodySmall,
+                color = LocalAzkarColors.current.mutedText,
+              )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Switch(
+              checked = offlineModeEnabled,
+              onCheckedChange = onToggleOfflineMode,
+              modifier = Modifier.testTag("settings_offline_mode_switch"),
+            )
+          }
+
+          Spacer(modifier = Modifier.height(12.dp))
+          InfoLine(
+            label = "عدد الملفات المحمّلة",
+            value = "${com.example.model.toArabicIndicDigits(downloadedAudiosCount)} ملف",
+          )
+          Spacer(modifier = Modifier.height(8.dp))
+          InfoLine(
+            label = "المساحة المستخدمة",
+            value = com.example.audio.QuranDownloadLogic.formatMegabytesAr(downloadedAudiosBytes),
+          )
+          Spacer(modifier = Modifier.height(12.dp))
+          OutlinedButton(
+            onClick = { confirmClearAllDownloads = true },
+            enabled = downloadedAudiosCount > 0,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+              contentColor = MaterialTheme.colorScheme.error,
+            ),
+            border = BorderStroke(
+              1.dp,
+              if (downloadedAudiosCount > 0) MaterialTheme.colorScheme.error.copy(alpha = 0.5f)
+              else MaterialTheme.colorScheme.outlineVariant,
+            ),
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(48.dp)
+              .testTag("settings_clear_all_downloads_button"),
+          ) {
+            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("حذف كل الصوت المحمّل")
+          }
+        }
+      }
+
       val aboutSection: @Composable (Modifier) -> Unit = { sectionModifier ->
         SettingsSectionCard(
           title = "حول التطبيق",
@@ -1220,6 +1307,11 @@ fun SettingsScreen(
           InfoLine(
             label = "ترقيم الصفحات",
             value = "مصحف المدينة (٦٠٤ صفحة) عبر alquran.cloud",
+          )
+          Spacer(modifier = Modifier.height(8.dp))
+          InfoLine(
+            label = "التلاوات الصوتية",
+            value = "Quran.com API v4 و MP3Quran و AlQuran Cloud",
           )
           Spacer(modifier = Modifier.height(10.dp))
           Surface(
@@ -1480,7 +1572,13 @@ fun SettingsScreen(
               horizontalArrangement = Arrangement.spacedBy(14.dp),
               verticalAlignment = Alignment.Top,
             ) {
-              aboutSection(Modifier.weight(1f))
+              Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+              ) {
+                downloadedAudioSection(Modifier.fillMaxWidth())
+                aboutSection(Modifier.fillMaxWidth())
+              }
               dataSection(Modifier.weight(1f))
             }
           }
@@ -1499,6 +1597,9 @@ fun SettingsScreen(
           }
           item(key = "settings_behavior", contentType = "settings_behavior") {
             behaviorSection(Modifier.padding(horizontal = 16.dp))
+          }
+          item(key = "settings_downloaded_audio", contentType = "settings_downloaded_audio") {
+            downloadedAudioSection(Modifier.padding(horizontal = 16.dp))
           }
           item(key = "settings_data", contentType = "settings_data") {
             dataSection(Modifier.padding(horizontal = 16.dp))

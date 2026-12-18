@@ -146,6 +146,17 @@ class QuranAudioPlayerController(
   val downloadProgressMap: StateFlow<Map<String, SurahDownloadProgress>> =
     _downloadProgressMap.asStateFlow()
 
+  val downloadQueueState: StateFlow<com.example.model.FullDownloadQueueState> =
+    QuranDownloadQueueManager.queueState
+
+  private val _fullDownloadEstimate = MutableStateFlow<com.example.model.FullDownloadEstimate?>(null)
+  val fullDownloadEstimate: StateFlow<com.example.model.FullDownloadEstimate?> =
+    _fullDownloadEstimate.asStateFlow()
+
+  private val _isEstimatingDownloadSize = MutableStateFlow(false)
+  val isEstimatingDownloadSize: StateFlow<Boolean> = _isEstimatingDownloadSize.asStateFlow()
+
+  private var estimateJob: Job? = null
   private val activeDownloadJobs = ConcurrentHashMap<String, Job>()
   private var mediaPlayer: MediaPlayer? = null
   private var preloadedNextPlayer: MediaPlayer? = null
@@ -209,6 +220,44 @@ class QuranAudioPlayerController(
   init {
     QuranAudioControllerHolder.activeController = this
 
+    QuranDownloadQueueManager.attach(
+      context = application,
+      repository = repository,
+      resolveSurahName = { id -> resolveSurahNameAr(id) },
+      resolveReciter = { key -> _uiState.value.reciters.firstOrNull { it.key == key } },
+      onDownloadCompleted = { _ ->
+        scope.launch(Dispatchers.IO) {
+          _downloadedAudios.value = repository.loadDownloadedAudios()
+        }
+      },
+    )
+
+    scope.launch {
+      QuranDownloadQueueManager.downloadsChangedSignal.collect { ts ->
+        if (ts > 0L) {
+          _downloadedAudios.value = repository.loadDownloadedAudios()
+        }
+      }
+    }
+
+    scope.launch {
+      kotlinx.coroutines.flow.combine(
+        QuranDownloadQueueManager.singleProgressMap,
+        QuranDownloadQueueManager.queueState,
+      ) { singleMap, queueState ->
+        val merged = LinkedHashMap<String, SurahDownloadProgress>()
+        for ((_, p) in singleMap) {
+          merged[downloadProgressKey(p.reciterKey, p.surahId)] = p
+        }
+        for ((_, p) in queueState.currentSurahProgressMap) {
+          merged[downloadProgressKey(p.reciterKey, p.surahId)] = p
+        }
+        merged
+      }.collect { combined ->
+        _downloadProgressMap.value = combined
+      }
+    }
+
     scope.launch(Dispatchers.IO) {
       val initialDownloads = repository.loadDownloadedAudios()
       _downloadedAudios.value = initialDownloads
@@ -234,6 +283,8 @@ class QuranAudioPlayerController(
           autoAdvanceEnabled = prefs.autoAdvanceEnabled,
           repeatMode = prefs.repeatMode,
           lastListenSnapshot = prefs.lastListenSnapshot ?: current.lastListenSnapshot,
+          offlineModeEnabled = prefs.offlineModeEnabled,
+          fullDownloadWifiOnly = prefs.fullDownloadWifiOnly,
         )
       }
     }
@@ -253,8 +304,16 @@ class QuranAudioPlayerController(
 
   fun loadRecitersCatalog(forceRefresh: Boolean = false) {
     scope.launch {
+      if (_uiState.value.offlineModeEnabled && forceRefresh) {
+        _uiState.value = _uiState.value.copy(
+          isCatalogLoading = false,
+          statusNotice = "وضع عدم الاتصال مفعّل — يتم استخدام القائمة المحفوظة فقط.",
+        )
+        return@launch
+      }
       _uiState.value = _uiState.value.copy(isCatalogLoading = true, catalogError = null)
-      val result: CatalogLoadResult = repository.loadRecitersCatalog(forceRefresh)
+      val allowRefresh = forceRefresh && !_uiState.value.offlineModeEnabled
+      val result: CatalogLoadResult = repository.loadRecitersCatalog(allowRefresh)
       val riwayat = buildDistinctRiwayat(result.reciters)
       val current = _uiState.value
       val currentKey = current.selectedReciterKey
@@ -510,20 +569,45 @@ class QuranAudioPlayerController(
   }
 
   fun playNextSurah(manual: Boolean = true) {
-    val currentId = _uiState.value.activeSurahId ?: return
-    val nextId = if (manual) {
-      QuranAudioLogic.resolveManualNextSurahId(currentId, _uiState.value.repeatMode)
+    val state = _uiState.value
+    val currentId = state.activeSurahId ?: return
+    val nextId = if (state.offlineModeEnabled) {
+      val downloadedIds = QuranDownloadLogic.downloadedSurahIdsForReciter(
+        _downloadedAudios.value,
+        state.selectedReciterKey,
+      )
+      val allowWrap = manual || state.repeatMode == AudioRepeatMode.REPEAT_ALL
+      if (!manual && state.sleepTimerUntilSurahEnd) {
+        null
+      } else if (!manual && state.repeatMode == AudioRepeatMode.REPEAT_SURAH) {
+        currentId
+      } else if (!manual && !state.autoAdvanceEnabled) {
+        null
+      } else {
+        QuranDownloadLogic.resolveNextOfflineSurahId(
+          currentSurahId = currentId,
+          downloadedSurahIds = downloadedIds,
+          allowWrapAround = allowWrap,
+        )
+      }
+    } else if (manual) {
+      QuranAudioLogic.resolveManualNextSurahId(currentId, state.repeatMode)
     } else {
       QuranAudioLogic.resolveNextSurahOnCompletion(
         currentSurahId = currentId,
-        autoAdvanceEnabled = _uiState.value.autoAdvanceEnabled,
-        repeatMode = _uiState.value.repeatMode,
-        sleepTimerUntilSurahEnd = _uiState.value.sleepTimerUntilSurahEnd,
+        autoAdvanceEnabled = state.autoAdvanceEnabled,
+        repeatMode = state.repeatMode,
+        sleepTimerUntilSurahEnd = state.sleepTimerUntilSurahEnd,
       )
     }
     if (nextId == null) {
       currentSessionPlaylistFinished = true
       stopPlayback(keepNotice = true, preserveSleepTimer = false)
+      if (state.offlineModeEnabled) {
+        _uiState.value = _uiState.value.copy(
+          statusNotice = "لا توجد سور محمّلة أخرى تالية — توقف التشغيل في وضع عدم الاتصال.",
+        )
+      }
       return
     }
     val nextName = resolveSurahNameAr(nextId)
@@ -531,12 +615,24 @@ class QuranAudioPlayerController(
   }
 
   fun playPreviousSurah() {
-    val currentId = _uiState.value.activeSurahId ?: return
-    val prevId = QuranAudioLogic.resolveManualPrevSurahId(currentId, _uiState.value.repeatMode)
-      ?: run {
-        seekTo(0L)
-        return
-      }
+    val state = _uiState.value
+    val currentId = state.activeSurahId ?: return
+    val prevId = if (state.offlineModeEnabled) {
+      val downloadedIds = QuranDownloadLogic.downloadedSurahIdsForReciter(
+        _downloadedAudios.value,
+        state.selectedReciterKey,
+      )
+      QuranDownloadLogic.resolvePrevOfflineSurahId(
+        currentSurahId = currentId,
+        downloadedSurahIds = downloadedIds,
+        allowWrapAround = state.repeatMode == AudioRepeatMode.REPEAT_ALL,
+      )
+    } else {
+      QuranAudioLogic.resolveManualPrevSurahId(currentId, state.repeatMode)
+    } ?: run {
+      seekTo(0L)
+      return
+    }
     val prevName = resolveSurahNameAr(prevId)
     playSurahFromPosition(prevId, prevName, startPositionMs = 0L)
   }
@@ -633,15 +729,18 @@ class QuranAudioPlayerController(
         statusNotice = null,
       )
 
+      val isOfflineMode = _uiState.value.offlineModeEnabled
       val resolved = repository.resolveTrackForPlayback(
         reciter = reciter,
         surahId = surahId,
         requestedTier = _uiState.value.selectedQualityTier,
+        offlineModeEnabled = isOfflineMode,
       )
 
       if (resolved == null) {
-        val online = repository.isNetworkAvailable()
-        val msg = if (!online) {
+        val msg = if (isOfflineMode) {
+          OFFLINE_NOT_DOWNLOADED_MSG
+        } else if (!repository.isNetworkAvailable()) {
           "لا يوجد اتصال بالإنترنت، وهذه السورة غير منزّلة أوفلاين لهذا القارئ."
         } else {
           "تعذر الوصول إلى ملف التلاوة لهذه السورة عند القارئ المختار. جرّب قارئًا آخر."
@@ -650,7 +749,7 @@ class QuranAudioPlayerController(
           isBuffering = false,
           isPlaying = false,
           errorMessage = msg,
-          canRetryLastPlayback = true,
+          canRetryLastPlayback = !isOfflineMode,
         )
         notifyServiceState()
         return@launch
@@ -672,6 +771,7 @@ class QuranAudioPlayerController(
   }
 
   private fun launchTimingsPrefetch(reciter: QuranReciterMoshaf, surahId: Int) {
+    if (_uiState.value.offlineModeEnabled) return
     timingsFetchJob?.cancel()
     timingsFetchJob = scope.launch {
       val timings = repository.loadAyahTimingsForReciter(reciter, surahId)
@@ -758,6 +858,39 @@ class QuranAudioPlayerController(
       )
       notifyServiceState()
 
+      val isOfflineMode = _uiState.value.offlineModeEnabled
+      if (isOfflineMode) {
+        val localTrack = repository.resolveTrackForPlayback(
+          reciter = reciter,
+          surahId = surahId,
+          requestedTier = _uiState.value.selectedQualityTier,
+          offlineModeEnabled = true,
+        )
+        if (localTrack == null) {
+          _uiState.value = _uiState.value.copy(
+            isBuffering = false,
+            isPlaying = false,
+            errorMessage = OFFLINE_NOT_DOWNLOADED_MSG,
+            canRetryLastPlayback = false,
+          )
+          notifyServiceState()
+          return@launch
+        }
+        // In offline mode, never make network timing requests — play the downloaded surah cleanly
+        _uiState.value = _uiState.value.copy(
+          activeQualityLabel = localTrack.qualityLabelAr,
+          isPlayingOffline = true,
+          statusNotice = localTrack.qualityFallbackAlert,
+        )
+        prepareAndPlaySingleSource(
+          source = localTrack.streamOrLocalPath,
+          isLocal = true,
+          speed = _uiState.value.playbackSpeed,
+          startPositionMs = 0L,
+        )
+        return@launch
+      }
+
       // 1) Try full-surah playback (preferring local offline file!) with REAL source timestamps
       val timings = repository.loadAyahTimingsForReciter(reciter, surahId)
       val hasTargetStartTiming = QuranAudioLogic.findStartPositionForAyah(timings, safeStart) != null
@@ -767,6 +900,7 @@ class QuranAudioPlayerController(
           reciter = reciter,
           surahId = surahId,
           requestedTier = _uiState.value.selectedQualityTier,
+          offlineModeEnabled = false,
         )
         if (resolvedTrack != null) {
           _uiState.value = _uiState.value.copy(
@@ -1519,13 +1653,21 @@ class QuranAudioPlayerController(
       return
     }
 
-    val resolved = repository.resolveTrackForPlayback(reciter, surahId, _uiState.value.selectedQualityTier)
+    val isOfflineMode = _uiState.value.offlineModeEnabled
+    val resolved = repository.resolveTrackForPlayback(
+      reciter = reciter,
+      surahId = surahId,
+      requestedTier = _uiState.value.selectedQualityTier,
+      offlineModeEnabled = isOfflineMode,
+    )
     if (resolved == null) {
       _uiState.value = _uiState.value.copy(
         isBuffering = false,
         isPlaying = false,
         memorization = MemorizationRuntimeState(),
-        errorMessage = if (!repository.isNetworkAvailable()) {
+        errorMessage = if (isOfflineMode) {
+          OFFLINE_NOT_DOWNLOADED_MSG
+        } else if (!repository.isNetworkAvailable()) {
           "لا يوجد اتصال بالإنترنت، والسورة غير منزّلة أوفلاين لهذا القارئ."
         } else {
           "تعذر تحميل ملف السورة لوضع الحفظ."
@@ -2149,13 +2291,11 @@ class QuranAudioPlayerController(
   }
 
   private fun applySpeed(mp: MediaPlayer, speed: Float) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      runCatching {
-        val wasPlaying = mp.isPlaying
-        mp.playbackParams = mp.playbackParams.setSpeed(speed.coerceIn(0.75f, 1.5f))
-        if (!wasPlaying && mp.isPlaying) {
-          mp.pause()
-        }
+    runCatching {
+      val wasPlaying = mp.isPlaying
+      mp.playbackParams = mp.playbackParams.setSpeed(speed.coerceIn(0.75f, 1.5f))
+      if (!wasPlaying && mp.isPlaying) {
+        mp.pause()
       }
     }
   }
@@ -2177,7 +2317,133 @@ class QuranAudioPlayerController(
     mediaPlayer = null
   }
 
-  // Downloads management (existing behavior & files 100% unchanged)
+  // Offline mode & Full-Quran Download controls (v2.7.0)
+  fun setOfflineModeEnabled(enabled: Boolean) {
+    _uiState.value = _uiState.value.copy(
+      offlineModeEnabled = enabled,
+      statusNotice = if (enabled) {
+        "تم تفعيل وضع عدم الاتصال — سيتم تشغيل السور المحمّلة فقط دون أي استهلاك إنترنت."
+      } else {
+        "تم تعطيل وضع عدم الاتصال."
+      },
+      errorMessage = null,
+    )
+    scope.launch(Dispatchers.IO) {
+      repository.saveOfflineModeEnabled(enabled)
+    }
+  }
+
+  fun setFullDownloadWifiOnly(wifiOnly: Boolean) {
+    _uiState.value = _uiState.value.copy(fullDownloadWifiOnly = wifiOnly)
+    scope.launch(Dispatchers.IO) {
+      repository.saveFullDownloadWifiOnly(wifiOnly)
+    }
+  }
+
+  fun showOfflineNotDownloadedMessage() {
+    _uiState.value = _uiState.value.copy(
+      errorMessage = OFFLINE_NOT_DOWNLOADED_MSG,
+      canRetryLastPlayback = false,
+    )
+  }
+
+  fun prepareFullQuranDownloadEstimate() {
+    val state = _uiState.value
+    val reciter = state.selectedReciter() ?: run {
+      _uiState.value = state.copy(errorMessage = "يرجى اختيار قارئ أولًا.")
+      return
+    }
+    estimateJob?.cancel()
+    val allIds = (1..114).toList()
+    val remaining = QuranDownloadLogic.computeRemainingSurahIds(allIds, reciter, _downloadedAudios.value)
+    val initialFree = repository.getAvailableFreeSpaceBytes()
+    _fullDownloadEstimate.value = com.example.model.FullDownloadEstimate(
+      reciterKey = reciter.key,
+      remainingSurahIds = remaining,
+      knownTotalBytes = 0L,
+      unknownSizeCount = 0,
+      probedCount = 0,
+      totalToProbe = remaining.size,
+      availableFreeBytes = initialFree,
+      isComplete = remaining.isEmpty(),
+    )
+    if (remaining.isEmpty()) {
+      _isEstimatingDownloadSize.value = false
+      return
+    }
+    _isEstimatingDownloadSize.value = true
+    estimateJob = scope.launch {
+      val result = repository.estimateRemainingDownloadSize(
+        reciter = reciter,
+        remainingSurahIds = remaining,
+        requestedTier = state.selectedQualityTier,
+        onProgress = { probed, total, knownBytes, unknownCount ->
+          _fullDownloadEstimate.value = com.example.model.FullDownloadEstimate(
+            reciterKey = reciter.key,
+            remainingSurahIds = remaining,
+            knownTotalBytes = knownBytes,
+            unknownSizeCount = unknownCount,
+            probedCount = probed,
+            totalToProbe = total,
+            availableFreeBytes = repository.getAvailableFreeSpaceBytes(),
+            isComplete = false,
+          )
+        },
+      )
+      _fullDownloadEstimate.value = result
+      _isEstimatingDownloadSize.value = false
+    }
+  }
+
+  fun clearFullQuranDownloadEstimate() {
+    estimateJob?.cancel()
+    estimateJob = null
+    _isEstimatingDownloadSize.value = false
+    _fullDownloadEstimate.value = null
+  }
+
+  fun confirmStartFullQuranDownload(wifiOnly: Boolean) {
+    val state = _uiState.value
+    val reciter = state.selectedReciter() ?: return
+    val estimate = _fullDownloadEstimate.value
+    val allIds = (1..114).toList()
+    val remaining = estimate?.remainingSurahIds
+      ?: QuranDownloadLogic.computeRemainingSurahIds(allIds, reciter, _downloadedAudios.value)
+    val alreadyDoneCount = QuranDownloadLogic.downloadedSurahIdsForReciter(
+      _downloadedAudios.value,
+      reciter.key,
+    ).size
+    val freeBytes = repository.getAvailableFreeSpaceBytes()
+    val knownBytes = estimate?.knownTotalBytes ?: 0L
+    if (!QuranDownloadLogic.hasEnoughFreeSpace(freeBytes, knownBytes)) {
+      _uiState.value = state.copy(
+        errorMessage = "مساحة التخزين المتاحة غير كافية لتنزيل السور المتبقية.",
+      )
+      return
+    }
+    setFullDownloadWifiOnly(wifiOnly)
+    clearFullQuranDownloadEstimate()
+    QuranDownloadQueueManager.startQueue(
+      reciter = reciter,
+      surahIds = remaining,
+      qualityTier = state.selectedQualityTier,
+      wifiOnly = wifiOnly,
+      estimatedTotalBytes = knownBytes,
+      alreadyDownloadedCount = alreadyDoneCount,
+    )
+  }
+
+  fun pauseFullQuranDownload() = QuranDownloadQueueManager.pause()
+
+  fun resumeFullQuranDownload() = QuranDownloadQueueManager.resume(_uiState.value.selectedReciter())
+
+  fun cancelFullQuranDownload() = QuranDownloadQueueManager.cancel()
+
+  fun retryFailedFullQuranDownloads() = QuranDownloadQueueManager.retryFailed(_uiState.value.selectedReciter())
+
+  fun dismissFullQuranDownloadSummary() = QuranDownloadQueueManager.dismissSummary()
+
+  // Downloads management (unified queue manager — existing files 100% preserved)
   fun downloadSurahForCurrentReciter(surahId: Int, surahNameAr: String) {
     val state = _uiState.value
     val reciter = state.selectedReciter()
@@ -2189,79 +2455,32 @@ class QuranAudioPlayerController(
       _uiState.value = state.copy(errorMessage = "هذه السورة غير متوفرة لدى القارئ المختار.")
       return
     }
-
-    val mapKey = downloadProgressKey(reciter.key, surahId)
-    if (activeDownloadJobs.containsKey(mapKey)) return
-
-    val job = scope.launch {
-      updateDownloadProgress(
-        mapKey,
-        SurahDownloadProgress(
-          reciterKey = reciter.key,
-          surahId = surahId,
-          progressFraction = -1f,
-          isActive = true,
-          errorMessage = null,
-        ),
-      )
-
-      val result = repository.downloadSurah(
-        reciter = reciter,
-        surahId = surahId,
-        surahNameAr = surahNameAr,
-        requestedTier = state.selectedQualityTier,
-        onProgress = { downloaded, total ->
-          val frac = if (total > 0L) (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f) else -1f
-          updateDownloadProgress(
-            mapKey,
-            SurahDownloadProgress(
-              reciterKey = reciter.key,
-              surahId = surahId,
-              progressFraction = frac,
-              bytesDownloaded = downloaded,
-              totalBytes = total,
-              isActive = true,
-              errorMessage = null,
-            ),
+    QuranDownloadQueueManager.downloadSingleSurah(
+      reciter = reciter,
+      surahId = surahId,
+      surahNameAr = surahNameAr,
+      qualityTier = state.selectedQualityTier,
+      onResult = { res ->
+        res.onSuccess { item ->
+          _uiState.value = _uiState.value.copy(
+            statusNotice = "تم تنزيل سورة $surahNameAr للاستماع أوفلاين (${item.displayQualityAr()}).",
+            errorMessage = null,
           )
-        },
-      )
-
-      activeDownloadJobs.remove(mapKey)
-      result.fold(
-        onSuccess = { completed ->
-          removeDownloadProgress(mapKey)
-          _downloadedAudios.value = repository.loadDownloadedAudios()
-          val alert = completed.qualityFallbackAlert
-            ?: "تم تنزيل سورة $surahNameAr للاستماع أوفلاين (${completed.item.displayQualityAr()})."
-          _uiState.value = _uiState.value.copy(statusNotice = alert, errorMessage = null)
-        },
-        onFailure = { err ->
-          val msg = err.message ?: "تعذر إتمام التنزيل. يمكنك إعادة المحاولة."
-          updateDownloadProgress(
-            mapKey,
-            SurahDownloadProgress(
-              reciterKey = reciter.key,
-              surahId = surahId,
-              progressFraction = 0f,
-              isActive = false,
-              errorMessage = msg,
-            ),
+        }.onFailure { err ->
+          _uiState.value = _uiState.value.copy(
+            errorMessage = err.message ?: "تعذر إتمام التنزيل. يمكنك إعادة المحاولة.",
           )
-        },
-      )
-    }
-    activeDownloadJobs[mapKey] = job
+        }
+      },
+    )
   }
 
   fun cancelDownload(reciterKey: String, surahId: Int) {
-    val key = downloadProgressKey(reciterKey, surahId)
-    activeDownloadJobs.remove(key)?.cancel()
-    removeDownloadProgress(key)
+    QuranDownloadQueueManager.cancelSingleSurah(reciterKey, surahId)
   }
 
   fun dismissDownloadError(reciterKey: String, surahId: Int) {
-    removeDownloadProgress(downloadProgressKey(reciterKey, surahId))
+    QuranDownloadQueueManager.cancelSingleSurah(reciterKey, surahId)
   }
 
   fun deleteDownloadedAudio(downloadId: String) {
@@ -2271,28 +2490,30 @@ class QuranAudioPlayerController(
     }
   }
 
+  fun deleteDownloadedSurahForReciter(reciterKey: String, surahId: Int) {
+    scope.launch {
+      val matches = _downloadedAudios.value.filter { it.reciterKey == reciterKey && it.surahId == surahId }
+      var latest = _downloadedAudios.value
+      for (item in matches) {
+        latest = repository.deleteDownloadedAudio(item.id)
+      }
+      _downloadedAudios.value = latest
+    }
+  }
+
   fun clearAllDownloadedAudio() {
     scope.launch {
+      QuranDownloadQueueManager.cancel()
       val updated = repository.clearAllDownloads()
       _downloadedAudios.value = updated
-    }
-  }
-
-  private fun updateDownloadProgress(key: String, progress: SurahDownloadProgress) {
-    _downloadProgressMap.value = _downloadProgressMap.value.toMutableMap().apply {
-      put(key, progress)
-    }
-  }
-
-  private fun removeDownloadProgress(key: String) {
-    if (_downloadProgressMap.value.containsKey(key)) {
-      _downloadProgressMap.value = _downloadProgressMap.value.toMutableMap().apply {
-        remove(key)
-      }
+      _uiState.value = _uiState.value.copy(
+        statusNotice = "تم حذف كل الصوت المحمّل بنجاح.",
+      )
     }
   }
 
   fun release() {
+    estimateJob?.cancel()
     activeDownloadJobs.values.forEach { it.cancel() }
     activeDownloadJobs.clear()
     stopPlayback(keepNotice = false, preserveSleepTimer = false)
@@ -2302,6 +2523,9 @@ class QuranAudioPlayerController(
   }
 
   companion object {
+    const val OFFLINE_NOT_DOWNLOADED_MSG =
+      "هذه السورة غير محمّلة، عطّل وضع عدم الاتصال أو نزّلها أولًا"
+
     fun downloadProgressKey(reciterKey: String, surahId: Int): String = "$reciterKey:$surahId"
   }
 }

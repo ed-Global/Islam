@@ -58,6 +58,22 @@ class BootReceiver : BroadcastReceiver() {
           nowMillis = now,
         )
         repo.markScheduledState(now, repo.getPackageFirstInstallTimeMillis())
+        if (action == Intent.ACTION_BOOT_COMPLETED) {
+          val audioRepo = com.example.data.QuranAudioRepository(appContext)
+          val rawQueue = audioRepo.loadPersistedQueueJson()
+          if (rawQueue.isNotBlank()) {
+            val decoded = com.example.audio.QuranDownloadQueueManager.decodeQueueJson(rawQueue)
+            if (decoded != null && decoded.status == com.example.model.FullDownloadStatus.RUNNING) {
+              val paused = decoded.copy(
+                status = com.example.model.FullDownloadStatus.PAUSED,
+                currentSurahProgressMap = emptyMap(),
+                messageAr = "توقف التنزيل عند إعادة تشغيل الجهاز — اضغط استئناف للمتابعة.",
+                updatedAtMillis = System.currentTimeMillis(),
+              )
+              audioRepo.savePersistedQueueJson(com.example.audio.QuranDownloadQueueManager.encodeQueueJson(paused))
+            }
+          }
+        }
       } catch (_: Exception) {
         // Safe guard
       } finally {

@@ -54,6 +54,9 @@ data class AudioPreferences(
   val autoAdvanceEnabled: Boolean = true,
   val repeatMode: AudioRepeatMode = AudioRepeatMode.OFF,
   val lastListenSnapshot: LastListenSnapshot? = null,
+  // Phase 2 (v2.7.0) brand-new keys only
+  val offlineModeEnabled: Boolean = false,
+  val fullDownloadWifiOnly: Boolean = true,
 )
 
 data class CatalogLoadResult(
@@ -105,6 +108,9 @@ class QuranAudioRepository(private val context: Context) {
     val LAST_LISTEN_DURATION_MS = longPreferencesKey("audio_last_listen_duration_ms")
     val LAST_LISTEN_AYAH_ID = intPreferencesKey("audio_last_listen_ayah_id")
     val LAST_LISTEN_UPDATED_AT = longPreferencesKey("audio_last_listen_updated_at")
+    // Phase 2 (v2.7.0) brand-new keys only (all existing keys strictly untouched)
+    val OFFLINE_MODE_ENABLED = booleanPreferencesKey("audio_offline_mode_enabled")
+    val FULL_DL_WIFI_ONLY = booleanPreferencesKey("audio_full_dl_wifi_only")
   }
 
   private val rootDir = File(context.filesDir, "quran_audio")
@@ -119,6 +125,7 @@ class QuranAudioRepository(private val context: Context) {
   private val catalogTimestampFile = File(rootDir, "catalog_updated_at.txt")
   private val catalogSchemaFile = File(rootDir, "catalog_schema_version.txt")
   private val downloadsIndexFile = File(rootDir, "downloads_index.json")
+  private val persistedQueueFile = File(rootDir, "full_download_queue.json")
 
   private val catalogMutex = Mutex()
   private val downloadsMutex = Mutex()
@@ -153,6 +160,8 @@ class QuranAudioRepository(private val context: Context) {
       autoAdvanceEnabled = prefs[Keys.AUTO_ADVANCE_ENABLED] ?: true,
       repeatMode = AudioRepeatMode.fromId(prefs[Keys.REPEAT_MODE]),
       lastListenSnapshot = snapshot,
+      offlineModeEnabled = prefs[Keys.OFFLINE_MODE_ENABLED] ?: false,
+      fullDownloadWifiOnly = prefs[Keys.FULL_DL_WIFI_ONLY] ?: true,
     )
   }.distinctUntilChanged()
 
@@ -205,6 +214,14 @@ class QuranAudioRepository(private val context: Context) {
     }
   }
 
+  suspend fun saveOfflineModeEnabled(enabled: Boolean) {
+    context.quranAudioDataStore.edit { it[Keys.OFFLINE_MODE_ENABLED] = enabled }
+  }
+
+  suspend fun saveFullDownloadWifiOnly(wifiOnly: Boolean) {
+    context.quranAudioDataStore.edit { it[Keys.FULL_DL_WIFI_ONLY] = wifiOnly }
+  }
+
   fun isNetworkAvailable(): Boolean {
     return try {
       val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
@@ -213,6 +230,150 @@ class QuranAudioRepository(private val context: Context) {
       caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     } catch (_: Exception) {
       false
+    }
+  }
+
+  fun isUnmeteredWifiConnected(): Boolean {
+    return try {
+      val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+      val network = cm.activeNetwork ?: return false
+      val caps = cm.getNetworkCapabilities(network) ?: return false
+      val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+      val isWifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+      val isUnmetered = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+      hasInternet && (isWifi || isUnmetered)
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  fun getAvailableFreeSpaceBytes(): Long {
+    return try {
+      ensureDirectories()
+      val stat = android.os.StatFs(downloadsDir.absolutePath)
+      stat.availableBytes.coerceAtLeast(0L)
+    } catch (_: Exception) {
+      try {
+        downloadsDir.usableSpace.coerceAtLeast(0L)
+      } catch (_: Exception) {
+        0L
+      }
+    }
+  }
+
+  suspend fun savePersistedQueueJson(json: String) = withContext(Dispatchers.IO) {
+    downloadsMutex.withLock {
+      writeAtomicText(persistedQueueFile, json)
+    }
+  }
+
+  suspend fun loadPersistedQueueJson(): String = withContext(Dispatchers.IO) {
+    downloadsMutex.withLock {
+      if (persistedQueueFile.isFile) readTextSafe(persistedQueueFile) else ""
+    }
+  }
+
+  suspend fun clearPersistedQueueJson() = withContext(Dispatchers.IO) {
+    downloadsMutex.withLock {
+      if (persistedQueueFile.exists()) persistedQueueFile.delete()
+    }
+  }
+
+  /**
+   * Probes actual Content-Length via HTTP HEAD (no guessing!) for remaining surahs.
+   */
+  suspend fun estimateRemainingDownloadSize(
+    reciter: QuranReciterMoshaf,
+    remainingSurahIds: List<Int>,
+    requestedTier: AudioQualityTier,
+    onProgress: (probedCount: Int, totalCount: Int, knownBytes: Long, unknownCount: Int) -> Unit,
+  ): com.example.model.FullDownloadEstimate = withContext(Dispatchers.IO) {
+    val total = remainingSurahIds.size
+    val freeBytes = getAvailableFreeSpaceBytes()
+    if (total == 0 || !isNetworkAvailable()) {
+      return@withContext com.example.model.FullDownloadEstimate(
+        reciterKey = reciter.key,
+        remainingSurahIds = remainingSurahIds,
+        knownTotalBytes = 0L,
+        unknownSizeCount = total,
+        probedCount = 0,
+        totalToProbe = total,
+        availableFreeBytes = freeBytes,
+        isComplete = total == 0,
+      )
+    }
+
+    val semaphore = kotlinx.coroutines.sync.Semaphore(6)
+    val probed = java.util.concurrent.atomic.AtomicInteger(0)
+    val knownBytes = java.util.concurrent.atomic.AtomicLong(0L)
+    val unknownCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+    coroutineScope {
+      remainingSurahIds.map { surahId ->
+        async {
+          semaphore.acquire()
+          try {
+            currentCoroutineContext().ensureActive()
+            val len = probeTrackContentLength(reciter, surahId, requestedTier)
+            if (len > 0L) {
+              knownBytes.addAndGet(len)
+            } else {
+              unknownCount.incrementAndGet()
+            }
+            val done = probed.incrementAndGet()
+            if (done % 3 == 0 || done == total) {
+              onProgress(done, total, knownBytes.get(), unknownCount.get())
+            }
+          } finally {
+            semaphore.release()
+          }
+        }
+      }.forEach { it.await() }
+    }
+
+    com.example.model.FullDownloadEstimate(
+      reciterKey = reciter.key,
+      remainingSurahIds = remainingSurahIds,
+      knownTotalBytes = knownBytes.get(),
+      unknownSizeCount = unknownCount.get(),
+      probedCount = total,
+      totalToProbe = total,
+      availableFreeBytes = getAvailableFreeSpaceBytes(),
+      isComplete = true,
+    )
+  }
+
+  private suspend fun probeTrackContentLength(
+    reciter: QuranReciterMoshaf,
+    surahId: Int,
+    requestedTier: AudioQualityTier,
+  ): Long {
+    return try {
+      val resolved = resolveTrackForPlayback(
+        reciter = reciter,
+        surahId = surahId,
+        requestedTier = requestedTier,
+        offlineModeEnabled = false,
+      ) ?: return -1L
+      if (resolved.isLocalFile) return 0L
+      val url = resolved.streamOrLocalPath
+      if (!QuranAudioJsonParser.isAllowedAudioUrl(url)) return -1L
+      var conn: HttpURLConnection? = null
+      try {
+        conn = openSafeHttpConnection(url, "HEAD", PROBE_TIMEOUT_MS) ?: return -1L
+        val code = conn.responseCode
+        if (code in 200..299) {
+          conn.contentLengthLong.takeIf { it > 0L } ?: -1L
+        } else {
+          -1L
+        }
+      } finally {
+        conn?.disconnect()
+      }
+    } catch (ce: CancellationException) {
+      throw ce
+    } catch (_: Exception) {
+      -1L
     }
   }
 
@@ -425,6 +586,8 @@ class QuranAudioRepository(private val context: Context) {
   }
 
   private fun cleanupStalePartFilesLocked() {
+    // Keep .part files alive if a resumable full-Quran queue is persisted on disk
+    if (persistedQueueFile.isFile && persistedQueueFile.length() > 10L) return
     val files = downloadsDir.listFiles() ?: return
     val cutoff = System.currentTimeMillis() - 3_600_000L
     for (file in files) {
@@ -438,6 +601,7 @@ class QuranAudioRepository(private val context: Context) {
     reciter: QuranReciterMoshaf,
     surahId: Int,
     requestedTier: AudioQualityTier,
+    offlineModeEnabled: Boolean = false,
   ): ResolvedAudioTrack? = withContext(Dispatchers.IO) {
     val downloads = loadDownloadedAudios().filter { it.reciterKey == reciter.key && it.surahId == surahId }
     val exactOffline = downloads.firstOrNull { it.qualityTier == requestedTier }
@@ -449,7 +613,7 @@ class QuranAudioRepository(private val context: Context) {
       ?.let { File(downloadsDir, it.fileName) }
       ?.takeIf { it.isFile && it.length() >= MIN_VALID_MP3_BYTES }
 
-    val online = isNetworkAvailable()
+    val online = !offlineModeEnabled && isNetworkAvailable()
 
     // Prefer exact offline match immediately
     if (exactOffline != null) {
@@ -462,7 +626,7 @@ class QuranAudioRepository(private val context: Context) {
       )
     }
 
-    // If offline and any saved quality exists for this reciter+surah, play it cleanly
+    // In offline mode (or no internet), play any saved quality for this reciter+surah with zero network calls
     if (!online && anyOfflineItem != null && anyOfflineFile != null) {
       return@withContext QuranAudioJsonParser.resolveAudioTrackForReciter(
         reciter = reciter,
@@ -792,12 +956,17 @@ class QuranAudioRepository(private val context: Context) {
     surahNameAr: String,
     requestedTier: AudioQualityTier,
     onProgress: (bytesDownloaded: Long, totalBytes: Long) -> Unit,
+    resumable: Boolean = false,
   ): Result<DownloadCompletedResult> = withContext(Dispatchers.IO) {
     if (!isNetworkAvailable()) {
       return@withContext Result.failure(IOException("لا يوجد اتصال بالإنترنت للتنزيل الآن."))
     }
-    val resolved = resolveTrackForPlayback(reciter, surahId, requestedTier)
-      ?: return@withContext Result.failure(IOException("تعذر الوصول إلى رابط التلاوة لهذه السورة عند القارئ المختار."))
+    val resolved = resolveTrackForPlayback(
+      reciter = reciter,
+      surahId = surahId,
+      requestedTier = requestedTier,
+      offlineModeEnabled = false,
+    ) ?: return@withContext Result.failure(IOException("تعذر الوصول إلى رابط التلاوة لهذه السورة عند القارئ المختار."))
 
     if (resolved.isLocalFile) {
       val existing = loadDownloadedAudios().firstOrNull {
@@ -823,15 +992,63 @@ class QuranAudioRepository(private val context: Context) {
     )
     val finalFile = File(downloadsDir, finalFileName)
     val partFile = File(downloadsDir, "$finalFileName.part")
-    if (partFile.exists()) partFile.delete()
+    val existingPartLen = if (resumable && partFile.isFile) partFile.length().coerceAtLeast(0L) else {
+      if (partFile.exists()) partFile.delete()
+      0L
+    }
 
     try {
-      val conn = openSafeHttpConnection(resolved.streamOrLocalPath, "GET", READ_TIMEOUT_MS)
-        ?: return@withContext Result.failure(IOException("تعذر فتح الاتصال الآمن بالخادم"))
+      val extraHeaders = if (existingPartLen > 0L) {
+        mapOf("Range" to "bytes=$existingPartLen-")
+      } else {
+        emptyMap()
+      }
+      val conn = openSafeHttpConnection(
+        initialUrl = resolved.streamOrLocalPath,
+        method = "GET",
+        readTimeoutMs = READ_TIMEOUT_MS,
+        extraHeaders = extraHeaders,
+      ) ?: return@withContext Result.failure(IOException("تعذر فتح الاتصال الآمن بالخادم"))
 
       try {
         val code = conn.responseCode
-        if (code !in 200..299) {
+        if (code == 416 && existingPartLen > 0L) {
+          // Server reports range already satisfied — verify existing part file
+          if (com.example.audio.QuranDownloadLogic.isCompleteDownloadSize(existingPartLen, -1L) &&
+            hasValidAudioHeader(partFile)
+          ) {
+            if (finalFile.exists()) finalFile.delete()
+            if (!partFile.renameTo(finalFile)) {
+              partFile.copyTo(finalFile, overwrite = true)
+              partFile.delete()
+            }
+            val itemId = "${reciter.key}_s${surahId}_${resolved.effectiveQualityTier.id}_${resolved.effectiveBitrateKbps}"
+            val record = DownloadedSurahAudio(
+              id = itemId,
+              reciterKey = reciter.key,
+              reciterName = reciter.reciterName,
+              riwayahName = reciter.riwayahName,
+              surahId = surahId,
+              surahNameAr = surahNameAr,
+              qualityTier = resolved.effectiveQualityTier,
+              bitrateKbps = resolved.effectiveBitrateKbps,
+              fileName = finalFileName,
+              fileSizeBytes = finalFile.length(),
+              downloadedAtMillis = System.currentTimeMillis(),
+            )
+            downloadsMutex.withLock {
+              val current = loadAndReconcileDownloadsLocked().filterNot { it.id == itemId }
+              val updated = listOf(record) + current
+              writeAtomicText(downloadsIndexFile, QuranAudioJsonParser.encodeDownloadedAudiosJson(updated))
+            }
+            return@withContext Result.success(DownloadCompletedResult(record, resolved.qualityFallbackAlert))
+          } else {
+            partFile.delete()
+            return@withContext Result.failure(IOException("الملف المؤقت غير صالح؛ يرجى إعادة المحاولة"))
+          }
+        }
+
+        if (code !in 200..299 && code != 206) {
           return@withContext Result.failure(IOException("استجابة غير متوقعة من الخادم ($code)"))
         }
         val contentType = conn.contentType.orEmpty().lowercase()
@@ -839,13 +1056,35 @@ class QuranAudioRepository(private val context: Context) {
           return@withContext Result.failure(IOException("الملف المطلوب غير متاح كملف صوتي لهذا القارئ"))
         }
 
-        val totalBytes = conn.contentLengthLong.takeIf { it > 0L } ?: -1L
-        var downloaded = 0L
-        var lastReportBytes = 0L
+        val isResumed206 = code == 206 && existingPartLen > 0L
+        val resumeOffset = if (isResumed206) existingPartLen else 0L
+        if (!isResumed206 && partFile.exists()) {
+          partFile.delete()
+        }
+
+        val responseContentLen = conn.contentLengthLong.takeIf { it > 0L } ?: -1L
+        val totalBytes = if (isResumed206 && responseContentLen > 0L) {
+          resumeOffset + responseContentLen
+        } else {
+          // Parse Content-Range total if provided (e.g. bytes 100-999/1000)
+          val rangeTotal = if (isResumed206) {
+            conn.getHeaderField("Content-Range")
+              ?.substringAfterLast('/')
+              ?.trim()
+              ?.toLongOrNull()
+              ?.takeIf { it > 0L }
+          } else {
+            null
+          }
+          rangeTotal ?: responseContentLen
+        }
+
+        var downloaded = resumeOffset
+        var lastReportBytes = downloaded
         var lastReportTime = 0L
 
         conn.inputStream.use { input ->
-          FileOutputStream(partFile).use { output ->
+          FileOutputStream(partFile, isResumed206).use { output ->
             val buf = ByteArray(16 * 1024)
             while (true) {
               currentCoroutineContext().ensureActive()
@@ -865,9 +1104,14 @@ class QuranAudioRepository(private val context: Context) {
         }
         onProgress(downloaded, totalBytes.takeIf { it > 0L } ?: downloaded)
 
-        if (downloaded < MIN_VALID_MP3_BYTES) {
+        if (!com.example.audio.QuranDownloadLogic.isCompleteDownloadSize(downloaded, totalBytes)) {
           partFile.delete()
           return@withContext Result.failure(IOException("حجم الملف المُنزَّل غير مكتمل؛ يرجى إعادة المحاولة"))
+        }
+
+        if (!hasValidAudioHeader(partFile)) {
+          partFile.delete()
+          return@withContext Result.failure(IOException("الملف المُنزَّل تالف أو ليس ملفًا صوتيًا صالحًا"))
         }
 
         if (finalFile.exists()) finalFile.delete()
@@ -902,10 +1146,21 @@ class QuranAudioRepository(private val context: Context) {
         conn.disconnect()
       }
     } catch (ce: CancellationException) {
-      partFile.delete()
+      if (!resumable) partFile.delete()
       throw ce
+    } catch (e: IOException) {
+      // Keep .part file on resumable queue downloads unless disk is full
+      val isFullDisk = e.message?.contains("ENOSPC", ignoreCase = true) == true ||
+        e.message?.contains("No space", ignoreCase = true) == true
+      if (!resumable || isFullDisk) partFile.delete()
+      val msg = if (isFullDisk) {
+        "مساحة التخزين غير كافية لإكمال التنزيل."
+      } else {
+        "انقطع التنزيل بسبب خطأ في الشبكة. يمكنك إعادة المحاولة."
+      }
+      Result.failure(IOException(msg))
     } catch (_: Exception) {
-      partFile.delete()
+      if (!resumable) partFile.delete()
       Result.failure(IOException("انقطع التنزيل بسبب خطأ في الشبكة. يمكنك إعادة المحاولة."))
     }
   }
@@ -937,6 +1192,19 @@ class QuranAudioRepository(private val context: Context) {
   fun resolveOfflineFilePath(item: DownloadedSurahAudio): String? {
     val file = File(downloadsDir, item.fileName)
     return file.absolutePath.takeIf { file.isFile && file.length() >= MIN_VALID_MP3_BYTES }
+  }
+
+  private fun hasValidAudioHeader(file: File): Boolean {
+    if (!file.isFile || file.length() < 8L) return false
+    return try {
+      val header = ByteArray(12)
+      val read = java.io.FileInputStream(file).use { it.read(header) }
+      if (read < 4) return false
+      val slice = if (read == header.size) header else header.copyOf(read)
+      com.example.audio.QuranDownloadLogic.isValidAudioHeaderBytes(slice)
+    } catch (_: Exception) {
+      false
+    }
   }
 
   private fun isUrlReachable(urlString: String): Boolean {

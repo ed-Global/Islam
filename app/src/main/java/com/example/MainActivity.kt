@@ -200,6 +200,21 @@ class MainActivity : ComponentActivity() {
       val downloadedAudios by viewModel.downloadedAudios.collectAsStateWithLifecycle()
       val isQuranListenOpen by viewModel.isQuranListenOpen.collectAsStateWithLifecycle()
       val downloadProgressMap by viewModel.downloadProgressMap.collectAsStateWithLifecycle()
+      val downloadQueueState by viewModel.downloadQueueState.collectAsStateWithLifecycle()
+      val fullDownloadEstimate by viewModel.fullDownloadEstimate.collectAsStateWithLifecycle()
+      val isEstimatingDownloadSize by viewModel.isEstimatingDownloadSize.collectAsStateWithLifecycle()
+
+      fullDownloadEstimate?.let { estimate ->
+        com.example.ui.components.FullQuranDownloadConfirmDialog(
+          reciterName = audioUiState.selectedReciter()?.reciterName.orEmpty(),
+          qualityLabelAr = audioUiState.selectedQualityTier.labelAr,
+          estimate = estimate,
+          isEstimating = isEstimatingDownloadSize,
+          defaultWifiOnly = audioUiState.fullDownloadWifiOnly,
+          onDismiss = viewModel::clearFullQuranDownloadEstimate,
+          onConfirmStart = { wifiOnly -> viewModel.confirmStartFullQuranDownload(wifiOnly) },
+        )
+      }
 
       val snackbarHostState = remember { SnackbarHostState() }
       val scope = rememberCoroutineScope()
@@ -824,6 +839,19 @@ class MainActivity : ComponentActivity() {
             onSaveSearchQuery = { q ->
               viewModel.saveListSearch(com.example.viewmodel.ListUiStateMemory.KEY_QURAN_LISTEN, q)
             },
+            downloadProgressMap = downloadProgressMap,
+            downloadQueueState = downloadQueueState,
+            onToggleOfflineMode = viewModel::setAudioOfflineModeEnabled,
+            onTapOfflineNotDownloaded = viewModel::showOfflineNotDownloadedMessage,
+            onStartFullQuranDownload = viewModel::prepareFullQuranDownloadEstimate,
+            onPauseFullQuranDownload = viewModel::pauseFullQuranDownload,
+            onResumeFullQuranDownload = viewModel::resumeFullQuranDownload,
+            onCancelFullQuranDownload = viewModel::cancelFullQuranDownload,
+            onRetryFailedFullQuranDownloads = viewModel::retryFailedFullQuranDownloads,
+            onDismissFullQuranDownloadSummary = viewModel::dismissFullQuranDownloadSummary,
+            onDownloadSingleSurah = viewModel::downloadSurahAudio,
+            onCancelSingleSurah = viewModel::cancelSurahAudioDownload,
+            onDeleteSingleSurah = viewModel::deleteDownloadedSurahForReciter,
           )
         } else if (currentTab == AppTab.HOME && homeSubScreen == HomeSubScreen.PRAYER_TIMES) {
           PrayerTimesScreen(
@@ -980,6 +1008,17 @@ class MainActivity : ComponentActivity() {
                   onOpenSurahFromList = { surahId ->
                     viewModel.openSurah(surahId, null, fromSurahList = true)
                   },
+                  downloadProgressMap = downloadProgressMap,
+                  downloadQueueState = downloadQueueState,
+                  onStartFullQuranDownload = viewModel::prepareFullQuranDownloadEstimate,
+                  onPauseFullQuranDownload = viewModel::pauseFullQuranDownload,
+                  onResumeFullQuranDownload = viewModel::resumeFullQuranDownload,
+                  onCancelFullQuranDownload = viewModel::cancelFullQuranDownload,
+                  onRetryFailedFullQuranDownloads = viewModel::retryFailedFullQuranDownloads,
+                  onDismissFullQuranDownloadSummary = viewModel::dismissFullQuranDownloadSummary,
+                  onDownloadSingleSurah = viewModel::downloadSurahAudio,
+                  onCancelSingleSurah = viewModel::cancelSurahAudioDownload,
+                  onDeleteSingleSurah = viewModel::deleteDownloadedSurahForReciter,
                   modifier = modifier,
                 )
               }
@@ -1041,6 +1080,11 @@ class MainActivity : ComponentActivity() {
                   onSaveScroll = { idx, off ->
                     viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_SETTINGS_MAIN, idx, off)
                   },
+                  offlineModeEnabled = audioUiState.offlineModeEnabled,
+                  downloadedAudiosCount = downloadedAudios.size,
+                  downloadedAudiosBytes = com.example.audio.QuranDownloadLogic.computeTotalDownloadedBytes(downloadedAudios),
+                  onToggleOfflineMode = viewModel::setAudioOfflineModeEnabled,
+                  onClearAllDownloadedAudio = viewModel::clearAllDownloadedSurahAudio,
                   modifier = modifier,
                 )
 

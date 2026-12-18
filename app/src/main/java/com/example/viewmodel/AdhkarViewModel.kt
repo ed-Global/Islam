@@ -297,6 +297,12 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   val downloadedAudios: StateFlow<List<DownloadedSurahAudio>> = audioController.downloadedAudios
   val downloadProgressMap: StateFlow<Map<String, SurahDownloadProgress>> =
     audioController.downloadProgressMap
+  val downloadQueueState: StateFlow<com.example.model.FullDownloadQueueState> =
+    audioController.downloadQueueState
+  val fullDownloadEstimate: StateFlow<com.example.model.FullDownloadEstimate?> =
+    audioController.fullDownloadEstimate
+  val isEstimatingDownloadSize: StateFlow<Boolean> =
+    audioController.isEstimatingDownloadSize
 
   private val _categories = MutableStateFlow<List<AdhkarCategory>>(emptyList())
   val categories: StateFlow<List<AdhkarCategory>> = _categories.asStateFlow()
@@ -1037,7 +1043,38 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   fun deleteDownloadedSurahAudio(downloadId: String) =
     audioController.deleteDownloadedAudio(downloadId)
 
+  fun deleteDownloadedSurahForReciter(reciterKey: String, surahId: Int) =
+    audioController.deleteDownloadedSurahForReciter(reciterKey, surahId)
+
   fun clearAllDownloadedSurahAudio() = audioController.clearAllDownloadedAudio()
+
+  fun setAudioOfflineModeEnabled(enabled: Boolean) =
+    audioController.setOfflineModeEnabled(enabled)
+
+  fun setFullDownloadWifiOnly(wifiOnly: Boolean) =
+    audioController.setFullDownloadWifiOnly(wifiOnly)
+
+  fun showOfflineNotDownloadedMessage() =
+    audioController.showOfflineNotDownloadedMessage()
+
+  fun prepareFullQuranDownloadEstimate() =
+    audioController.prepareFullQuranDownloadEstimate()
+
+  fun clearFullQuranDownloadEstimate() =
+    audioController.clearFullQuranDownloadEstimate()
+
+  fun confirmStartFullQuranDownload(wifiOnly: Boolean) =
+    audioController.confirmStartFullQuranDownload(wifiOnly)
+
+  fun pauseFullQuranDownload() = audioController.pauseFullQuranDownload()
+
+  fun resumeFullQuranDownload() = audioController.resumeFullQuranDownload()
+
+  fun cancelFullQuranDownload() = audioController.cancelFullQuranDownload()
+
+  fun retryFailedFullQuranDownloads() = audioController.retryFailedFullQuranDownloads()
+
+  fun dismissFullQuranDownloadSummary() = audioController.dismissFullQuranDownloadSummary()
 
   fun clearAudioErrorAndNotice() = audioController.clearErrorAndNotice()
 

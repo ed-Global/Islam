@@ -33,6 +33,10 @@ class ReleaseNotesTest {
 
   @Test
   fun whatsNewReleasesContainVersion240AndTriggerOncePerVersion() {
+    val release270 = WhatsNewReleases.forVersion("2.7.0")
+    assertEquals("2.7.0", release270.versionName)
+    assertTrue(release270.features.size >= 3)
+
     val release260 = WhatsNewReleases.forVersion("2.6.0")
     assertEquals("2.6.0", release260.versionName)
     assertTrue(release260.features.size >= 3)

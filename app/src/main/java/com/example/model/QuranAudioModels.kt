@@ -197,6 +197,64 @@ data class MemorizationRuntimeState(
   val activeConfig: MemorizationConfig = MemorizationConfig(),
 )
 
+enum class FullDownloadStatus {
+  IDLE,
+  ESTIMATING,
+  RUNNING,
+  PAUSED,
+  COMPLETED,
+  COMPLETED_WITH_ERRORS,
+  CANCELLED,
+}
+
+@Immutable
+data class FullDownloadEstimate(
+  val reciterKey: String,
+  val remainingSurahIds: List<Int>,
+  val knownTotalBytes: Long,
+  val unknownSizeCount: Int,
+  val probedCount: Int,
+  val totalToProbe: Int,
+  val availableFreeBytes: Long,
+  val isComplete: Boolean,
+)
+
+@Immutable
+data class FullDownloadQueueState(
+  val status: FullDownloadStatus = FullDownloadStatus.IDLE,
+  val reciterKey: String = "",
+  val reciterName: String = "",
+  val qualityTier: AudioQualityTier = AudioQualityTier.HIGH,
+  val totalSurahs: Int = 114,
+  val targetSurahIds: List<Int> = emptyList(),
+  val skippedSurahsCount: Int = 0,
+  val completedSurahIds: Set<Int> = emptySet(),
+  val failedSurahIds: Set<Int> = emptySet(),
+  val currentSurahProgressMap: Map<Int, SurahDownloadProgress> = emptyMap(),
+  val downloadedBytes: Long = 0L,
+  val estimatedTotalBytes: Long = 0L,
+  val availableFreeBytes: Long = 0L,
+  val wifiOnly: Boolean = true,
+  val messageAr: String? = null,
+  val updatedAtMillis: Long = 0L,
+) {
+  val completedCount: Int
+    get() = (skippedSurahsCount + completedSurahIds.size).coerceAtMost(totalSurahs)
+
+  val overallProgressFraction: Float
+    get() {
+      if (totalSurahs <= 0) return 0f
+      val inFlightFraction = currentSurahProgressMap.values
+        .filter { it.isActive && it.progressFraction in 0f..1f }
+        .sumOf { it.progressFraction.toDouble() }
+        .toFloat()
+      return ((completedCount + inFlightFraction) / totalSurahs.toFloat()).coerceIn(0f, 1f)
+    }
+
+  val isActiveOrPaused: Boolean
+    get() = status == FullDownloadStatus.RUNNING || status == FullDownloadStatus.PAUSED
+}
+
 @Immutable
 data class AudioPlayerUiState(
   val isCatalogLoading: Boolean = false,
@@ -243,6 +301,9 @@ data class AudioPlayerUiState(
   val sleepTimerRemainingSec: Int = 0,
   // Phase د: background media service status
   val isServiceActive: Boolean = false,
+  // Phase 2 (v2.7.0): offline mode & full Quran download preferences
+  val offlineModeEnabled: Boolean = false,
+  val fullDownloadWifiOnly: Boolean = true,
 ) {
   fun selectedReciter(): QuranReciterMoshaf? =
     reciters.firstOrNull { it.key == selectedReciterKey } ?: reciters.firstOrNull()
