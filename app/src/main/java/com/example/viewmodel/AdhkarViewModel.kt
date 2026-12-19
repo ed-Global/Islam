@@ -1,6 +1,8 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
@@ -8,9 +10,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.audio.QuranAudioPlayerController
 import com.example.data.AdhkarRepository
+import com.example.data.AmbientBackgroundRepository
 import com.example.data.MushafRepository
 import com.example.model.AdhkarCategory
 import com.example.model.AfterPrayerCycleProgress
+import com.example.model.AmbientBackgroundState
 import com.example.model.AppSettings
 import com.example.model.AppTab
 import com.example.model.AppThemeId
@@ -284,8 +288,19 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   private val repository = AdhkarRepository(application)
   private val mushafRepository = MushafRepository(application)
+  private val ambientBackgroundRepository = AmbientBackgroundRepository(application)
   private val feedback = FeedbackHelper(application)
   val currentInstallTimeMillis: Long = repository.getPackageFirstInstallTimeMillis()
+
+  private val _ambientBackgroundState = MutableStateFlow(AmbientBackgroundState())
+  val ambientBackgroundState: StateFlow<AmbientBackgroundState> =
+    _ambientBackgroundState.asStateFlow()
+
+  private val _isAmbientModeOpen = MutableStateFlow(false)
+  val isAmbientModeOpen: StateFlow<Boolean> = _isAmbientModeOpen.asStateFlow()
+
+  private val _activeAmbientAyahText = MutableStateFlow<String?>(null)
+  val activeAmbientAyahText: StateFlow<String?> = _activeAmbientAyahText.asStateFlow()
 
   private val _surahSummaries = MutableStateFlow<List<SurahSummary>>(emptyList())
   val surahSummaries: StateFlow<List<SurahSummary>> = _surahSummaries.asStateFlow()
@@ -467,6 +482,35 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private var awaitingExactAlarmPermissionGrant = false
 
   init {
+    viewModelScope.launch {
+      ambientBackgroundRepository.prefsFlow.collect { prefs ->
+        _ambientBackgroundState.value = _ambientBackgroundState.value.copy(
+          activeId = prefs.activeId,
+          customBackgrounds = prefs.customBackgrounds,
+        )
+      }
+    }
+
+    viewModelScope.launch {
+      var lastLookupKey: Pair<Int, Int>? = null
+      audioUiState.collect { state ->
+        val surahId = state.activeSurahId
+        val ayahId = state.activeAyahId
+        val key = if (surahId != null && ayahId != null && ayahId > 0) {
+          surahId to ayahId
+        } else {
+          null
+        }
+        if (key == lastLookupKey) return@collect
+        lastLookupKey = key
+        if (key == null) {
+          _activeAmbientAyahText.value = null
+        } else {
+          _activeAmbientAyahText.value = mushafRepository.getSurahAyahText(key.first, key.second)
+        }
+      }
+    }
+
     viewModelScope.launch {
       val loadedCategories = repository.loadCategoriesAsync()
       _categories.value = loadedCategories
@@ -2055,5 +2099,47 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       }
       onResult(res)
     }
+  }
+
+  fun openAmbientMode() {
+    _isAmbientModeOpen.value = true
+  }
+
+  fun closeAmbientMode() {
+    _isAmbientModeOpen.value = false
+  }
+
+  fun selectAmbientBackground(id: String) {
+    viewModelScope.launch {
+      ambientBackgroundRepository.selectBackground(id)
+    }
+  }
+
+  fun addCustomAmbientBackground(uri: Uri) {
+    viewModelScope.launch {
+      _ambientBackgroundState.value = _ambientBackgroundState.value.copy(
+        isSavingImage = true,
+        errorMessage = null,
+      )
+      val result = ambientBackgroundRepository.addCustomImageFromUri(uri)
+      _ambientBackgroundState.value = _ambientBackgroundState.value.copy(
+        isSavingImage = false,
+        errorMessage = result.exceptionOrNull()?.message,
+      )
+    }
+  }
+
+  fun deleteCustomAmbientBackground(id: String) {
+    viewModelScope.launch {
+      ambientBackgroundRepository.deleteCustomImage(id)
+    }
+  }
+
+  fun clearAmbientBackgroundError() {
+    _ambientBackgroundState.value = _ambientBackgroundState.value.copy(errorMessage = null)
+  }
+
+  suspend fun loadCustomAmbientBitmap(fileName: String): Bitmap? {
+    return ambientBackgroundRepository.loadCustomBitmap(fileName)
   }
 }

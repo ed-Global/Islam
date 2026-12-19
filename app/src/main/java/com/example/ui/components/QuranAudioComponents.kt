@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -116,6 +117,7 @@ fun QuranAudioDockBar(
   onDownloadSurah: () -> Unit,
   onOpenControlsSheet: () -> Unit,
   onOpenReciterPicker: () -> Unit,
+  onOpenAmbientMode: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val extended = LocalAzkarColors.current
@@ -362,6 +364,21 @@ fun QuranAudioDockBar(
                 )
               }
             }
+          }
+        }
+
+        if (audioState.activeSurahId == surahId) {
+          IconButton(
+            onClick = onOpenAmbientMode,
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("audio_dock_fullscreen_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Fullscreen,
+              contentDescription = "وضع ملء الشاشة الهادئ",
+              tint = gold,
+            )
           }
         }
 

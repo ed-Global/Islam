@@ -198,6 +198,7 @@ fun SurahReaderScreen(
   onStartSleepTimerUntilSurahEnd: () -> Unit = {},
   onAddSleepTimerFiveMin: () -> Unit = {},
   onCancelSleepTimer: () -> Unit = {},
+  onOpenAmbientMode: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var showJumpPageDialog by rememberSaveable { mutableStateOf(false) }
@@ -734,6 +735,7 @@ fun SurahReaderScreen(
             },
             onOpenControlsSheet = { showAudioControlsSheet = true },
             onOpenReciterPicker = { showReciterPickerSheet = true },
+            onOpenAmbientMode = onOpenAmbientMode,
           )
 
           SurahReaderFooterBar(

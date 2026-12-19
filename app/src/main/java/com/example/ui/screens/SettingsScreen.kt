@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -158,6 +159,12 @@ fun SettingsScreen(
   downloadedAudiosBytes: Long = 0L,
   onToggleOfflineMode: (Boolean) -> Unit = {},
   onClearAllDownloadedAudio: () -> Unit = {},
+  ambientBackgroundState: com.example.model.AmbientBackgroundState = com.example.model.AmbientBackgroundState(),
+  onSelectAmbientBackground: (String) -> Unit = {},
+  onAddCustomAmbientBackground: (Uri) -> Unit = {},
+  onDeleteCustomAmbientBackground: (String) -> Unit = {},
+  onClearAmbientBackgroundError: () -> Unit = {},
+  onLoadCustomAmbientBitmap: suspend (String) -> android.graphics.Bitmap? = { null },
   modifier: Modifier = Modifier,
 ) {
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -1285,6 +1292,24 @@ fun SettingsScreen(
         }
       }
 
+      val ambientBackgroundSection: @Composable (Modifier) -> Unit = { sectionModifier ->
+        SettingsSectionCard(
+          title = "خلفية الاستماع الهادئ",
+          icon = Icons.Rounded.Wallpaper,
+          modifier = sectionModifier.testTag("settings_ambient_background_section"),
+        ) {
+          com.example.ui.components.AmbientBackgroundPickerContent(
+            state = ambientBackgroundState,
+            onSelectBackground = onSelectAmbientBackground,
+            onAddCustomImage = onAddCustomAmbientBackground,
+            onDeleteCustomImage = onDeleteCustomAmbientBackground,
+            onClearError = onClearAmbientBackgroundError,
+            loadCustomBitmap = onLoadCustomAmbientBitmap,
+            isDarkSheetSurface = false,
+          )
+        }
+      }
+
       val aboutSection: @Composable (Modifier) -> Unit = { sectionModifier ->
         SettingsSectionCard(
           title = "حول التطبيق",
@@ -1577,6 +1602,7 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
               ) {
                 downloadedAudioSection(Modifier.fillMaxWidth())
+                ambientBackgroundSection(Modifier.fillMaxWidth())
                 aboutSection(Modifier.fillMaxWidth())
               }
               dataSection(Modifier.weight(1f))
@@ -1600,6 +1626,9 @@ fun SettingsScreen(
           }
           item(key = "settings_downloaded_audio", contentType = "settings_downloaded_audio") {
             downloadedAudioSection(Modifier.padding(horizontal = 16.dp))
+          }
+          item(key = "settings_ambient_background", contentType = "settings_ambient_background") {
+            ambientBackgroundSection(Modifier.padding(horizontal = 16.dp))
           }
           item(key = "settings_data", contentType = "settings_data") {
             dataSection(Modifier.padding(horizontal = 16.dp))

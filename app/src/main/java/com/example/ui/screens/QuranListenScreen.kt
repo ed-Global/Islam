@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Forward10
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
@@ -153,6 +154,7 @@ fun QuranListenScreen(
   onDownloadSingleSurah: (surahId: Int, surahNameAr: String) -> Unit = { _, _ -> },
   onCancelSingleSurah: (reciterKey: String, surahId: Int) -> Unit = { _, _ -> },
   onDeleteSingleSurah: (reciterKey: String, surahId: Int) -> Unit = { _, _ -> },
+  onOpenAmbientMode: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var searchQuery by rememberSaveable { mutableStateOf(initialSearchQuery) }
@@ -848,6 +850,20 @@ fun QuranListenScreen(
               imageVector = icon,
               contentDescription = audioState.repeatMode.labelAr,
               tint = tint,
+            )
+          }
+
+          // Full-Screen Ambient Mode toggle button
+          IconButton(
+            onClick = onOpenAmbientMode,
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("listen_fullscreen_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Fullscreen,
+              contentDescription = "وضع ملء الشاشة الهادئ",
+              tint = MaterialTheme.colorScheme.onSurface,
             )
           }
         }

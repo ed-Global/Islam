@@ -206,6 +206,9 @@ class MainActivity : ComponentActivity() {
       val showFullDownloadReciterPicker by viewModel.showFullDownloadReciterPicker.collectAsStateWithLifecycle()
       val selectedFullDownloadReciter by viewModel.selectedFullDownloadReciter.collectAsStateWithLifecycle()
       val selectedFullDownloadQuality by viewModel.selectedFullDownloadQuality.collectAsStateWithLifecycle()
+      val ambientBackgroundState by viewModel.ambientBackgroundState.collectAsStateWithLifecycle()
+      val isAmbientModeOpen by viewModel.isAmbientModeOpen.collectAsStateWithLifecycle()
+      val activeAmbientAyahText by viewModel.activeAmbientAyahText.collectAsStateWithLifecycle()
 
       val snackbarHostState = remember { SnackbarHostState() }
       val scope = rememberCoroutineScope()
@@ -823,6 +826,7 @@ class MainActivity : ComponentActivity() {
             onStartSleepTimerUntilSurahEnd = viewModel::startSleepTimerUntilSurahEnd,
             onAddSleepTimerFiveMin = { viewModel.addSleepTimerMinutes(5) },
             onCancelSleepTimer = viewModel::cancelSleepTimer,
+            onOpenAmbientMode = viewModel::openAmbientMode,
           )
         } else if (isQuranListenOpen) {
           QuranListenScreen(
@@ -872,6 +876,7 @@ class MainActivity : ComponentActivity() {
             onDownloadSingleSurah = viewModel::downloadSurahAudio,
             onCancelSingleSurah = viewModel::cancelSurahAudioDownload,
             onDeleteSingleSurah = viewModel::deleteDownloadedSurahForReciter,
+            onOpenAmbientMode = viewModel::openAmbientMode,
           )
         } else if (currentTab == AppTab.HOME && homeSubScreen == HomeSubScreen.PRAYER_TIMES) {
           PrayerTimesScreen(
@@ -1039,6 +1044,7 @@ class MainActivity : ComponentActivity() {
                   onDownloadSingleSurah = viewModel::downloadSurahAudio,
                   onCancelSingleSurah = viewModel::cancelSurahAudioDownload,
                   onDeleteSingleSurah = viewModel::deleteDownloadedSurahForReciter,
+                  onOpenAmbientMode = viewModel::openAmbientMode,
                   modifier = modifier,
                 )
               }
@@ -1105,6 +1111,12 @@ class MainActivity : ComponentActivity() {
                   downloadedAudiosBytes = com.example.audio.QuranDownloadLogic.computeTotalDownloadedBytes(downloadedAudios),
                   onToggleOfflineMode = viewModel::setAudioOfflineModeEnabled,
                   onClearAllDownloadedAudio = viewModel::clearAllDownloadedSurahAudio,
+                  ambientBackgroundState = ambientBackgroundState,
+                  onSelectAmbientBackground = viewModel::selectAmbientBackground,
+                  onAddCustomAmbientBackground = viewModel::addCustomAmbientBackground,
+                  onDeleteCustomAmbientBackground = viewModel::deleteCustomAmbientBackground,
+                  onClearAmbientBackgroundError = viewModel::clearAmbientBackgroundError,
+                  onLoadCustomAmbientBitmap = viewModel::loadCustomAmbientBitmap,
                   modifier = modifier,
                 )
 
@@ -1150,6 +1162,35 @@ class MainActivity : ComponentActivity() {
               }
             }
           }
+        }
+
+        if (isAmbientModeOpen) {
+          com.example.ui.screens.QuranAmbientModeScreen(
+            audioState = audioUiState,
+            activeAyahText = activeAmbientAyahText,
+            backgroundState = ambientBackgroundState,
+            onPlayPauseToggle = {
+              when {
+                audioUiState.activeSurahId == null -> {
+                  val first = surahSummaries.firstOrNull()
+                  if (first != null) {
+                    viewModel.playSurahAudioFromPosition(first.id, first.nameAr, 0L)
+                  }
+                }
+                audioUiState.isPlaying -> viewModel.pauseAudioPlayback()
+                else -> viewModel.resumeAudioPlayback()
+              }
+            },
+            onPlayPrevSurah = viewModel::playPreviousSurahAudio,
+            onPlayNextSurah = viewModel::playNextSurahAudio,
+            onSeekTo = viewModel::seekAudioPlayback,
+            onSelectBackground = viewModel::selectAmbientBackground,
+            onAddCustomBackground = viewModel::addCustomAmbientBackground,
+            onDeleteCustomBackground = viewModel::deleteCustomAmbientBackground,
+            onClearBackgroundError = viewModel::clearAmbientBackgroundError,
+            loadCustomBitmap = viewModel::loadCustomAmbientBitmap,
+            onExit = viewModel::closeAmbientMode,
+          )
         }
       }
     }

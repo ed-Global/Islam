@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -145,6 +146,7 @@ fun MushafScreen(
   onDownloadSingleSurah: (surahId: Int, surahNameAr: String) -> Unit = { _, _ -> },
   onCancelSingleSurah: (reciterKey: String, surahId: Int) -> Unit = { _, _ -> },
   onDeleteSingleSurah: (reciterKey: String, surahId: Int) -> Unit = { _, _ -> },
+  onOpenAmbientMode: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -504,6 +506,18 @@ fun MushafScreen(
                   color = LocalAzkarColors.current.mutedText,
                   maxLines = 1,
                   overflow = TextOverflow.Ellipsis,
+                )
+              }
+              IconButton(
+                onClick = onOpenAmbientMode,
+                modifier = Modifier
+                  .size(48.dp)
+                  .testTag("mushaf_audio_fullscreen_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Fullscreen,
+                  contentDescription = "وضع ملء الشاشة الهادئ",
+                  tint = LocalAzkarColors.current.gold,
                 )
               }
               IconButton(
