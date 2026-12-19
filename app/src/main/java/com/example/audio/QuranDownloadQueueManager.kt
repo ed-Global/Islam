@@ -1,5 +1,6 @@
 package com.example.audio
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
@@ -57,6 +58,8 @@ object QuranDownloadQueueManager {
   @Volatile
   private var activeAppContext: Context? = null
 
+  // Safe: QuranAudioRepository internally stores applicationContext only.
+  @SuppressLint("StaticFieldLeak")
   @Volatile
   private var activeRepository: QuranAudioRepository? = null
 

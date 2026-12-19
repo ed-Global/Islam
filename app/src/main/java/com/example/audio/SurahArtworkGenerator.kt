@@ -13,6 +13,7 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.util.LruCache
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.createBitmap
 import com.example.R
 import com.example.model.toArabicIndicDigits
 import kotlin.math.cos
@@ -85,7 +86,7 @@ object SurahArtworkGenerator {
     accentColorArgb: Int,
   ): Bitmap {
     val size = ARTWORK_SIZE_PX
-    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val bitmap = createBitmap(size, size)
     val canvas = Canvas(bitmap)
 
     // 1. Gradient background

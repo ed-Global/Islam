@@ -3,6 +3,9 @@ package com.example.data
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.StatFs
+import android.os.storage.StorageManager
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -71,7 +74,9 @@ data class DownloadCompletedResult(
   val qualityFallbackAlert: String? = null,
 )
 
-class QuranAudioRepository(private val context: Context) {
+class QuranAudioRepository(appContext: Context) {
+
+  private val context: Context = appContext.applicationContext ?: appContext
 
   companion object {
     private const val QURAN_COM_CHAPTER_RECITERS_URL =
@@ -251,11 +256,18 @@ class QuranAudioRepository(private val context: Context) {
   fun getAvailableFreeSpaceBytes(): Long {
     return try {
       ensureDirectories()
-      val stat = android.os.StatFs(downloadsDir.absolutePath)
-      stat.availableBytes.coerceAtLeast(0L)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val sm = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+        if (sm != null) {
+          val uuid = sm.getUuidForPath(downloadsDir)
+          val allocatable = sm.getAllocatableBytes(uuid)
+          if (allocatable >= 0L) return allocatable
+        }
+      }
+      StatFs(downloadsDir.absolutePath).availableBytes.coerceAtLeast(0L)
     } catch (_: Exception) {
       try {
-        downloadsDir.usableSpace.coerceAtLeast(0L)
+        StatFs(downloadsDir.absolutePath).availableBytes.coerceAtLeast(0L)
       } catch (_: Exception) {
         0L
       }
