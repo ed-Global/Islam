@@ -125,6 +125,7 @@ class QuranAudioRepository(private val context: Context) {
   private val catalogTimestampFile = File(rootDir, "catalog_updated_at.txt")
   private val catalogSchemaFile = File(rootDir, "catalog_schema_version.txt")
   private val downloadsIndexFile = File(rootDir, "downloads_index.json")
+  private val downloadsIndexBackupFile = File(rootDir, "downloads_index.json.bak")
   private val persistedQueueFile = File(rootDir, "full_download_queue.json")
 
   private val catalogMutex = Mutex()
@@ -583,6 +584,41 @@ class QuranAudioRepository(private val context: Context) {
       writeAtomicText(downloadsIndexFile, QuranAudioJsonParser.encodeDownloadedAudiosJson(valid))
     }
     return valid.sortedByDescending { it.downloadedAtMillis }
+  }
+
+  /**
+   * Safely migrates any legacy index entries with a blank reciterKey without moving or deleting
+   * any audio files on disk. Creates a one-time backup (`downloads_index.json.bak`) before updating.
+   */
+  suspend fun migrateLegacyDownloadsIfNeeded(
+    defaultReciterKey: String,
+    defaultReciterName: String,
+  ): List<DownloadedSurahAudio> = withContext(Dispatchers.IO) {
+    downloadsMutex.withLock {
+      ensureDirectories()
+      if (!downloadsIndexFile.isFile) return@withLock emptyList()
+      val rawJson = readTextSafe(downloadsIndexFile)
+      val decoded = QuranAudioJsonParser.decodeDownloadedAudiosJson(rawJson)
+      val valid = decoded.filter { item ->
+        val f = File(downloadsDir, item.fileName)
+        f.isFile && f.length() >= MIN_VALID_MP3_BYTES
+      }
+      val migration = com.example.audio.QuranDownloadLogic.migrateLegacyBlankReciterKeys(
+        records = valid,
+        fallbackReciterKey = defaultReciterKey,
+        fallbackReciterName = defaultReciterName,
+      )
+      if (migration.migratedCount > 0) {
+        if (!downloadsIndexBackupFile.exists()) {
+          writeAtomicText(downloadsIndexBackupFile, rawJson)
+        }
+        writeAtomicText(
+          downloadsIndexFile,
+          QuranAudioJsonParser.encodeDownloadedAudiosJson(migration.records),
+        )
+      }
+      migration.records.sortedByDescending { it.downloadedAtMillis }
+    }
   }
 
   private fun cleanupStalePartFilesLocked() {
@@ -1187,6 +1223,21 @@ class QuranAudioRepository(private val context: Context) {
           if (f.exists()) f.delete()
         }
         val updated = current.filterNot { it.id == downloadId }
+        writeAtomicText(downloadsIndexFile, QuranAudioJsonParser.encodeDownloadedAudiosJson(updated))
+        updated
+      }
+    }
+
+  suspend fun deleteAllDownloadsForReciter(reciterKey: String): List<DownloadedSurahAudio> =
+    withContext(Dispatchers.IO) {
+      downloadsMutex.withLock {
+        val current = loadAndReconcileDownloadsLocked()
+        val toDelete = current.filter { it.reciterKey == reciterKey }
+        for (item in toDelete) {
+          val f = File(downloadsDir, item.fileName)
+          if (f.exists()) f.delete()
+        }
+        val updated = current.filterNot { it.reciterKey == reciterKey }
         writeAtomicText(downloadsIndexFile, QuranAudioJsonParser.encodeDownloadedAudiosJson(updated))
         updated
       }

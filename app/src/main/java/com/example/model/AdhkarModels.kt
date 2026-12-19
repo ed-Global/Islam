@@ -31,7 +31,8 @@ enum class AppThemeId(
   GOLD("gold", "ذهبي", 0xFFB45309, 0xFF78350F, 0xFFFBBF24),
   ROSE("rose", "وردي", 0xFFBE185D, 0xFF831843, 0xFFFB7185),
   BROWN("brown", "بني", 0xFF6D4C41, 0xFF4E342E, 0xFFD7CCC8),
-  AMOLED_DARK("amoled", "داكن ليلي", 0xFF10B981, 0xFF059669, 0xFFD4AF37, isAlwaysDark = true);
+  AMOLED_DARK("amoled", "داكن ليلي", 0xFF10B981, 0xFF059669, 0xFFD4AF37, isAlwaysDark = true),
+  ELEGANT_DARK("elegant_dark", "داكن أنيق", 0xFF7FB69E, 0xFF1E2128, 0xFF7FB69E, isAlwaysDark = true);
 
   companion object {
     fun fromId(id: String): AppThemeId = entries.firstOrNull { it.id == id } ?: ISLAMIC_GREEN

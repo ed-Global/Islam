@@ -273,6 +273,14 @@ class QuranAudioPlayerController(
     scope.launch(Dispatchers.IO) {
       val initialDownloads = repository.loadDownloadedAudios()
       _downloadedAudios.value = initialDownloads
+      if (initialDownloads.any { it.reciterKey.isBlank() }) {
+        val fallbackKey = _uiState.value.selectedReciterKey
+        val fallbackName = _uiState.value.selectedReciter()?.reciterName.orEmpty()
+        _downloadedAudios.value = repository.migrateLegacyDownloadsIfNeeded(
+          defaultReciterKey = fallbackKey,
+          defaultReciterName = fallbackName,
+        )
+      }
     }
 
     scope.launch {
@@ -496,15 +504,23 @@ class QuranAudioPlayerController(
     val state = _uiState.value
     val reciter = state.selectedReciter()
     if (reciter == null) {
-      val offlineAny = _downloadedAudios.value.firstOrNull { it.surahId == surahId }
-      if (offlineAny != null) {
-        playDownloadedItem(offlineAny)
+      val offlineForSelected = QuranDownloadLogic.findOfflineDownloadForReciterAndSurah(
+        downloads = _downloadedAudios.value,
+        reciterKey = state.selectedReciterKey,
+        surahId = surahId,
+      )
+      if (offlineForSelected != null) {
+        playDownloadedItem(offlineForSelected)
       } else {
         loadRecitersCatalog(forceRefresh = true)
         lastRetryRequest = RetryablePlayRequest.FullSurah(surahId, surahNameAr, 0L)
         _uiState.value = state.copy(
-          errorMessage = "يرجى انتظار تحميل قائمة القراء أو التحقق من الاتصال بالإنترنت.",
-          canRetryLastPlayback = true,
+          errorMessage = if (state.offlineModeEnabled) {
+            OFFLINE_NOT_DOWNLOADED_MSG
+          } else {
+            "يرجى انتظار تحميل قائمة القراء أو التحقق من الاتصال بالإنترنت."
+          },
+          canRetryLastPlayback = !state.offlineModeEnabled,
         )
       }
       return
@@ -536,15 +552,23 @@ class QuranAudioPlayerController(
     val state = _uiState.value
     val reciter = state.selectedReciter()
     if (reciter == null) {
-      val offlineAny = _downloadedAudios.value.firstOrNull { it.surahId == surahId }
-      if (offlineAny != null) {
-        playDownloadedItem(offlineAny, startPositionMs = startPositionMs)
+      val offlineForSelected = QuranDownloadLogic.findOfflineDownloadForReciterAndSurah(
+        downloads = _downloadedAudios.value,
+        reciterKey = state.selectedReciterKey,
+        surahId = surahId,
+      )
+      if (offlineForSelected != null) {
+        playDownloadedItem(offlineForSelected, startPositionMs = startPositionMs)
       } else {
         loadRecitersCatalog(forceRefresh = true)
         lastRetryRequest = RetryablePlayRequest.FullSurah(surahId, surahNameAr, startPositionMs)
         _uiState.value = state.copy(
-          errorMessage = "يرجى انتظار تحميل قائمة القراء أو التحقق من الاتصال بالإنترنت.",
-          canRetryLastPlayback = true,
+          errorMessage = if (state.offlineModeEnabled) {
+            OFFLINE_NOT_DOWNLOADED_MSG
+          } else {
+            "يرجى انتظار تحميل قائمة القراء أو التحقق من الاتصال بالإنترنت."
+          },
+          canRetryLastPlayback = !state.offlineModeEnabled,
         )
       }
       return
@@ -1389,12 +1413,26 @@ class QuranAudioPlayerController(
       return
     }
     val completedSurahId = state.activeSurahId ?: return
-    val nextSurahId = QuranAudioLogic.resolveNextSurahOnCompletion(
-      currentSurahId = completedSurahId,
-      autoAdvanceEnabled = state.autoAdvanceEnabled,
-      repeatMode = state.repeatMode,
-      sleepTimerUntilSurahEnd = false,
-    )
+    val nextSurahId = if (state.offlineModeEnabled) {
+      val reciterKey = state.selectedReciter()?.key ?: state.selectedReciterKey
+      val downloadedIdsForReciter = QuranDownloadLogic.downloadedSurahIdsForReciter(
+        downloads = _downloadedAudios.value,
+        reciterKey = reciterKey,
+      )
+      QuranDownloadLogic.resolveNextOfflineSurahOnCompletion(
+        currentSurahId = completedSurahId,
+        downloadedSurahIdsForReciter = downloadedIdsForReciter,
+        autoAdvanceEnabled = state.autoAdvanceEnabled,
+        repeatMode = state.repeatMode,
+      )
+    } else {
+      QuranAudioLogic.resolveNextSurahOnCompletion(
+        currentSurahId = completedSurahId,
+        autoAdvanceEnabled = state.autoAdvanceEnabled,
+        repeatMode = state.repeatMode,
+        sleepTimerUntilSurahEnd = false,
+      )
+    }
     if (nextSurahId != null) {
       val nextName = resolveSurahNameAr(nextSurahId)
       playSurahFromPosition(nextSurahId, nextName, startPositionMs = 0L)
@@ -1402,13 +1440,25 @@ class QuranAudioPlayerController(
       currentSessionPlaylistFinished = true
       val dur = state.durationMs
       maybePersistLastListenSnapshot(force = true, overridePositionMs = dur)
+      tickerJob?.cancel()
+      tickerJob = null
       releaseMediaPlayerOnly()
+      releasePreloadedPlayer()
       abandonAudioFocus()
       unregisterNoisyReceiver()
+      val endNotice = if (
+        state.offlineModeEnabled &&
+        (state.autoAdvanceEnabled || state.repeatMode == AudioRepeatMode.REPEAT_ALL)
+      ) {
+        "لا توجد سور محمّلة أخرى لهذا القارئ في وضع عدم الاتصال."
+      } else {
+        _uiState.value.statusNotice
+      }
       _uiState.value = _uiState.value.copy(
         isPlaying = false,
         isBuffering = false,
         currentPositionMs = dur,
+        statusNotice = endNotice,
       )
       notifyServiceState()
       serviceBridge?.onRequestStopService()
@@ -2145,6 +2195,17 @@ class QuranAudioPlayerController(
     }
   }
 
+  /**
+   * Stops playback immediately and releases all player resources when the app task is swiped away
+   * from Recents. Persists last listen position first so the user keeps their place.
+   */
+  fun stopAndReleaseForTaskRemoval() {
+    persistLastListenNow()
+    currentSessionStopByUser = true
+    stopPlayback(keepNotice = false, preserveSleepTimer = false, fromInternalTransition = true)
+    serviceBridge = null
+  }
+
   private fun startTicker() {
     tickerJob?.cancel()
     tickerJob = scope.launch {
@@ -2553,6 +2614,19 @@ class QuranAudioPlayerController(
         latest = repository.deleteDownloadedAudio(item.id)
       }
       _downloadedAudios.value = latest
+    }
+  }
+
+  fun deleteAllDownloadsForReciter(reciterKey: String) {
+    scope.launch {
+      val reciterName = _downloadedAudios.value.firstOrNull { it.reciterKey == reciterKey }?.reciterName
+        ?: _uiState.value.reciters.firstOrNull { it.key == reciterKey }?.reciterName
+        ?: "القارئ"
+      val updated = repository.deleteAllDownloadsForReciter(reciterKey)
+      _downloadedAudios.value = updated
+      _uiState.value = _uiState.value.copy(
+        statusNotice = "تم حذف جميع تنزيلات «$reciterName» بنجاح.",
+      )
     }
   }
 

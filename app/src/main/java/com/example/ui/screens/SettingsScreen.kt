@@ -159,6 +159,8 @@ fun SettingsScreen(
   downloadedAudiosBytes: Long = 0L,
   onToggleOfflineMode: (Boolean) -> Unit = {},
   onClearAllDownloadedAudio: () -> Unit = {},
+  downloadedAudios: List<com.example.model.DownloadedSurahAudio> = emptyList(),
+  onDeleteAllDownloadsForReciter: (String) -> Unit = {},
   ambientBackgroundState: com.example.model.AmbientBackgroundState = com.example.model.AmbientBackgroundState(),
   onSelectAmbientBackground: (String) -> Unit = {},
   onAddCustomAmbientBackground: (Uri) -> Unit = {},
@@ -175,6 +177,7 @@ fun SettingsScreen(
   var confirmResetToday by rememberSaveable { mutableStateOf(false) }
   var confirmResetLifetime by rememberSaveable { mutableStateOf(false) }
   var confirmClearAllDownloads by rememberSaveable { mutableStateOf(false) }
+  var pendingDeleteReciterGroup by remember { mutableStateOf<com.example.audio.QuranDownloadLogic.ReciterDownloadGroup?>(null) }
   var showCountryDialog by rememberSaveable { mutableStateOf(false) }
   var showMethodDialog by rememberSaveable { mutableStateOf(false) }
   var backupInput by rememberSaveable { mutableStateOf("") }
@@ -191,6 +194,19 @@ fun SettingsScreen(
       onConfirmClear = {
         confirmClearAllDownloads = false
         onClearAllDownloadedAudio()
+      },
+    )
+  }
+
+  pendingDeleteReciterGroup?.let { grp ->
+    com.example.ui.components.ConfirmDeleteReciterDownloadsDialog(
+      reciterName = grp.reciterName,
+      surahCount = grp.uniqueSurahCount,
+      totalSizeLabel = com.example.audio.QuranDownloadLogic.formatMegabytesAr(grp.totalBytes),
+      onDismiss = { pendingDeleteReciterGroup = null },
+      onConfirmDelete = {
+        onDeleteAllDownloadsForReciter(grp.reciterKey)
+        pendingDeleteReciterGroup = null
       },
     )
   }
@@ -393,12 +409,17 @@ fun SettingsScreen(
                 .padding(4.dp)
                 .testTag("theme_swatch_${themeItem.id}"),
             ) {
+              val isElegant = themeItem == AppThemeId.ELEGANT_DARK
               Box(
                 modifier = Modifier
                   .size(44.dp)
                   .clip(CircleShape)
                   .background(
-                    if (themeItem.isAlwaysDark) Color.Black else Color(themeItem.primaryHex)
+                    when {
+                      isElegant -> com.example.ui.theme.ElegantDarkBackground
+                      themeItem.isAlwaysDark -> Color.Black
+                      else -> Color(themeItem.primaryHex)
+                    },
                   )
                   .border(
                     width = if (selected) 3.dp else 1.5.dp,
@@ -411,11 +432,43 @@ fun SettingsScreen(
                   ),
                 contentAlignment = Alignment.Center,
               ) {
-                if (selected) {
+                if (isElegant && !selected) {
+                  Column(
+                    modifier = Modifier
+                      .size(28.dp)
+                      .clip(RoundedCornerShape(8.dp))
+                      .background(com.example.ui.theme.ElegantDarkCardSurface)
+                      .padding(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                  ) {
+                    Box(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(com.example.ui.theme.ElegantDarkTextPrimary),
+                    )
+                    Box(
+                      modifier = Modifier
+                        .fillMaxWidth(0.7f)
+                        .height(3.dp)
+                        .clip(CircleShape)
+                        .background(com.example.ui.theme.ElegantDarkTextMuted),
+                    )
+                    Box(
+                      modifier = Modifier
+                        .fillMaxWidth(0.55f)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(com.example.ui.theme.ElegantDarkAccent),
+                    )
+                  }
+                } else if (selected) {
                   Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = themeItem.labelAr,
-                    tint = Color.White,
+                    tint = if (isElegant) com.example.ui.theme.ElegantDarkAccent else Color.White,
                     modifier = Modifier.size(22.dp),
                   )
                 } else if (themeItem.isAlwaysDark) {
@@ -1267,6 +1320,64 @@ fun SettingsScreen(
             label = "المساحة المستخدمة",
             value = com.example.audio.QuranDownloadLogic.formatMegabytesAr(downloadedAudiosBytes),
           )
+          val reciterGroups = remember(downloadedAudios) {
+            com.example.audio.QuranDownloadLogic.groupDownloadsByReciter(downloadedAudios)
+          }
+          if (reciterGroups.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+              text = "التنزيلات حسب القارئ",
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              reciterGroups.forEach { grp ->
+                Surface(
+                  shape = RoundedCornerShape(12.dp),
+                  color = MaterialTheme.colorScheme.surfaceContainerLow,
+                  border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder.copy(alpha = 0.6f)),
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                      Text(
+                        text = grp.reciterName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                      )
+                      Text(
+                        text = "${com.example.model.toArabicIndicDigits(grp.uniqueSurahCount)} من ١١٤ سورة • ${com.example.audio.QuranDownloadLogic.formatMegabytesAr(grp.totalBytes)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LocalAzkarColors.current.mutedText,
+                      )
+                    }
+                    androidx.compose.material3.IconButton(
+                      onClick = { pendingDeleteReciterGroup = grp },
+                      modifier = Modifier
+                        .size(48.dp)
+                        .testTag("settings_delete_reciter_${grp.reciterKey}"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "حذف تنزيلات ${grp.reciterName}",
+                        tint = MaterialTheme.colorScheme.error,
+                      )
+                    }
+                  }
+                }
+              }
+            }
+          }
           Spacer(modifier = Modifier.height(12.dp))
           OutlinedButton(
             onClick = { confirmClearAllDownloads = true },

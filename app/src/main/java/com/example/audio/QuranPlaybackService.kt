@@ -143,13 +143,20 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
   override fun onTaskRemoved(rootIntent: Intent?) {
     val controller = QuranAudioControllerHolder.activeController
     if (controller != null) {
-      controller.persistLastListenNow()
-      if (!controller.uiState.value.isPlaying && !controller.uiState.value.isBuffering) {
-        stopServiceGracefully()
+      val state = controller.uiState.value
+      val shouldStop = QuranAudioLogic.shouldStopPlaybackOnTaskRemoved(
+        isPlaying = state.isPlaying,
+        isBuffering = state.isBuffering,
+        hasPreparedSession = state.activeSurahId != null,
+        sleepTimerExpired = false,
+      )
+      if (shouldStop) {
+        controller.stopAndReleaseForTaskRemoval()
+      } else {
+        controller.persistLastListenNow()
       }
-    } else {
-      stopServiceGracefully()
     }
+    stopServiceGracefully()
     super.onTaskRemoved(rootIntent)
   }
 
@@ -168,24 +175,43 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
   private fun startOrUpdateNotification(state: AudioPlayerUiState) {
     updateMediaSession(state)
     val notification = buildMediaNotification(state)
+    val pinAsForeground = QuranAudioLogic.shouldKeepForegroundNotificationPinned(
+      isPlaying = state.isPlaying,
+      isBuffering = state.isBuffering,
+    )
 
-    if (!isForegroundStarted) {
-      try {
-        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-          ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-        } else {
-          0
+    if (pinAsForeground) {
+      if (!isForegroundStarted) {
+        try {
+          val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+          } else {
+            0
+          }
+          ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
+          isForegroundStarted = true
+        } catch (_: Exception) {
+          // On Android 14+ if system rejects FGS start, keep audio playing safely without crashing
+          isForegroundStarted = false
         }
-        ServiceCompat.startForeground(this, NOTIFICATION_ID, notification, fgsType)
-        isForegroundStarted = true
-      } catch (_: Exception) {
-        // On Android 14+ if system rejects FGS start, keep audio playing safely without crashing
+      } else if (canPostNotifications()) {
+        runCatching {
+          val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+          nm?.notify(NOTIFICATION_ID, notification)
+        }
+      }
+    } else {
+      if (isForegroundStarted) {
+        runCatching {
+          ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
+        }
         isForegroundStarted = false
       }
-    } else if (canPostNotifications()) {
-      runCatching {
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        nm?.notify(NOTIFICATION_ID, notification)
+      if (canPostNotifications()) {
+        runCatching {
+          val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+          nm?.notify(NOTIFICATION_ID, notification)
+        }
       }
     }
   }
@@ -367,6 +393,15 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
       }
       isForegroundStarted = false
     }
+    runCatching {
+      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+      nm?.cancel(NOTIFICATION_ID)
+    }
+    mediaSession?.let {
+      runCatching { it.isActive = false }
+      runCatching { it.release() }
+    }
+    mediaSession = null
     stopSelf()
   }
 
@@ -374,6 +409,10 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
     QuranAudioControllerHolder.activeController?.let { controller ->
       controller.persistLastListenNow()
       controller.attachServiceBridge(null)
+    }
+    runCatching {
+      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+      nm?.cancel(NOTIFICATION_ID)
     }
     mediaSession?.let {
       runCatching { it.isActive = false }

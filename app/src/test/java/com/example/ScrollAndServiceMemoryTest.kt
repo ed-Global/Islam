@@ -165,4 +165,51 @@ class ScrollAndServiceMemoryTest {
     assertEquals(MediaButtonCommand.STOP, QuranAudioLogic.resolveMediaButtonCommand(86))
     assertNull(QuranAudioLogic.resolveMediaButtonCommand(24)) // volume up untouched
   }
+
+  @Test
+  fun taskRemoved_stopsPlaybackWhenPlayingPausedAndAfterSleepTimer() {
+    // Playing -> stop playback & service immediately
+    assertTrue(
+      QuranAudioLogic.shouldStopPlaybackOnTaskRemoved(
+        isPlaying = true,
+        isBuffering = false,
+        hasPreparedSession = true,
+        sleepTimerExpired = false,
+      ),
+    )
+    // Buffering -> stop playback & service immediately
+    assertTrue(
+      QuranAudioLogic.shouldStopPlaybackOnTaskRemoved(
+        isPlaying = false,
+        isBuffering = true,
+        hasPreparedSession = false,
+        sleepTimerExpired = false,
+      ),
+    )
+    // Paused -> stop playback & service immediately
+    assertTrue(
+      QuranAudioLogic.shouldStopPlaybackOnTaskRemoved(
+        isPlaying = false,
+        isBuffering = false,
+        hasPreparedSession = true,
+        sleepTimerExpired = false,
+      ),
+    )
+    // After sleep timer expired -> stop playback & service cleanly
+    assertTrue(
+      QuranAudioLogic.shouldStopPlaybackOnTaskRemoved(
+        isPlaying = false,
+        isBuffering = false,
+        hasPreparedSession = true,
+        sleepTimerExpired = true,
+      ),
+    )
+  }
+
+  @Test
+  fun foregroundNotificationPinned_onlyWhilePlayingOrBuffering() {
+    assertTrue(QuranAudioLogic.shouldKeepForegroundNotificationPinned(isPlaying = true, isBuffering = false))
+    assertTrue(QuranAudioLogic.shouldKeepForegroundNotificationPinned(isPlaying = false, isBuffering = true))
+    assertFalse(QuranAudioLogic.shouldKeepForegroundNotificationPinned(isPlaying = false, isBuffering = false))
+  }
 }

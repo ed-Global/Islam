@@ -199,6 +199,7 @@ class MainActivity : ComponentActivity() {
       val audioUiState by viewModel.audioUiState.collectAsStateWithLifecycle()
       val downloadedAudios by viewModel.downloadedAudios.collectAsStateWithLifecycle()
       val isQuranListenOpen by viewModel.isQuranListenOpen.collectAsStateWithLifecycle()
+      val isRecitersScreenOpen by viewModel.isRecitersScreenOpen.collectAsStateWithLifecycle()
       val downloadProgressMap by viewModel.downloadProgressMap.collectAsStateWithLifecycle()
       val downloadQueueState by viewModel.downloadQueueState.collectAsStateWithLifecycle()
       val fullDownloadEstimate by viewModel.fullDownloadEstimate.collectAsStateWithLifecycle()
@@ -209,6 +210,7 @@ class MainActivity : ComponentActivity() {
       val ambientBackgroundState by viewModel.ambientBackgroundState.collectAsStateWithLifecycle()
       val isAmbientModeOpen by viewModel.isAmbientModeOpen.collectAsStateWithLifecycle()
       val activeAmbientAyahText by viewModel.activeAmbientAyahText.collectAsStateWithLifecycle()
+      val dailyTasksState by viewModel.dailyTasksState.collectAsStateWithLifecycle()
 
       val snackbarHostState = remember { SnackbarHostState() }
       val scope = rememberCoroutineScope()
@@ -828,6 +830,19 @@ class MainActivity : ComponentActivity() {
             onCancelSleepTimer = viewModel::cancelSleepTimer,
             onOpenAmbientMode = viewModel::openAmbientMode,
           )
+        } else if (isRecitersScreenOpen) {
+          com.example.ui.screens.RecitersScreen(
+            audioState = audioUiState,
+            downloadedAudios = downloadedAudios,
+            onSelectReciter = viewModel::selectAudioReciter,
+            onRefreshReciters = viewModel::refreshAudioRecitersCatalog,
+            onPlayDownloadedAudio = viewModel::playDownloadedSurahAudio,
+            onPauseAudio = viewModel::pauseAudioPlayback,
+            onDeleteSingleDownload = viewModel::deleteDownloadedSurahAudio,
+            onDeleteAllForReciter = viewModel::deleteAllDownloadsForReciter,
+            onStartFullQuranDownloadForReciter = viewModel::selectReciterForFullQuranDownload,
+            onBack = viewModel::closeRecitersScreen,
+          )
         } else if (isQuranListenOpen) {
           QuranListenScreen(
             surahs = surahSummaries,
@@ -877,6 +892,7 @@ class MainActivity : ComponentActivity() {
             onCancelSingleSurah = viewModel::cancelSurahAudioDownload,
             onDeleteSingleSurah = viewModel::deleteDownloadedSurahForReciter,
             onOpenAmbientMode = viewModel::openAmbientMode,
+            onOpenRecitersScreen = viewModel::openRecitersScreen,
           )
         } else if (currentTab == AppTab.HOME && homeSubScreen == HomeSubScreen.PRAYER_TIMES) {
           PrayerTimesScreen(
@@ -986,6 +1002,10 @@ class MainActivity : ComponentActivity() {
                 onSaveScroll = { idx, off ->
                   viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_HOME_MAIN, idx, off)
                 },
+                dailyTasksState = dailyTasksState,
+                onToggleDailyTask = viewModel::setDailyTaskCompleted,
+                onToggleDailyOptionalTask = viewModel::setDailyOptionalTaskEnabled,
+                onChangeDailyWirdPages = viewModel::setDailyWirdPages,
                 modifier = modifier,
               )
 
@@ -1045,6 +1065,10 @@ class MainActivity : ComponentActivity() {
                   onCancelSingleSurah = viewModel::cancelSurahAudioDownload,
                   onDeleteSingleSurah = viewModel::deleteDownloadedSurahForReciter,
                   onOpenAmbientMode = viewModel::openAmbientMode,
+                  onOpenRecitersScreen = viewModel::openRecitersScreen,
+                  onToggleOfflineMode = viewModel::setAudioOfflineModeEnabled,
+                  onPlaySurahAudio = viewModel::playOrToggleNormalSurahAudio,
+                  onTapOfflineNotDownloaded = viewModel::showOfflineNotDownloadedMessage,
                   modifier = modifier,
                 )
               }
@@ -1111,6 +1135,8 @@ class MainActivity : ComponentActivity() {
                   downloadedAudiosBytes = com.example.audio.QuranDownloadLogic.computeTotalDownloadedBytes(downloadedAudios),
                   onToggleOfflineMode = viewModel::setAudioOfflineModeEnabled,
                   onClearAllDownloadedAudio = viewModel::clearAllDownloadedSurahAudio,
+                  downloadedAudios = downloadedAudios,
+                  onDeleteAllDownloadsForReciter = viewModel::deleteAllDownloadsForReciter,
                   ambientBackgroundState = ambientBackgroundState,
                   onSelectAmbientBackground = viewModel::selectAmbientBackground,
                   onAddCustomAmbientBackground = viewModel::addCustomAmbientBackground,

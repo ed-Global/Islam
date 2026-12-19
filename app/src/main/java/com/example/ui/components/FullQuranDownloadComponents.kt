@@ -1089,14 +1089,20 @@ fun FullQuranDownloadConfirmDialog(
 @Composable
 fun ConfirmDeleteSingleSurahDialog(
   surahNameAr: String,
+  reciterName: String = "",
   onDismiss: () -> Unit,
   onConfirmDelete: () -> Unit,
 ) {
+  val message = if (reciterName.isNotBlank()) {
+    "هل تريد حذف ملف صوت سورة $surahNameAr للقارئ «$reciterName» من الجهاز؟"
+  } else {
+    "هل تريد حذف ملف صوت سورة $surahNameAr لهذا القارئ من الجهاز؟"
+  }
   AlertDialog(
     onDismissRequest = onDismiss,
     icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
     title = { Text("حذف التلاوة المحمّلة") },
-    text = { Text("هل تريد حذف ملف صوت سورة $surahNameAr لهذا القارئ من الجهاز؟") },
+    text = { Text(message) },
     confirmButton = {
       Button(
         onClick = onConfirmDelete,
@@ -1104,6 +1110,45 @@ fun ConfirmDeleteSingleSurahDialog(
         modifier = Modifier.heightIn(min = 48.dp),
       ) {
         Text("حذف")
+      }
+    },
+    dismissButton = {
+      TextButton(
+        onClick = onDismiss,
+        modifier = Modifier.heightIn(min = 48.dp),
+      ) {
+        Text("إلغاء")
+      }
+    },
+  )
+}
+
+@Composable
+fun ConfirmDeleteReciterDownloadsDialog(
+  reciterName: String,
+  surahCount: Int,
+  totalSizeLabel: String,
+  onDismiss: () -> Unit,
+  onConfirmDelete: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    icon = { Icon(Icons.Rounded.DeleteOutline, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+    title = { Text("حذف تنزيلات القارئ") },
+    text = {
+      Text(
+        "سيتم حذف جميع السور المحمّلة للقارئ «$reciterName» فقط (${toArabicIndicDigits(surahCount)} سورة • $totalSizeLabel) دون التأثير على بقية القراء."
+      )
+    },
+    confirmButton = {
+      Button(
+        onClick = onConfirmDelete,
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+        modifier = Modifier
+          .heightIn(min = 48.dp)
+          .testTag("confirm_delete_reciter_downloads_button"),
+      ) {
+        Text("حذف تنزيلات القارئ")
       }
     },
     dismissButton = {

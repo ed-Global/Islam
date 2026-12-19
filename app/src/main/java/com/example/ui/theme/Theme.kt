@@ -84,8 +84,9 @@ fun AzkariTheme(
 ) {
   val systemDark = isSystemInDarkTheme()
   val isAmoled = settings.themeId == AppThemeId.AMOLED_DARK
+  val isElegantDark = settings.themeId == AppThemeId.ELEGANT_DARK
   val useDark = when {
-    isAmoled -> true
+    isAmoled || isElegantDark -> true
     settings.themeMode == ThemeMode.DARK -> true
     settings.themeMode == ThemeMode.LIGHT -> false
     else -> systemDark
@@ -101,6 +102,7 @@ fun AzkariTheme(
       settings.themeId == AppThemeId.AMOLED_DARK
 
   val resolvedPrimary = when {
+    isElegantDark -> ElegantDarkAccent
     useDark && isGreenFamily -> BrightEmeraldCta
     useDark && settings.themeId == AppThemeId.ROYAL_BLUE -> Color(0xFF60A5FA)
     useDark && settings.themeId == AppThemeId.PURPLE -> Color(0xFFA78BFA)
@@ -110,52 +112,81 @@ fun AzkariTheme(
     else -> basePrimary
   }
 
-  val resolvedOnPrimary = if (resolvedPrimary.luminance() > 0.36f) {
-    OnBrightEmeraldCta
-  } else {
-    Color.White
+  val resolvedOnPrimary = when {
+    isElegantDark -> ElegantDarkOnAccent
+    resolvedPrimary.luminance() > 0.36f -> OnBrightEmeraldCta
+    else -> Color.White
   }
 
-  val resolvedGold = if (useDark) GoldAccent else GoldAccentLight
-  val resolvedGoldContainer = if (useDark) GoldContainerDark else GoldContainerLight
+  val resolvedGold = when {
+    isElegantDark -> ElegantDarkAccent
+    useDark -> GoldAccent
+    else -> GoldAccentLight
+  }
+  val resolvedGoldContainer = when {
+    isElegantDark -> ElegantDarkAccent.copy(alpha = 0.16f)
+    useDark -> GoldContainerDark
+    else -> GoldContainerLight
+  }
 
   val headerStart = when {
+    isElegantDark -> ElegantDarkHeaderStart
     useDark && isGreenFamily -> DefaultHeaderGradientStart
     useDark -> basePrimaryDark
     else -> basePrimaryDark
   }
   val headerEnd = when {
+    isElegantDark -> ElegantDarkHeaderEnd
     useDark && isGreenFamily -> if (isAmoled) Color(0xFF04120B) else DefaultHeaderGradientEnd
     useDark -> if (isAmoled) Color(0xFF060B10) else basePrimaryDark.copy(alpha = 0.72f)
     else -> basePrimary
   }
 
   val navSurface = when {
+    isElegantDark -> ElegantDarkNavBarSurface
     isAmoled -> AmoledNavBarSurface
     useDark -> DarkNavBarSurface
     else -> LightNavBarSurface
   }
 
   val colorScheme = if (useDark) {
-    val bg = if (isAmoled) AmoledBackground else DarkPageBackground
-    val card = if (isAmoled) AmoledCardSurface else DarkCardSurface
-    val cardVar = if (isAmoled) AmoledSurfaceVariant else DarkSurfaceVariant
-    val divider = if (isAmoled) AmoledDivider else DarkDivider
+    val bg = when {
+      isElegantDark -> ElegantDarkBackground
+      isAmoled -> AmoledBackground
+      else -> DarkPageBackground
+    }
+    val card = when {
+      isElegantDark -> ElegantDarkCardSurface
+      isAmoled -> AmoledCardSurface
+      else -> DarkCardSurface
+    }
+    val cardVar = when {
+      isElegantDark -> ElegantDarkSurfaceVariant
+      isAmoled -> AmoledSurfaceVariant
+      else -> DarkSurfaceVariant
+    }
+    val divider = when {
+      isElegantDark -> ElegantDarkDivider
+      isAmoled -> AmoledDivider
+      else -> DarkDivider
+    }
+    val onText = if (isElegantDark) ElegantDarkTextPrimary else DarkTextPrimary
+    val mutedText = if (isElegantDark) ElegantDarkTextMuted else DarkTextMuted
     darkColorScheme(
       primary = resolvedPrimary,
       onPrimary = resolvedOnPrimary,
       primaryContainer = resolvedPrimary.copy(alpha = 0.18f),
       onPrimaryContainer = resolvedPrimary,
-      secondary = baseAccent,
-      onSecondary = Color(0xFF1A1400),
+      secondary = if (isElegantDark) ElegantDarkAccent else baseAccent,
+      onSecondary = if (isElegantDark) ElegantDarkOnAccent else Color(0xFF1A1400),
       secondaryContainer = resolvedGoldContainer,
-      onSecondaryContainer = GoldAccent,
+      onSecondaryContainer = if (isElegantDark) ElegantDarkTextPrimary else GoldAccent,
       background = bg,
-      onBackground = DarkTextPrimary,
+      onBackground = onText,
       surface = card,
-      onSurface = DarkTextPrimary,
+      onSurface = onText,
       surfaceVariant = cardVar,
-      onSurfaceVariant = DarkTextMuted,
+      onSurfaceVariant = mutedText,
       outline = divider,
       outlineVariant = divider.copy(alpha = 0.6f),
     )
@@ -181,13 +212,22 @@ fun AzkariTheme(
   }
 
   val extendedColors = AzkarExtendedColors(
-    primaryDark = basePrimaryDark,
+    primaryDark = if (isElegantDark) ElegantDarkHeaderStart else basePrimaryDark,
     accent = resolvedGold,
     gold = resolvedGold,
     goldContainer = resolvedGoldContainer,
-    mutedText = if (useDark) DarkTextMuted else LightTextMuted,
-    cardBorder = if (useDark) (if (isAmoled) AmoledDivider else DarkDivider) else LightDivider,
-    softPrimaryContainer = resolvedPrimary.copy(alpha = if (useDark) 0.16f else 0.11f),
+    mutedText = when {
+      isElegantDark -> ElegantDarkTextMuted
+      useDark -> DarkTextMuted
+      else -> LightTextMuted
+    },
+    cardBorder = when {
+      isElegantDark -> ElegantDarkDivider
+      useDark && isAmoled -> AmoledDivider
+      useDark -> DarkDivider
+      else -> LightDivider
+    },
+    softPrimaryContainer = resolvedPrimary.copy(alpha = if (useDark) 0.15f else 0.11f),
     headerGradientStart = headerStart,
     headerGradientEnd = headerEnd,
     navBarSurface = navSurface,

@@ -56,6 +56,7 @@ class AdhkarRepository(private val context: Context) {
 
   private object Keys {
     val THEME_ID = stringPreferencesKey("theme_id")
+    val THEME_ID_V2 = stringPreferencesKey("theme_id_v2")
     val THEME_MODE = stringPreferencesKey("theme_mode")
     val FONT_SIZE = floatPreferencesKey("font_size")
     val FONT_CHOICE = stringPreferencesKey("font_choice")
@@ -226,7 +227,10 @@ class AdhkarRepository(private val context: Context) {
   val settingsFlow: Flow<AppSettings> =
     context.azkarDataStore.data.map { prefs ->
       AppSettings(
-        themeId = AppThemeId.fromId(prefs[Keys.THEME_ID] ?: AppThemeId.ISLAMIC_GREEN.id),
+        themeId = when {
+          prefs[Keys.THEME_ID_V2] == AppThemeId.ELEGANT_DARK.id -> AppThemeId.ELEGANT_DARK
+          else -> AppThemeId.fromId(prefs[Keys.THEME_ID] ?: AppThemeId.ISLAMIC_GREEN.id)
+        },
         themeMode = ThemeMode.fromId(prefs[Keys.THEME_MODE] ?: ThemeMode.DARK.id),
         dhikrFontSizeSp = (prefs[Keys.FONT_SIZE] ?: 26f).coerceIn(20f, 48f),
         dhikrFontChoice = DhikrFontChoice.fromId(prefs[Keys.FONT_CHOICE] ?: DhikrFontChoice.AMIRI.id),
@@ -365,7 +369,12 @@ class AdhkarRepository(private val context: Context) {
 
   suspend fun saveSettings(updated: AppSettings) {
     context.azkarDataStore.edit { prefs ->
-      prefs[Keys.THEME_ID] = updated.themeId.id
+      if (updated.themeId == AppThemeId.ELEGANT_DARK) {
+        prefs[Keys.THEME_ID_V2] = AppThemeId.ELEGANT_DARK.id
+      } else {
+        prefs.remove(Keys.THEME_ID_V2)
+        prefs[Keys.THEME_ID] = updated.themeId.id
+      }
       prefs[Keys.THEME_MODE] = updated.themeMode.id
       prefs[Keys.FONT_SIZE] = updated.dhikrFontSizeSp.coerceIn(20f, 48f)
       prefs[Keys.FONT_CHOICE] = updated.dhikrFontChoice.id

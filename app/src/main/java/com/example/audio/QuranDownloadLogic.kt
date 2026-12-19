@@ -168,4 +168,135 @@ object QuranDownloadLogic {
       String.format(java.util.Locale.US, "%.0f ك.ب", kb)
     }
   }
+
+  /**
+   * Grouped download summary for a single reciter.
+   */
+  data class ReciterDownloadGroup(
+    val reciterKey: String,
+    val reciterName: String,
+    val riwayahName: String,
+    val items: List<DownloadedSurahAudio>,
+    val totalBytes: Long,
+    val uniqueSurahCount: Int,
+  )
+
+  /**
+   * Result of migrating legacy index entries that have a blank reciterKey.
+   */
+  data class LegacyMigrationResult(
+    val records: List<DownloadedSurahAudio>,
+    val migratedCount: Int,
+  )
+
+  /**
+   * Groups downloaded audio items strictly by [DownloadedSurahAudio.reciterKey],
+   * sorting each reciter's surahs ascending by surahId and reciters descending by unique count then bytes.
+   */
+  fun groupDownloadsByReciter(
+    downloads: List<DownloadedSurahAudio>,
+  ): List<ReciterDownloadGroup> {
+    if (downloads.isEmpty()) return emptyList()
+    return downloads
+      .filter { it.fileSizeBytes >= MIN_VALID_AUDIO_BYTES }
+      .groupBy { it.reciterKey }
+      .map { (key, list) ->
+        val sortedItems = list.sortedWith(compareBy<DownloadedSurahAudio> { it.surahId }.thenByDescending { it.downloadedAtMillis })
+        val firstNamed = sortedItems.firstOrNull { it.reciterName.isNotBlank() }
+        val firstRiwayah = sortedItems.firstOrNull { it.riwayahName.isNotBlank() }
+        ReciterDownloadGroup(
+          reciterKey = key,
+          reciterName = firstNamed?.reciterName?.takeIf { it.isNotBlank() } ?: key.ifBlank { "قارئ غير محدد" },
+          riwayahName = firstRiwayah?.riwayahName.orEmpty(),
+          items = sortedItems,
+          totalBytes = computeTotalDownloadedBytes(sortedItems),
+          uniqueSurahCount = sortedItems.map { it.surahId }.toSet().size,
+        )
+      }
+      .sortedWith(
+        compareByDescending<ReciterDownloadGroup> { it.uniqueSurahCount }
+          .thenByDescending { it.totalBytes }
+          .thenBy { it.reciterName },
+      )
+  }
+
+  /**
+   * Safely assigns a fallback reciterKey/reciterName to any legacy download record whose
+   * reciterKey is blank without altering filenames, sizes, or surah IDs.
+   */
+  fun migrateLegacyBlankReciterKeys(
+    records: List<DownloadedSurahAudio>,
+    fallbackReciterKey: String,
+    fallbackReciterName: String,
+  ): LegacyMigrationResult {
+    val safeKey = fallbackReciterKey.trim().ifBlank { "legacy_unknown" }
+    val safeName = fallbackReciterName.trim().ifBlank { "قارئ غير محدد" }
+    var migrated = 0
+    val updated = records.map { item ->
+      if (item.reciterKey.isBlank()) {
+        migrated++
+        item.copy(
+          reciterKey = safeKey,
+          reciterName = item.reciterName.ifBlank { safeName },
+        )
+      } else {
+        item
+      }
+    }
+    return LegacyMigrationResult(records = updated, migratedCount = migrated)
+  }
+
+  /**
+   * Finds a downloaded item strictly matching BOTH [reciterKey] and [surahId].
+   * Never falls back to another reciter's audio file.
+   */
+  fun findOfflineDownloadForReciterAndSurah(
+    downloads: List<DownloadedSurahAudio>,
+    reciterKey: String,
+    surahId: Int,
+  ): DownloadedSurahAudio? {
+    if (reciterKey.isBlank() || surahId !in 1..114) return null
+    return downloads
+      .asSequence()
+      .filter {
+        it.reciterKey == reciterKey &&
+          it.surahId == surahId &&
+          it.fileSizeBytes >= MIN_VALID_AUDIO_BYTES
+      }
+      .maxByOrNull { it.downloadedAtMillis }
+  }
+
+  /**
+   * Strict offline-mode completion resolver that never mixes reciters.
+   */
+  fun resolveNextOfflineSurahOnCompletion(
+    currentSurahId: Int,
+    downloadedSurahIdsForReciter: Set<Int>,
+    autoAdvanceEnabled: Boolean,
+    repeatMode: com.example.model.AudioRepeatMode,
+  ): Int? {
+    if (downloadedSurahIdsForReciter.isEmpty()) return null
+    val clamped = currentSurahId.coerceIn(1, 114)
+    return when (repeatMode) {
+      com.example.model.AudioRepeatMode.REPEAT_SURAH ->
+        clamped.takeIf { it in downloadedSurahIdsForReciter }
+      com.example.model.AudioRepeatMode.REPEAT_ALL ->
+        resolveNextOfflineSurahId(
+          currentSurahId = clamped,
+          downloadedSurahIds = downloadedSurahIdsForReciter,
+          allowWrapAround = true,
+        )
+      com.example.model.AudioRepeatMode.OFF -> {
+        if (autoAdvanceEnabled) {
+          resolveNextOfflineSurahId(
+            currentSurahId = clamped,
+            downloadedSurahIds = downloadedSurahIdsForReciter,
+            allowWrapAround = false,
+          )
+        } else {
+          null
+        }
+      }
+    }
+  }
 }

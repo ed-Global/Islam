@@ -11,11 +11,13 @@ import com.example.BuildConfig
 import com.example.audio.QuranAudioPlayerController
 import com.example.data.AdhkarRepository
 import com.example.data.AmbientBackgroundRepository
+import com.example.data.DailyTasksRepository
 import com.example.data.MushafRepository
 import com.example.model.AdhkarCategory
 import com.example.model.AfterPrayerCycleProgress
 import com.example.model.AmbientBackgroundState
 import com.example.model.AppSettings
+import com.example.model.DailyTasksPersistedState
 import com.example.model.AppTab
 import com.example.model.AppThemeId
 import com.example.model.AudioPlaybackMode
@@ -289,8 +291,12 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val repository = AdhkarRepository(application)
   private val mushafRepository = MushafRepository(application)
   private val ambientBackgroundRepository = AmbientBackgroundRepository(application)
+  private val dailyTasksRepository = DailyTasksRepository(application)
   private val feedback = FeedbackHelper(application)
   val currentInstallTimeMillis: Long = repository.getPackageFirstInstallTimeMillis()
+
+  private val _dailyTasksState = MutableStateFlow(DailyTasksPersistedState())
+  val dailyTasksState: StateFlow<DailyTasksPersistedState> = _dailyTasksState.asStateFlow()
 
   private val _ambientBackgroundState = MutableStateFlow(AmbientBackgroundState())
   val ambientBackgroundState: StateFlow<AmbientBackgroundState> =
@@ -393,6 +399,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val _isQuranListenOpen = MutableStateFlow(false)
   val isQuranListenOpen: StateFlow<Boolean> = _isQuranListenOpen.asStateFlow()
 
+  private val _isRecitersScreenOpen = MutableStateFlow(false)
+  val isRecitersScreenOpen: StateFlow<Boolean> = _isRecitersScreenOpen.asStateFlow()
+
   private val _dhikrHeaderAyahText = MutableStateFlow("")
   val dhikrHeaderAyahText: StateFlow<String> = _dhikrHeaderAyahText.asStateFlow()
 
@@ -482,6 +491,12 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private var awaitingExactAlarmPermissionGrant = false
 
   init {
+    viewModelScope.launch {
+      dailyTasksRepository.stateFlow.collect { state ->
+        _dailyTasksState.value = state
+      }
+    }
+
     viewModelScope.launch {
       ambientBackgroundRepository.prefsFlow.collect { prefs ->
         _ambientBackgroundState.value = _ambientBackgroundState.value.copy(
@@ -980,6 +995,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     _showCategoryCompleted.value = false
     _homeSubScreen.value = HomeSubScreen.NONE
     _isQuranListenOpen.value = false
+    _isRecitersScreenOpen.value = false
     closeSurah()
     _currentTab.value = tab
   }
@@ -990,6 +1006,14 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun closeQuranListen() {
     _isQuranListenOpen.value = false
+  }
+
+  fun openRecitersScreen() {
+    _isRecitersScreenOpen.value = true
+  }
+
+  fun closeRecitersScreen() {
+    _isRecitersScreenOpen.value = false
   }
 
   fun openPrayerTimes() {
@@ -1096,6 +1120,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun deleteDownloadedSurahForReciter(reciterKey: String, surahId: Int) =
     audioController.deleteDownloadedSurahForReciter(reciterKey, surahId)
+
+  fun deleteAllDownloadsForReciter(reciterKey: String) =
+    audioController.deleteAllDownloadsForReciter(reciterKey)
 
   fun clearAllDownloadedSurahAudio() = audioController.clearAllDownloadedAudio()
 
@@ -2141,5 +2168,23 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   suspend fun loadCustomAmbientBitmap(fileName: String): Bitmap? {
     return ambientBackgroundRepository.loadCustomBitmap(fileName)
+  }
+
+  fun setDailyTaskCompleted(dayKey: String, taskId: String, completed: Boolean) {
+    viewModelScope.launch {
+      dailyTasksRepository.setTaskCompleted(dayKey, taskId, completed)
+    }
+  }
+
+  fun setDailyOptionalTaskEnabled(taskId: String, enabled: Boolean) {
+    viewModelScope.launch {
+      dailyTasksRepository.setOptionalTaskEnabled(taskId, enabled)
+    }
+  }
+
+  fun setDailyWirdPages(pages: Int) {
+    viewModelScope.launch {
+      dailyTasksRepository.setDailyWirdPages(pages)
+    }
   }
 }

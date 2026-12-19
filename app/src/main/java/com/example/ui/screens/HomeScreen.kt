@@ -76,6 +76,8 @@ import com.example.model.AdhkarCategory
 import com.example.model.AfterPrayerCycleProgress
 import com.example.model.AppSettings
 import com.example.model.DailyAdhkarProgress
+import com.example.model.DailyTasksLogic
+import com.example.model.DailyTasksPersistedState
 import com.example.model.MushafReadingPosition
 import com.example.model.NextPrayerCountdown
 import com.example.model.PrayerId
@@ -86,6 +88,7 @@ import com.example.model.TahfeezPersistedState
 import com.example.model.TasbeehState
 import com.example.model.toArabicIndicDigits
 import com.example.ui.components.ArabesqueHeaderBackground
+import com.example.ui.components.DailyTasksCard
 import com.example.ui.components.SecurityIntegrityBanner
 import com.example.ui.components.categoryIcon
 import com.example.ui.theme.AzkarDimens
@@ -132,6 +135,10 @@ fun HomeScreen(
   integrityWarning: String? = null,
   initialScroll: com.example.viewmodel.ListScrollPosition = com.example.viewmodel.ListScrollPosition(),
   onSaveScroll: (Int, Int) -> Unit = { _, _ -> },
+  dailyTasksState: DailyTasksPersistedState = DailyTasksPersistedState(),
+  onToggleDailyTask: (dayKey: String, taskId: String, checked: Boolean) -> Unit = { _, _, _ -> },
+  onToggleDailyOptionalTask: (taskId: String, enabled: Boolean) -> Unit = { _, _ -> },
+  onChangeDailyWirdPages: (Int) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var resumeTick by remember { mutableIntStateOf(0) }
@@ -444,6 +451,41 @@ fun HomeScreen(
             )
           }
         }
+      }
+
+      item(key = "home_daily_tasks", contentType = "daily_tasks") {
+        val completedCategoryIds = remember(categories, completedByCategory) {
+          categories.filter { cat ->
+            cat.items.isNotEmpty() && (completedByCategory[cat.id] ?: 0) >= cat.items.size
+          }.mapTo(mutableSetOf()) { it.id }
+        }
+        val dailyTasksSummary = remember(
+          dailyTasksState,
+          prayerSchedule,
+          nowMillis / 60_000L,
+          completedCategoryIds,
+          resolvedTimeZone,
+        ) {
+          DailyTasksLogic.buildSummary(
+            persisted = dailyTasksState,
+            prayerSchedule = prayerSchedule,
+            nowMillis = nowMillis,
+            completedAdhkarCategoryIds = completedCategoryIds,
+            timeZone = resolvedTimeZone,
+          )
+        }
+        Spacer(modifier = Modifier.height(18.dp))
+        DailyTasksCard(
+          summary = dailyTasksSummary,
+          onToggleTask = { taskId, checked ->
+            onToggleDailyTask(dailyTasksSummary.dayKey, taskId, checked)
+          },
+          onOpenAdhkarCategory = onOpenCategory,
+          onOpenDailyWird = onResumeReading,
+          onToggleOptionalTask = onToggleDailyOptionalTask,
+          onChangeDailyWirdPages = onChangeDailyWirdPages,
+          modifier = Modifier.padding(horizontal = AzkarDimens.ScreenHorizontal),
+        )
       }
 
       item(key = "home_quick_access", contentType = "quick_access") {

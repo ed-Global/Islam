@@ -27,6 +27,19 @@ val AmoledCardSurface = Color(0xFF0B1410)
 val AmoledSurfaceVariant = Color(0xFF13221A)
 val AmoledDivider = Color(0xFF1E3227)
 
+// Elegant Dark ("داكن أنيق" - warm off-white on charcoal) tokens
+val ElegantDarkBackground = Color(0xFF121316)
+val ElegantDarkNavBarSurface = Color(0xFF16181C)
+val ElegantDarkCardSurface = Color(0xFF1B1D22)
+val ElegantDarkSurfaceVariant = Color(0xFF24272E)
+val ElegantDarkDivider = Color(0xFF2C303A)
+val ElegantDarkTextPrimary = Color(0xFFF0ECE4)
+val ElegantDarkTextMuted = Color(0xFFB0B5C0)
+val ElegantDarkAccent = Color(0xFF7FB69E)
+val ElegantDarkOnAccent = Color(0xFF101714)
+val ElegantDarkHeaderStart = Color(0xFF1E2128)
+val ElegantDarkHeaderEnd = Color(0xFF121316)
+
 // Signature accent & CTA tokens
 val GoldAccent = Color(0xFFD4AF37)
 val GoldAccentLight = Color(0xFFB88918)

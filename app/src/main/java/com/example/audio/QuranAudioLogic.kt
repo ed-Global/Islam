@@ -162,6 +162,27 @@ object QuranAudioLogic {
   }
 
   /**
+   * Spotify-like Recents behavior: whenever the user swipes the app away from Recents,
+   * stop playback immediately, release player & MediaSession, dismiss the notification,
+   * and stop the playback service (even when playing, buffering, paused, or after sleep timer expiry).
+   */
+  fun shouldStopPlaybackOnTaskRemoved(
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    hasPreparedSession: Boolean,
+    sleepTimerExpired: Boolean,
+  ): Boolean = true
+
+  /**
+   * Keep the media notification pinned as a foreground notification only while playing or buffering.
+   * When paused, detach from foreground so the user can swipe it away to dismiss and stop the service.
+   */
+  fun shouldKeepForegroundNotificationPinned(
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+  ): Boolean = isPlaying || isBuffering
+
+  /**
    * Decides whether [AdhkarViewModel.onCleared] should release the audio controller.
    * When audio is actively playing, buffering, or paused in a foreground session,
    * keep the controller alive so background playback survives Activity.finish() / Back exit.
