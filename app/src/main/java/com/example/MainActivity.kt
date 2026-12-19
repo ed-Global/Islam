@@ -210,6 +210,9 @@ class MainActivity : ComponentActivity() {
       val ambientBackgroundState by viewModel.ambientBackgroundState.collectAsStateWithLifecycle()
       val isAmbientModeOpen by viewModel.isAmbientModeOpen.collectAsStateWithLifecycle()
       val activeAmbientAyahText by viewModel.activeAmbientAyahText.collectAsStateWithLifecycle()
+      val ambientSyncedPrefs by viewModel.ambientSyncedPrefs.collectAsStateWithLifecycle()
+      val activeAmbientSurahContent by viewModel.activeAmbientSurahContent.collectAsStateWithLifecycle()
+      val activeAmbientTafsirMap by viewModel.activeAmbientTafsirMap.collectAsStateWithLifecycle()
       val dailyTasksState by viewModel.dailyTasksState.collectAsStateWithLifecycle()
 
       val snackbarHostState = remember { SnackbarHostState() }
@@ -405,6 +408,15 @@ class MainActivity : ComponentActivity() {
           launchIntent.removeExtra(AzkarNotificationManager.EXTRA_TARGET_TAB)
           launchIntent.removeExtra(IntentSecurityHelper.EXTRA_INTENT_AUTH_TAG)
           pendingLaunchIntent = null
+        }
+
+        if (launchIntent.action == com.example.audio.QuranPlaybackService.ACTION_OPEN_AUDIO_PLAYER) {
+          if (!isAmbientModeOpen && !isQuranListenOpen && activeSurahContent == null) {
+            viewModel.openQuranListen()
+          }
+          launchIntent.action = null
+          clearLaunchExtras()
+          return@LaunchedEffect
         }
 
         if (launchIntent.action != IntentSecurityHelper.ACTION_OPEN_NOTIFICATION) {
@@ -1194,6 +1206,9 @@ class MainActivity : ComponentActivity() {
           com.example.ui.screens.QuranAmbientModeScreen(
             audioState = audioUiState,
             activeAyahText = activeAmbientAyahText,
+            surahContent = activeAmbientSurahContent,
+            tafsirMap = activeAmbientTafsirMap,
+            syncedPrefs = ambientSyncedPrefs,
             backgroundState = ambientBackgroundState,
             onPlayPauseToggle = {
               when {
@@ -1215,6 +1230,14 @@ class MainActivity : ComponentActivity() {
             onDeleteCustomBackground = viewModel::deleteCustomAmbientBackground,
             onClearBackgroundError = viewModel::clearAmbientBackgroundError,
             loadCustomBitmap = viewModel::loadCustomAmbientBitmap,
+            onLoadTafsirForSurah = viewModel::loadAmbientTafsirForSurah,
+            onSetDisplayMode = viewModel::setSyncedAyahDisplayMode,
+            onSetFontSizeSp = viewModel::setSyncedAyahFontSizeSp,
+            onSetShowTafsir = viewModel::setSyncedAyahShowTafsir,
+            onSetShowPageNumber = viewModel::setSyncedAyahShowPageNumber,
+            onSetKeepScreenOn = viewModel::setSyncedAyahKeepScreenOn,
+            onSetWordHighlight = viewModel::setSyncedAyahWordHighlight,
+            onRefreshPositionOnResume = viewModel::refreshAudioPlaybackPositionNow,
             onExit = viewModel::closeAmbientMode,
           )
         }

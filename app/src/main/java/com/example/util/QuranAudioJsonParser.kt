@@ -274,12 +274,34 @@ object QuranAudioJsonParser {
         val start = (obj["timestamp_from"] as? Number)?.toLong()?.coerceAtLeast(0L) ?: continue
         val end = (obj["timestamp_to"] as? Number)?.toLong() ?: continue
         if (end <= start) continue
+        val wordSegments = ArrayList<com.example.model.WordTimingSegment>()
+        val rawSegments = obj["segments"] as? List<*>
+        if (rawSegments != null) {
+          for (seg in rawSegments) {
+            val arr = seg as? List<*> ?: continue
+            if (arr.size < 3) continue
+            val wordIdx = (arr[0] as? Number)?.toInt() ?: continue
+            val segStart = (arr[1] as? Number)?.toLong()?.coerceAtLeast(0L) ?: continue
+            val segEnd = (arr[2] as? Number)?.toLong() ?: continue
+            if (wordIdx > 0 && segEnd > segStart) {
+              wordSegments.add(
+                com.example.model.WordTimingSegment(
+                  wordIndex = wordIdx,
+                  startMs = segStart,
+                  endMs = segEnd,
+                ),
+              )
+            }
+          }
+          wordSegments.sortBy { it.startMs }
+        }
         out.add(
           AyahTimingEntry(
             surahId = surahId,
             ayahId = ayahId,
             startMs = start,
             endMs = end,
+            wordSegments = wordSegments,
           ),
         )
       }

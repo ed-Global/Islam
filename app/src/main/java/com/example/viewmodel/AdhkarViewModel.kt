@@ -308,6 +308,16 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val _activeAmbientAyahText = MutableStateFlow<String?>(null)
   val activeAmbientAyahText: StateFlow<String?> = _activeAmbientAyahText.asStateFlow()
 
+  private val _ambientSyncedPrefs = MutableStateFlow(com.example.data.PersistedAmbientBackgroundPrefs())
+  val ambientSyncedPrefs: StateFlow<com.example.data.PersistedAmbientBackgroundPrefs> =
+    _ambientSyncedPrefs.asStateFlow()
+
+  private val _activeAmbientSurahContent = MutableStateFlow<SurahContent?>(null)
+  val activeAmbientSurahContent: StateFlow<SurahContent?> = _activeAmbientSurahContent.asStateFlow()
+
+  private val _activeAmbientTafsirMap = MutableStateFlow<Map<Int, String>>(emptyMap())
+  val activeAmbientTafsirMap: StateFlow<Map<Int, String>> = _activeAmbientTafsirMap.asStateFlow()
+
   private val _surahSummaries = MutableStateFlow<List<SurahSummary>>(emptyList())
   val surahSummaries: StateFlow<List<SurahSummary>> = _surahSummaries.asStateFlow()
 
@@ -499,6 +509,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
     viewModelScope.launch {
       ambientBackgroundRepository.prefsFlow.collect { prefs ->
+        _ambientSyncedPrefs.value = prefs
         _ambientBackgroundState.value = _ambientBackgroundState.value.copy(
           activeId = prefs.activeId,
           customBackgrounds = prefs.customBackgrounds,
@@ -508,9 +519,19 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
     viewModelScope.launch {
       var lastLookupKey: Pair<Int, Int>? = null
+      var lastLoadedSurahId: Int? = null
       audioUiState.collect { state ->
         val surahId = state.activeSurahId
         val ayahId = state.activeAyahId
+        if (surahId != lastLoadedSurahId) {
+          lastLoadedSurahId = surahId
+          _activeAmbientTafsirMap.value = emptyMap()
+          _activeAmbientSurahContent.value = if (surahId != null && surahId in 1..114) {
+            mushafRepository.loadSurahContent(surahId)
+          } else {
+            null
+          }
+        }
         val key = if (surahId != null && ayahId != null && ayahId > 0) {
           surahId to ayahId
         } else {
@@ -2168,6 +2189,46 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   suspend fun loadCustomAmbientBitmap(fileName: String): Bitmap? {
     return ambientBackgroundRepository.loadCustomBitmap(fileName)
+  }
+
+  fun refreshAudioPlaybackPositionNow() {
+    audioController.refreshPlaybackPositionNow()
+  }
+
+  fun loadAmbientTafsirForSurah(surahId: Int) {
+    if (surahId !in 1..114) return
+    viewModelScope.launch {
+      val map = runCatching {
+        mushafRepository.loadSurahTafsir(_activeTafsirSlug.value, surahId)
+      }.getOrDefault(emptyMap())
+      if (_activeAmbientSurahContent.value?.summary?.id == surahId) {
+        _activeAmbientTafsirMap.value = map
+      }
+    }
+  }
+
+  fun setSyncedAyahDisplayMode(mode: com.example.model.SyncedAyahDisplayMode) {
+    viewModelScope.launch { ambientBackgroundRepository.setSyncedDisplayMode(mode) }
+  }
+
+  fun setSyncedAyahFontSizeSp(sizeSp: Float) {
+    viewModelScope.launch { ambientBackgroundRepository.setSyncedFontSizeSp(sizeSp) }
+  }
+
+  fun setSyncedAyahShowTafsir(show: Boolean) {
+    viewModelScope.launch { ambientBackgroundRepository.setSyncedShowTafsir(show) }
+  }
+
+  fun setSyncedAyahShowPageNumber(show: Boolean) {
+    viewModelScope.launch { ambientBackgroundRepository.setSyncedShowPageNumber(show) }
+  }
+
+  fun setSyncedAyahKeepScreenOn(keepOn: Boolean) {
+    viewModelScope.launch { ambientBackgroundRepository.setSyncedKeepScreenOn(keepOn) }
+  }
+
+  fun setSyncedAyahWordHighlight(enabled: Boolean) {
+    viewModelScope.launch { ambientBackgroundRepository.setSyncedWordHighlight(enabled) }
   }
 
   fun setDailyTaskCompleted(dayKey: String, taskId: String, completed: Boolean) {

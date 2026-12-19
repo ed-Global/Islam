@@ -191,6 +191,9 @@ class QuranAudioPlayerController(
   private var currentSessionStopByUser: Boolean = false
   private var currentSessionSleepExpired: Boolean = false
   private var currentSessionPlaylistFinished: Boolean = false
+  private var lastNotifiedAyahId: Int? = null
+  private var lastNotifiedBasmalah: Boolean = false
+  private var lastNotifiedSleepMinute: Int = -1
 
   private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
     when (focusChange) {
@@ -807,17 +810,25 @@ class QuranAudioPlayerController(
   }
 
   private fun launchTimingsPrefetch(reciter: QuranReciterMoshaf, surahId: Int) {
-    if (_uiState.value.offlineModeEnabled) return
     timingsFetchJob?.cancel()
     timingsFetchJob = scope.launch {
-      val timings = repository.loadAyahTimingsForReciter(reciter, surahId)
+      val timings = if (_uiState.value.offlineModeEnabled) {
+        repository.loadCachedAyahTimingsForReciter(reciter, surahId)
+      } else {
+        repository.loadAyahTimingsForReciter(reciter, surahId)
+      }
       if (timings.isNotEmpty() && _uiState.value.activeSurahId == surahId) {
         val currentPos = _uiState.value.currentPositionMs
-        val currentAyah = QuranAudioLogic.findAyahAtPositionMs(timings, currentPos)
+        val synced = QuranAudioLogic.resolveSyncedAyahPosition(surahId, timings, currentPos)
         _uiState.value = _uiState.value.copy(
           activeAyahTimings = timings,
-          activeAyahId = currentAyah,
+          activeAyahId = synced?.ayahId,
+          activeWordIndex = synced?.activeWordIndex,
+          isRecitingBasmalah = synced?.isRecitingBasmalah ?: false,
         )
+        lastNotifiedAyahId = synced?.ayahId
+        lastNotifiedBasmalah = synced?.isRecitingBasmalah ?: false
+        notifyServiceState()
       }
     }
   }
@@ -1341,16 +1352,25 @@ class QuranAudioPlayerController(
             runCatching { player.seekTo(safeStart.toInt()) }
           }
           player.start()
-          val activeAyah = initialAyahId ?: QuranAudioLogic.findAyahAtPositionMs(_uiState.value.activeAyahTimings, safeStart)
+          val synced = QuranAudioLogic.resolveSyncedAyahPosition(
+            surahId = _uiState.value.activeSurahId,
+            timings = _uiState.value.activeAyahTimings,
+            positionMs = safeStart,
+          )
+          val activeAyah = initialAyahId ?: synced?.ayahId
           _uiState.value = _uiState.value.copy(
             isBuffering = false,
             isPlaying = true,
             durationMs = dur,
             currentPositionMs = safeStart,
             activeAyahId = activeAyah,
+            activeWordIndex = synced?.activeWordIndex,
+            isRecitingBasmalah = synced?.isRecitingBasmalah ?: false,
             errorMessage = null,
             canRetryLastPlayback = false,
           )
+          lastNotifiedAyahId = activeAyah
+          lastNotifiedBasmalah = synced?.isRecitingBasmalah ?: false
           notifyServiceState()
           maybePersistLastListenSnapshot(force = true)
           startTicker()
@@ -2031,11 +2051,21 @@ class QuranAudioPlayerController(
     val clamped = positionMs.coerceIn(0L, _uiState.value.durationMs.coerceAtLeast(0L))
     runCatching {
       mp.seekTo(clamped.toInt())
-      val newAyah = QuranAudioLogic.findAyahAtPositionMs(_uiState.value.activeAyahTimings, clamped)
-      _uiState.value = _uiState.value.copy(
-        currentPositionMs = clamped,
-        activeAyahId = newAyah ?: _uiState.value.activeAyahId,
+      val currentState = _uiState.value
+      val synced = QuranAudioLogic.resolveSyncedAyahPosition(
+        surahId = currentState.activeSurahId,
+        timings = currentState.activeAyahTimings,
+        positionMs = clamped,
       )
+      _uiState.value = currentState.copy(
+        currentPositionMs = clamped,
+        activeAyahId = synced?.ayahId ?: currentState.activeAyahId,
+        activeWordIndex = synced?.activeWordIndex,
+        isRecitingBasmalah = synced?.isRecitingBasmalah ?: false,
+      )
+      lastNotifiedAyahId = _uiState.value.activeAyahId
+      lastNotifiedBasmalah = _uiState.value.isRecitingBasmalah
+      notifyServiceState()
       maybePersistLastListenSnapshot(force = true, overridePositionMs = clamped)
     }
   }
@@ -2119,6 +2149,11 @@ class QuranAudioPlayerController(
         currentVolumeFactor = fadeFactor
         applyVolumeToActivePlayer(fadeFactor)
         _uiState.value = _uiState.value.copy(sleepTimerRemainingSec = remSec)
+        val sleepMin = if (remSec > 0) (remSec + 59) / 60 else 0
+        if (sleepMin != lastNotifiedSleepMinute) {
+          lastNotifiedSleepMinute = sleepMin
+          notifyServiceState()
+        }
         delay(if (remMs <= QuranAudioLogic.SLEEP_FADE_DURATION_MS) 250L else 500L)
       }
     }
@@ -2176,6 +2211,8 @@ class QuranAudioPlayerController(
       currentPositionMs = 0L,
       durationMs = 0L,
       activeAyahId = null,
+      activeWordIndex = null,
+      isRecitingBasmalah = false,
       activeAyahRangeStart = null,
       activeAyahRangeEnd = null,
       isSingleAyahMode = false,
@@ -2189,6 +2226,11 @@ class QuranAudioPlayerController(
       errorMessage = null,
       canRetryLastPlayback = false,
     )
+    lastNotifiedAyahId = null
+    lastNotifiedBasmalah = false
+    if (!preserveSleepTimer) {
+      lastNotifiedSleepMinute = -1
+    }
     if (!fromInternalTransition) {
       notifyServiceState()
       serviceBridge?.onRequestStopService()
@@ -2206,23 +2248,67 @@ class QuranAudioPlayerController(
     serviceBridge = null
   }
 
+  fun refreshPlaybackPositionNow() {
+    val mp = mediaPlayer ?: return
+    if (!isPlayerPrepared) return
+    val currentState = _uiState.value
+    val pos = runCatching { mp.currentPosition.toLong().coerceAtLeast(0L) }.getOrDefault(currentState.currentPositionMs)
+    val dur = runCatching { mp.duration.toLong().coerceAtLeast(0L) }.getOrDefault(currentState.durationMs)
+    val synced = QuranAudioLogic.resolveSyncedAyahPosition(
+      surahId = currentState.activeSurahId,
+      timings = currentState.activeAyahTimings,
+      positionMs = pos,
+    )
+    _uiState.value = currentState.copy(
+      currentPositionMs = pos,
+      durationMs = if (dur > 0L) dur else currentState.durationMs,
+      activeAyahId = synced?.ayahId ?: currentState.activeAyahId,
+      activeWordIndex = synced?.activeWordIndex,
+      isRecitingBasmalah = synced?.isRecitingBasmalah ?: false,
+    )
+  }
+
   private fun startTicker() {
     tickerJob?.cancel()
     tickerJob = scope.launch {
       while (isActive) {
         val mp = mediaPlayer
         if (mp != null && isPlayerPrepared) {
-          val pos = runCatching { mp.currentPosition.toLong().coerceAtLeast(0L) }.getOrDefault(0L)
-          val dur = runCatching { mp.duration.toLong().coerceAtLeast(0L) }.getOrDefault(_uiState.value.durationMs)
-          val activeAyah = QuranAudioLogic.findAyahAtPositionMs(_uiState.value.activeAyahTimings, pos)
-          _uiState.value = _uiState.value.copy(
-            currentPositionMs = pos,
-            durationMs = if (dur > 0L) dur else _uiState.value.durationMs,
-            activeAyahId = activeAyah ?: _uiState.value.activeAyahId,
+          val currentState = _uiState.value
+          val pos = runCatching { mp.currentPosition.toLong().coerceAtLeast(0L) }.getOrDefault(currentState.currentPositionMs)
+          val dur = runCatching { mp.duration.toLong().coerceAtLeast(0L) }.getOrDefault(currentState.durationMs)
+          val synced = QuranAudioLogic.resolveSyncedAyahPosition(
+            surahId = currentState.activeSurahId,
+            timings = currentState.activeAyahTimings,
+            positionMs = pos,
           )
+          val newAyah = synced?.ayahId ?: currentState.activeAyahId
+          val newBasmalah = synced?.isRecitingBasmalah ?: false
+          val updatedState = currentState.copy(
+            currentPositionMs = pos,
+            durationMs = if (dur > 0L) dur else currentState.durationMs,
+            activeAyahId = newAyah,
+            activeWordIndex = synced?.activeWordIndex,
+            isRecitingBasmalah = newBasmalah,
+          )
+          _uiState.value = updatedState
+
+          // Notify media notification/session ONLY when ayah, basmalah, or sleep-timer minute changes
+          val sleepMin = if (updatedState.sleepTimerRemainingSec > 0) {
+            (updatedState.sleepTimerRemainingSec + 59) / 60
+          } else {
+            0
+          }
+          if (newAyah != lastNotifiedAyahId || newBasmalah != lastNotifiedBasmalah || sleepMin != lastNotifiedSleepMinute) {
+            lastNotifiedAyahId = newAyah
+            lastNotifiedBasmalah = newBasmalah
+            lastNotifiedSleepMinute = sleepMin
+            notifyServiceState()
+          }
+
           maybePersistLastListenSnapshot(force = false, overridePositionMs = pos, overrideDurationMs = dur)
         }
-        delay(250L)
+        delay(200L)
       }
     }
   }

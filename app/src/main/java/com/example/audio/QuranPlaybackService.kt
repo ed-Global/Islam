@@ -9,7 +9,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.drawable.Icon
+import androidx.core.graphics.toColorInt
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -19,21 +21,51 @@ import android.view.KeyEvent
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
+import com.example.data.AdhkarRepository
+import com.example.model.AppThemeId
 import com.example.model.AudioPlayerUiState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.launch
 
 /**
  * Foreground media playback service using Android platform MediaSession and Notification.MediaStyle.
- * Zero external libraries added. Uses a brand-new silent low-importance notification channel so
- * existing prayer/adhkar notification channels remain completely untouched.
+ * Keeps the existing silent low-importance channel ID (`quran_audio_playback_silent`) untouched.
+ * Renders Surah cover artwork asynchronously off the main thread and caches it in memory only.
  */
 class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
 
   private var mediaSession: MediaSession? = null
   private var isForegroundStarted = false
+  private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  private var artworkJob: Job? = null
+  private var cachedArtworkKey: String? = null
+  private var cachedArtworkBitmap: Bitmap? = null
+  private var cachedThemeId: AppThemeId = AppThemeId.ISLAMIC_GREEN
+  private var lastState: AudioPlayerUiState? = null
 
   override fun onCreate() {
     super.onCreate()
     ensureSilentPlaybackChannel()
+
+    // Read active theme colors locally (zero network) for colorized notification & cover artwork
+    serviceScope.launch(Dispatchers.IO) {
+      val repo = AdhkarRepository(applicationContext)
+      val settings = runCatching { repo.settingsFlow.firstOrNull() }.getOrNull()
+      if (settings != null) {
+        cachedThemeId = settings.themeId
+        lastState?.let { st ->
+          if (st.activeSurahId != null) {
+            requestArtworkAsync(st)
+          }
+        }
+      }
+    }
+
     mediaSession = MediaSession(this, "AzkariQuranPlayback").apply {
       setCallback(
         object : MediaSession.Callback() {
@@ -56,6 +88,14 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
 
           override fun onSkipToPrevious() {
             QuranAudioControllerHolder.activeController?.playPreviousSurah()
+          }
+
+          override fun onRewind() {
+            QuranAudioControllerHolder.activeController?.seekRelative(-QuranMediaNotificationLogic.SEEK_STEP_MS)
+          }
+
+          override fun onFastForward() {
+            QuranAudioControllerHolder.activeController?.seekRelative(QuranMediaNotificationLogic.SEEK_STEP_MS)
           }
 
           override fun onSeekTo(pos: Long) {
@@ -119,6 +159,8 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
         }
       }
       ACTION_PREV -> controller.playPreviousSurah()
+      ACTION_REWIND_10 -> controller.seekRelative(-QuranMediaNotificationLogic.SEEK_STEP_MS)
+      ACTION_FORWARD_10 -> controller.seekRelative(QuranMediaNotificationLogic.SEEK_STEP_MS)
       ACTION_NEXT -> controller.playNextSurah(manual = true)
       ACTION_STOP -> {
         controller.persistLastListenNow()
@@ -172,7 +214,64 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
     stopServiceGracefully()
   }
 
+  private fun resolveThemeColors(): Triple<Int, Int, Int> {
+    val theme = cachedThemeId
+    val primary = if (theme == AppThemeId.ELEGANT_DARK) {
+      "#1B1D22".toColorInt()
+    } else {
+      theme.primaryHex.toInt()
+    }
+    val primaryDark = if (theme == AppThemeId.ELEGANT_DARK) {
+      "#121316".toColorInt()
+    } else {
+      theme.primaryDarkHex.toInt()
+    }
+    val accent = if (theme == AppThemeId.ELEGANT_DARK) {
+      "#7FB69E".toColorInt()
+    } else {
+      theme.accentHex.toInt()
+    }
+    return Triple(primary, primaryDark, accent)
+  }
+
+  private fun requestArtworkAsync(state: AudioPlayerUiState) {
+    val surahId = state.activeSurahId ?: return
+    val (primary, primaryDark, accent) = resolveThemeColors()
+    val key = QuranMediaNotificationLogic.artworkCacheKey(
+      surahId = surahId,
+      surahNameAr = state.activeSurahNameAr,
+      primaryColorArgb = primary,
+      accentColorArgb = accent,
+    )
+    if (key == cachedArtworkKey && cachedArtworkBitmap?.isRecycled == false) return
+    artworkJob?.cancel()
+    artworkJob = serviceScope.launch(Dispatchers.Default) {
+      val bitmap = SurahArtworkGenerator.getOrGenerate(
+        context = applicationContext,
+        surahId = surahId,
+        surahNameAr = state.activeSurahNameAr,
+        primaryColorArgb = primary,
+        primaryDarkColorArgb = primaryDark,
+        accentColorArgb = accent,
+      )
+      if (bitmap != null) {
+        cachedArtworkKey = key
+        cachedArtworkBitmap = bitmap
+        val latest = lastState
+        if (latest != null && latest.activeSurahId == surahId && mediaSession != null) {
+          serviceScope.launch(Dispatchers.Main.immediate) {
+            if (mediaSession != null && lastState?.activeSurahId == surahId) {
+              postOrUpdateNotificationOnly(latest)
+            }
+          }
+        }
+      }
+    }
+  }
+
   private fun startOrUpdateNotification(state: AudioPlayerUiState) {
+    lastState = state
+    requestArtworkAsync(state)
     updateMediaSession(state)
     val notification = buildMediaNotification(state)
     val pinAsForeground = QuranAudioLogic.shouldKeepForegroundNotificationPinned(
@@ -216,6 +315,16 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
     }
   }
 
+  private fun postOrUpdateNotificationOnly(state: AudioPlayerUiState) {
+    updateMediaSession(state)
+    if (canPostNotifications()) {
+      runCatching {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.notify(NOTIFICATION_ID, buildMediaNotification(state))
+      }
+    }
+  }
+
   private fun canPostNotifications(): Boolean {
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       ContextCompat.checkSelfPermission(
@@ -229,20 +338,29 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
 
   private fun updateMediaSession(state: AudioPlayerUiState) {
     val session = mediaSession ?: return
-    val surahTitle = if (state.activeSurahNameAr.isNotBlank()) {
-      "سورة ${state.activeSurahNameAr}"
-    } else {
-      "تلاوة القرآن الكريم"
+    val fields = QuranMediaNotificationLogic.buildMetadataFields(
+      surahId = state.activeSurahId,
+      surahNameAr = state.activeSurahNameAr,
+      activeReciterName = state.activeReciterName,
+      fallbackReciterName = state.selectedReciter()?.reciterName.orEmpty(),
+      activeAyahId = state.activeAyahId,
+      isRecitingBasmalah = state.isRecitingBasmalah,
+      sleepTimerRemainingSec = state.sleepTimerRemainingSec,
+      sleepTimerUntilSurahEnd = state.sleepTimerUntilSurahEnd,
+      durationMs = state.durationMs,
+    )
+    val metaBuilder = MediaMetadata.Builder()
+      .putString(MediaMetadata.METADATA_KEY_TITLE, fields.title)
+      .putString(MediaMetadata.METADATA_KEY_ARTIST, fields.artist)
+      .putString(MediaMetadata.METADATA_KEY_ALBUM, fields.album)
+      .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, fields.title)
+      .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, fields.subText.ifBlank { fields.artist })
+      .putLong(MediaMetadata.METADATA_KEY_DURATION, fields.durationMs)
+    cachedArtworkBitmap?.takeIf { !it.isRecycled }?.let { bmp ->
+      metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, bmp)
+      metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, bmp)
     }
-    val reciterSubtitle = state.activeReciterName.ifBlank {
-      state.selectedReciter()?.reciterName ?: "أذكاري"
-    }
-    val metadata = MediaMetadata.Builder()
-      .putString(MediaMetadata.METADATA_KEY_TITLE, surahTitle)
-      .putString(MediaMetadata.METADATA_KEY_ARTIST, reciterSubtitle)
-      .putLong(MediaMetadata.METADATA_KEY_DURATION, state.durationMs.coerceAtLeast(0L))
-      .build()
-    session.setMetadata(metadata)
+    session.setMetadata(metaBuilder.build())
 
     val pbState = when {
       state.isBuffering -> PlaybackState.STATE_BUFFERING
@@ -255,6 +373,8 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
       PlaybackState.ACTION_STOP or
       PlaybackState.ACTION_SKIP_TO_PREVIOUS or
       PlaybackState.ACTION_SKIP_TO_NEXT or
+      PlaybackState.ACTION_REWIND or
+      PlaybackState.ACTION_FAST_FORWARD or
       PlaybackState.ACTION_SEEK_TO
     session.setPlaybackState(
       PlaybackState.Builder()
@@ -266,6 +386,7 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
 
   private fun buildMediaNotification(state: AudioPlayerUiState): Notification {
     val openAppIntent = Intent(this, MainActivity::class.java).apply {
+      action = ACTION_OPEN_AUDIO_PLAYER
       flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
     }
     val contentPendingIntent = PendingIntent.getActivity(
@@ -276,25 +397,23 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
     )
 
     val prevPending = serviceActionPendingIntent(ACTION_PREV, 101)
+    val rewindPending = serviceActionPendingIntent(ACTION_REWIND_10, 105)
     val playPausePending = serviceActionPendingIntent(ACTION_PLAY_PAUSE, 102)
+    val forwardPending = serviceActionPendingIntent(ACTION_FORWARD_10, 106)
     val nextPending = serviceActionPendingIntent(ACTION_NEXT, 103)
     val stopPending = serviceActionPendingIntent(ACTION_STOP, 104)
 
-    val title = if (state.activeSurahNameAr.isNotBlank()) {
-      "سورة ${state.activeSurahNameAr}"
-    } else {
-      "تلاوة القرآن الكريم"
-    }
-    val text = buildString {
-      val reciter = state.activeReciterName.ifBlank {
-        state.selectedReciter()?.reciterName.orEmpty()
-      }
-      if (reciter.isNotBlank()) append(reciter)
-      if (state.activeAyahId != null) {
-        if (isNotEmpty()) append(" • ")
-        append("آية ${state.activeAyahId}")
-      }
-    }.ifBlank { "أذكاري" }
+    val fields = QuranMediaNotificationLogic.buildMetadataFields(
+      surahId = state.activeSurahId,
+      surahNameAr = state.activeSurahNameAr,
+      activeReciterName = state.activeReciterName,
+      fallbackReciterName = state.selectedReciter()?.reciterName.orEmpty(),
+      activeAyahId = state.activeAyahId,
+      isRecitingBasmalah = state.isRecitingBasmalah,
+      sleepTimerRemainingSec = state.sleepTimerRemainingSec,
+      sleepTimerUntilSurahEnd = state.sleepTimerUntilSurahEnd,
+      durationMs = state.durationMs,
+    )
 
     val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       Notification.Builder(this, CHANNEL_ID)
@@ -305,7 +424,8 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
 
     val mediaStyle = Notification.MediaStyle()
       .setMediaSession(mediaSession?.sessionToken)
-      .setShowActionsInCompactView(0, 1, 2)
+      // Compact view: Prev (0), Play/Pause (2), Next (4)
+      .setShowActionsInCompactView(0, 2, 4)
 
     val playPauseIcon = if (state.isPlaying) {
       android.R.drawable.ic_media_pause
@@ -313,16 +433,18 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
       android.R.drawable.ic_media_play
     }
     val playPauseLabel = if (state.isPlaying) "إيقاف مؤقت" else "تشغيل"
+    val (primaryColor, _, _) = resolveThemeColors()
 
-    return builder
+    builder
       .setSmallIcon(android.R.drawable.ic_media_play)
-      .setContentTitle(title)
-      .setContentText(text)
+      .setContentTitle(fields.title)
+      .setContentText(fields.artist)
       .setContentIntent(contentPendingIntent)
       .setDeleteIntent(stopPending)
-      .setOngoing(state.isPlaying)
+      .setOngoing(QuranAudioLogic.shouldKeepForegroundNotificationPinned(state.isPlaying, state.isBuffering))
       .setOnlyAlertOnce(true)
       .setVisibility(Notification.VISIBILITY_PUBLIC)
+      .setColor(primaryColor)
       .setStyle(mediaStyle)
       .addAction(
         Notification.Action.Builder(
@@ -333,9 +455,23 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
       )
       .addAction(
         Notification.Action.Builder(
+          Icon.createWithResource(this, android.R.drawable.ic_media_rew),
+          "رجوع ١٠ ثوانٍ",
+          rewindPending,
+        ).build(),
+      )
+      .addAction(
+        Notification.Action.Builder(
           Icon.createWithResource(this, playPauseIcon),
           playPauseLabel,
           playPausePending,
+        ).build(),
+      )
+      .addAction(
+        Notification.Action.Builder(
+          Icon.createWithResource(this, android.R.drawable.ic_media_ff),
+          "تقديم ١٠ ثوانٍ",
+          forwardPending,
         ).build(),
       )
       .addAction(
@@ -352,7 +488,17 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
           stopPending,
         ).build(),
       )
-      .build()
+
+    if (fields.subText.isNotBlank()) {
+      builder.setSubText(fields.subText)
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      builder.setColorized(true)
+    }
+    cachedArtworkBitmap?.takeIf { !it.isRecycled }?.let { bmp ->
+      builder.setLargeIcon(bmp)
+    }
+    return builder.build()
   }
 
   private fun serviceActionPendingIntent(action: String, requestCode: Int): PendingIntent {
@@ -386,6 +532,11 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
   }
 
   private fun stopServiceGracefully() {
+    artworkJob?.cancel()
+    artworkJob = null
+    cachedArtworkBitmap = null
+    cachedArtworkKey = null
+    lastState = null
     QuranAudioControllerHolder.activeController?.attachServiceBridge(null)
     if (isForegroundStarted) {
       runCatching {
@@ -406,6 +557,12 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
   }
 
   override fun onDestroy() {
+    artworkJob?.cancel()
+    artworkJob = null
+    cachedArtworkBitmap = null
+    cachedArtworkKey = null
+    lastState = null
+    serviceScope.cancel()
     QuranAudioControllerHolder.activeController?.let { controller ->
       controller.persistLastListenNow()
       controller.attachServiceBridge(null)
@@ -425,9 +582,12 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
   companion object {
     const val CHANNEL_ID = "quran_audio_playback_silent"
     const val NOTIFICATION_ID = 4201
+    const val ACTION_OPEN_AUDIO_PLAYER = "com.example.audio.action.OPEN_AUDIO_PLAYER"
     const val ACTION_START_OR_UPDATE = "com.example.audio.action.START_OR_UPDATE"
     const val ACTION_PLAY_PAUSE = "com.example.audio.action.PLAY_PAUSE"
     const val ACTION_PREV = "com.example.audio.action.PREV"
+    const val ACTION_REWIND_10 = "com.example.audio.action.REWIND_10"
+    const val ACTION_FORWARD_10 = "com.example.audio.action.FORWARD_10"
     const val ACTION_NEXT = "com.example.audio.action.NEXT"
     const val ACTION_STOP = "com.example.audio.action.STOP"
   }

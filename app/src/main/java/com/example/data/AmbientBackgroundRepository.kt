@@ -7,10 +7,14 @@ import android.graphics.Matrix
 import android.net.Uri
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.audio.QuranAudioLogic
 import com.example.model.AmbientBackgroundItem
+import com.example.model.SyncedAyahDisplayMode
 import com.example.model.AmbientBackgroundKind
 import com.example.model.AmbientBackgroundSerializer
 import com.example.model.BuiltInAmbientBackgrounds
@@ -29,6 +33,12 @@ private val Context.ambientBackgroundDataStore: DataStore<Preferences> by prefer
 data class PersistedAmbientBackgroundPrefs(
   val activeId: String = BuiltInAmbientBackgrounds.DEFAULT_ID,
   val customBackgrounds: List<AmbientBackgroundItem> = emptyList(),
+  val syncedDisplayMode: SyncedAyahDisplayMode = SyncedAyahDisplayMode.SINGLE_AYAH,
+  val syncedFontSizeSp: Float = QuranAudioLogic.SYNCED_DEFAULT_FONT_SIZE_SP,
+  val syncedShowTafsir: Boolean = false,
+  val syncedShowPageNumber: Boolean = false,
+  val syncedKeepScreenOn: Boolean = true,
+  val syncedWordHighlight: Boolean = false,
 )
 
 class AmbientBackgroundRepository(
@@ -36,6 +46,13 @@ class AmbientBackgroundRepository(
 ) {
   private val activeBackgroundIdKey = stringPreferencesKey("active_background_id")
   private val customBackgroundsJsonKey = stringPreferencesKey("custom_backgrounds_json")
+  // Brand-new keys for synced ayah full-screen mode (all existing keys untouched)
+  private val syncedDisplayModeKey = stringPreferencesKey("synced_ayah_display_mode")
+  private val syncedFontSizeSpKey = floatPreferencesKey("synced_ayah_font_size_sp")
+  private val syncedShowTafsirKey = booleanPreferencesKey("synced_ayah_show_tafsir")
+  private val syncedShowPageNumberKey = booleanPreferencesKey("synced_ayah_show_page_number")
+  private val syncedKeepScreenOnKey = booleanPreferencesKey("synced_ayah_keep_screen_on")
+  private val syncedWordHighlightKey = booleanPreferencesKey("synced_ayah_word_highlight")
   private val storageDir: File
     get() = File(context.filesDir, STORAGE_FOLDER_NAME).apply {
       if (!exists()) mkdirs()
@@ -61,6 +78,13 @@ class AmbientBackgroundRepository(
       PersistedAmbientBackgroundPrefs(
         activeId = resolvedActiveId,
         customBackgrounds = customItems,
+        syncedDisplayMode = SyncedAyahDisplayMode.fromId(prefs[syncedDisplayModeKey]),
+        syncedFontSizeSp = (prefs[syncedFontSizeSpKey] ?: QuranAudioLogic.SYNCED_DEFAULT_FONT_SIZE_SP)
+          .coerceIn(QuranAudioLogic.SYNCED_MIN_FONT_SIZE_SP, QuranAudioLogic.SYNCED_MAX_FONT_SIZE_SP),
+        syncedShowTafsir = prefs[syncedShowTafsirKey] ?: false,
+        syncedShowPageNumber = prefs[syncedShowPageNumberKey] ?: false,
+        syncedKeepScreenOn = prefs[syncedKeepScreenOnKey] ?: true,
+        syncedWordHighlight = prefs[syncedWordHighlightKey] ?: false,
       )
     }
 
@@ -69,6 +93,45 @@ class AmbientBackgroundRepository(
       val customItems = AmbientBackgroundSerializer.decodeCustomBackgroundsJson(prefs[customBackgroundsJsonKey])
       val valid = BuiltInAmbientBackgrounds.findById(id) != null || customItems.any { it.id == id }
       prefs[activeBackgroundIdKey] = if (valid) id else BuiltInAmbientBackgrounds.DEFAULT_ID
+    }
+  }
+
+  suspend fun setSyncedDisplayMode(mode: SyncedAyahDisplayMode) = withContext(Dispatchers.IO) {
+    context.ambientBackgroundDataStore.edit { prefs ->
+      prefs[syncedDisplayModeKey] = mode.id
+    }
+  }
+
+  suspend fun setSyncedFontSizeSp(sizeSp: Float) = withContext(Dispatchers.IO) {
+    context.ambientBackgroundDataStore.edit { prefs ->
+      prefs[syncedFontSizeSpKey] = sizeSp.coerceIn(
+        QuranAudioLogic.SYNCED_MIN_FONT_SIZE_SP,
+        QuranAudioLogic.SYNCED_MAX_FONT_SIZE_SP,
+      )
+    }
+  }
+
+  suspend fun setSyncedShowTafsir(show: Boolean) = withContext(Dispatchers.IO) {
+    context.ambientBackgroundDataStore.edit { prefs ->
+      prefs[syncedShowTafsirKey] = show
+    }
+  }
+
+  suspend fun setSyncedShowPageNumber(show: Boolean) = withContext(Dispatchers.IO) {
+    context.ambientBackgroundDataStore.edit { prefs ->
+      prefs[syncedShowPageNumberKey] = show
+    }
+  }
+
+  suspend fun setSyncedKeepScreenOn(keepOn: Boolean) = withContext(Dispatchers.IO) {
+    context.ambientBackgroundDataStore.edit { prefs ->
+      prefs[syncedKeepScreenOnKey] = keepOn
+    }
+  }
+
+  suspend fun setSyncedWordHighlight(enabled: Boolean) = withContext(Dispatchers.IO) {
+    context.ambientBackgroundDataStore.edit { prefs ->
+      prefs[syncedWordHighlightKey] = enabled
     }
   }
 

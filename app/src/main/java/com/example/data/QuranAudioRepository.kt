@@ -998,6 +998,33 @@ class QuranAudioRepository(private val context: Context) {
     emptyList()
   }
 
+  /**
+   * Loads official source-provided ayah timestamps strictly from local disk cache (zero network calls).
+   * Safe to use in offline mode.
+   */
+  suspend fun loadCachedAyahTimingsForReciter(
+    reciter: QuranReciterMoshaf,
+    surahId: Int,
+  ): List<AyahTimingEntry> = withContext(Dispatchers.IO) {
+    if (surahId !in 1..114) return@withContext emptyList()
+    ensureDirectories()
+    if (reciter.quranComChapterReciterId > 0) {
+      val qcomFile = File(timingsDir, "qcom_segments_${reciter.quranComChapterReciterId}_s${surahId}.json")
+      if (qcomFile.isFile) {
+        val cached = QuranAudioJsonParser.parseQuranComChapterSegmentsJson(readTextSafe(qcomFile), surahId)
+        if (cached.isNotEmpty()) return@withContext cached
+      }
+    }
+    if (reciter.moshafId > 0) {
+      val mp3File = File(timingsDir, "moshaf_${reciter.moshafId}_s${surahId}.json")
+      if (mp3File.isFile) {
+        val cached = QuranAudioJsonParser.parseMp3QuranAyahTimingsJson(readTextSafe(mp3File), surahId)
+        if (cached.isNotEmpty()) return@withContext cached
+      }
+    }
+    emptyList()
+  }
+
   suspend fun downloadSurah(
     reciter: QuranReciterMoshaf,
     surahId: Int,

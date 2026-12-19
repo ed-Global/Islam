@@ -72,6 +72,100 @@ object QuranAudioLogic {
   }
 
   /**
+   * Maps a playback position in ms to the 1-indexed active word index using official source-provided
+   * [AyahTimingEntry.wordSegments]. Returns null when the source provides no word segments.
+   */
+  fun findWordAtPositionMs(
+    timing: AyahTimingEntry?,
+    positionMs: Long,
+  ): Int? {
+    val segments = timing?.wordSegments
+    if (segments.isNullOrEmpty()) return null
+    val pos = positionMs.coerceAtLeast(0L)
+    for (seg in segments) {
+      if (pos >= seg.startMs && pos < seg.endMs) {
+        return seg.wordIndex
+      }
+    }
+    var lastStarted: com.example.model.WordTimingSegment? = null
+    for (seg in segments) {
+      if (pos >= seg.startMs) {
+        lastStarted = seg
+      } else {
+        break
+      }
+    }
+    return lastStarted?.wordIndex
+  }
+
+  /**
+   * Determines from real source timestamps whether playback is currently in the pre-ayah-1
+   * Basmalah recitation window. Never guesses:
+   * - Surah Al-Fatihah (1): verse 1 IS the Basmalah -> returns false.
+   * - Surah At-Tawbah (9): no Basmalah -> returns false.
+   * - Other surahs: returns true only when first timing starts after 500ms and positionMs < firstStartMs.
+   */
+  fun isRecitingBasmalahAtPositionMs(
+    surahId: Int,
+    timings: List<AyahTimingEntry>,
+    positionMs: Long,
+  ): Boolean {
+    if (surahId == 1 || surahId == 9 || timings.isEmpty()) return false
+    val firstStartMs = timings.minOfOrNull { it.startMs } ?: return false
+    if (firstStartMs <= 500L) return false
+    val pos = positionMs.coerceAtLeast(0L)
+    return pos < firstStartMs
+  }
+
+  /**
+   * Single source of truth converting media playback position into synced (surah, ayah, word, basmalah).
+   * Never estimates or fabricates timestamps.
+   */
+  fun resolveSyncedAyahPosition(
+    surahId: Int?,
+    timings: List<AyahTimingEntry>,
+    positionMs: Long,
+  ): com.example.model.SyncedAyahPosition? {
+    if (surahId == null || surahId !in 1..114 || timings.isEmpty()) return null
+    val safePos = positionMs.coerceAtLeast(0L)
+    val basmalah = isRecitingBasmalahAtPositionMs(surahId, timings, safePos)
+    val ayahId = findAyahAtPositionMs(timings, safePos) ?: return null
+    val timing = findTimingForAyah(timings, ayahId)
+    val wordIndex = if (basmalah) null else findWordAtPositionMs(timing, safePos)
+    return com.example.model.SyncedAyahPosition(
+      surahId = surahId,
+      ayahId = ayahId,
+      positionMs = safePos,
+      activeWordIndex = wordIndex,
+      isRecitingBasmalah = basmalah,
+    )
+  }
+
+  const val SYNCED_MIN_FONT_SIZE_SP = 18f
+  const val SYNCED_MAX_FONT_SIZE_SP = 42f
+  const val SYNCED_DEFAULT_FONT_SIZE_SP = 28f
+  const val SYNCED_FONT_STEP_SP = 2f
+
+  /**
+   * Auto-scales font size down slightly for long verses (e.g., Ayat al-Kursi or Al-Baqarah 282)
+   * while guaranteeing a readable floor so text is never truncated or unreadably tiny.
+   */
+  fun computeSyncedAyahFontSizeSp(
+    baseFontSizeSp: Float,
+    charCount: Int,
+  ): Float {
+    val safeBase = baseFontSizeSp.coerceIn(SYNCED_MIN_FONT_SIZE_SP, SYNCED_MAX_FONT_SIZE_SP)
+    val scale = when {
+      charCount <= 90 -> 1.0f
+      charCount <= 180 -> 0.88f
+      charCount <= 320 -> 0.78f
+      charCount <= 520 -> 0.70f
+      else -> 0.64f
+    }
+    return (safeBase * scale).coerceAtLeast(SYNCED_MIN_FONT_SIZE_SP)
+  }
+
+  /**
    * Determines whether the next surah should be played automatically after [currentSurahId] completes.
    * Stops after Surah An-Nas (114) unless [repeatMode] is [AudioRepeatMode.REPEAT_ALL].
    */

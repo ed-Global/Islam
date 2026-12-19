@@ -137,11 +137,38 @@ data class ResolvedAudioTrack(
 )
 
 @Immutable
+data class WordTimingSegment(
+  val wordIndex: Int, // 1-indexed word position from official source segments
+  val startMs: Long,
+  val endMs: Long,
+)
+
+@Immutable
 data class AyahTimingEntry(
   val surahId: Int,
   val ayahId: Int,
   val startMs: Long,
   val endMs: Long,
+  val wordSegments: List<WordTimingSegment> = emptyList(),
+)
+
+enum class SyncedAyahDisplayMode(val id: String, val labelAr: String) {
+  SINGLE_AYAH("single_ayah", "آية واحدة"),
+  SCROLLING_LIST("scrolling_list", "قائمة متتابعة");
+
+  companion object {
+    fun fromId(id: String?): SyncedAyahDisplayMode =
+      entries.firstOrNull { it.id == id } ?: SINGLE_AYAH
+  }
+}
+
+@Immutable
+data class SyncedAyahPosition(
+  val surahId: Int,
+  val ayahId: Int,
+  val positionMs: Long,
+  val activeWordIndex: Int? = null,
+  val isRecitingBasmalah: Boolean = false,
 )
 
 @Immutable
@@ -285,6 +312,8 @@ data class AudioPlayerUiState(
   // Phase أ: ayah-level playback, range repeat & highlight
   val activeAyahId: Int? = null,
   val activeAyahTimings: List<AyahTimingEntry> = emptyList(),
+  val activeWordIndex: Int? = null,
+  val isRecitingBasmalah: Boolean = false,
   val activeAyahRangeStart: Int? = null,
   val activeAyahRangeEnd: Int? = null,
   val activeAyahRepeatTotal: Int = 1, // 0 = infinite ("مفتوح")
@@ -326,6 +355,11 @@ private val StandardSurahVerseCounts = intArrayOf(
   11, 8, 3, 9, 5, 4, 7, 3, 6, 3,
   5, 4, 5, 6,
 )
+
+fun getStandardSurahVerseCount(surahId: Int): Int {
+  if (surahId !in 1..114) return 0
+  return StandardSurahVerseCounts[surahId - 1]
+}
 
 fun computeGlobalAyahNumber(
   summaries: List<SurahSummary>,
