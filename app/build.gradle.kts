@@ -84,10 +84,6 @@ secrets {
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
 abstract class GenerateAssetIntegrityTask : DefaultTask() {
-  @get:InputFiles
-  @get:PathSensitive(PathSensitivity.RELATIVE)
-  abstract val assetFiles: ConfigurableFileCollection
-
   @get:InputDirectory
   @get:PathSensitive(PathSensitivity.RELATIVE)
   abstract val assetsRootDir: DirectoryProperty
@@ -163,7 +159,6 @@ androidComponents {
       "generate${capName}AssetIntegrityManifest",
     ) {
       assetsRootDir.set(layout.projectDirectory.dir("src/main/assets"))
-      assetFiles.from(fileTree("src/main/assets"))
     }
     variant.sources.kotlin?.addGeneratedSourceDirectory(
       taskProvider,
