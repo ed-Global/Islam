@@ -549,6 +549,42 @@ fun QuranAudioControlsSheet(
         }
       }
 
+      if (audioState.activeSurahId != null) {
+        val sourceLabel = if (audioState.isPlayingOffline) "محلي" else "إنترنت"
+        val sourceColor = if (audioState.isPlayingOffline) primary else extended.mutedText
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = if (audioState.isPlayingOffline) primary.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceContainerLow,
+          border = BorderStroke(
+            1.dp,
+            if (audioState.isPlayingOffline) primary.copy(alpha = 0.35f) else extended.cardBorder.copy(alpha = 0.6f),
+          ),
+          modifier = Modifier
+            .fillMaxWidth()
+            .testTag("audio_source_indicator"),
+        ) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Text(
+              text = "مصدر الصوت",
+              style = MaterialTheme.typography.labelMedium,
+              color = extended.mutedText,
+            )
+            Text(
+              text = sourceLabel,
+              style = MaterialTheme.typography.labelLarge,
+              fontWeight = FontWeight.Bold,
+              color = sourceColor,
+            )
+          }
+        }
+      }
+
       // Selected Reciter Card
       Card(
         shape = MaterialTheme.shapes.medium,

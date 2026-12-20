@@ -213,7 +213,8 @@ class PlayFromAyahTest {
         isNetworkAvailable = false,
       ),
     )
-    assertNull(
+    assertEquals(
+      localPath,
       QuranAudioLogic.shouldUseLocalSource(
         exactLocalPath = null,
         anyOfflinePath = localPath,

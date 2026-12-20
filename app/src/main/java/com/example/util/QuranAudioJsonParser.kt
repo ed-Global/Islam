@@ -994,9 +994,9 @@ object QuranAudioJsonParser {
       )
     }
 
-    if (!isNetworkAvailable && anyOfflineDownload != null && !anyOfflinePath.isNullOrBlank()) {
+    if (anyOfflineDownload != null && !anyOfflinePath.isNullOrBlank()) {
       val alert = if (anyOfflineDownload.qualityTier != requestedTier) {
-        "أنت الآن بدون اتصال بالإنترنت؛ تم تشغيل النسخة المحفوظة محليًا بجودة ${anyOfflineDownload.displayQualityAr()}."
+        "تم تشغيل النسخة المحفوظة محليًا بجودة ${anyOfflineDownload.displayQualityAr()} (تختلف عن الجودة المختارة ${requestedTier.shortLabelAr})."
       } else {
         null
       }

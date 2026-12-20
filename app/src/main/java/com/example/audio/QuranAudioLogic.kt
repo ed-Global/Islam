@@ -271,8 +271,8 @@ object QuranAudioLogic {
 
   /**
    * Chooses whether playback should use a local offline file instead of remote streaming.
-   * Always prefers local when a valid downloaded file exists for the requested reciter/quality,
-   * or when offline and any local copy exists for the surah.
+   * Always prefers a valid downloaded file for the requested reciter/surah regardless of
+   * whether network is available or offline mode is enabled.
    */
   fun shouldUseLocalSource(
     exactLocalPath: String?,
@@ -280,7 +280,7 @@ object QuranAudioLogic {
     isNetworkAvailable: Boolean,
   ): String? {
     if (!exactLocalPath.isNullOrBlank()) return exactLocalPath
-    if (!isNetworkAvailable && !anyOfflinePath.isNullOrBlank()) return anyOfflinePath
+    if (!anyOfflinePath.isNullOrBlank()) return anyOfflinePath
     return null
   }
 

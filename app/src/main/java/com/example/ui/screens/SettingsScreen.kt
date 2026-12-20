@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
@@ -163,6 +164,10 @@ fun SettingsScreen(
   onClearAllDownloadedAudio: () -> Unit = {},
   downloadedAudios: List<com.example.model.DownloadedSurahAudio> = emptyList(),
   onDeleteAllDownloadsForReciter: (String) -> Unit = {},
+  timingsReadyCountByReciter: Map<String, Int> = emptyMap(),
+  timingsBackfillState: com.example.audio.TimingsBackfillState = com.example.audio.TimingsBackfillState(),
+  isAudioNetworkAvailable: Boolean = true,
+  onStartTimingsBackfillNow: () -> Unit = {},
   ambientBackgroundState: com.example.model.AmbientBackgroundState = com.example.model.AmbientBackgroundState(),
   onSelectAmbientBackground: (String) -> Unit = {},
   onAddCustomAmbientBackground: (Uri) -> Unit = {},
@@ -1357,10 +1362,21 @@ fun SettingsScreen(
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                       )
+                      val readyTimingsCount = (timingsReadyCountByReciter[grp.reciterKey] ?: 0)
+                        .coerceIn(0, grp.uniqueSurahCount)
                       Text(
-                        text = "${com.example.model.toArabicIndicDigits(grp.uniqueSurahCount)} من ١١٤ سورة • ${com.example.audio.QuranDownloadLogic.formatMegabytesAr(grp.totalBytes)}",
+                        text = "الصوت: ${com.example.model.toArabicIndicDigits(grp.uniqueSurahCount)} من ١١٤ • ${com.example.audio.QuranDownloadLogic.formatMegabytesAr(grp.totalBytes)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = LocalAzkarColors.current.mutedText,
+                      )
+                      Text(
+                        text = "مواضع الآيات جاهزة: ${com.example.model.toArabicIndicDigits(readyTimingsCount)} من ١١٤",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (readyTimingsCount >= grp.uniqueSurahCount && grp.uniqueSurahCount > 0) {
+                          MaterialTheme.colorScheme.primary
+                        } else {
+                          LocalAzkarColors.current.mutedText
+                        },
                       )
                     }
                     androidx.compose.material3.IconButton(
@@ -1377,6 +1393,57 @@ fun SettingsScreen(
                     }
                   }
                 }
+              }
+            }
+
+            val anyMissingTimings = reciterGroups.any { grp ->
+              val ready = timingsReadyCountByReciter[grp.reciterKey] ?: 0
+              ready < grp.uniqueSurahCount
+            }
+            if (anyMissingTimings || timingsBackfillState.isRunning || !timingsBackfillState.messageAr.isNullOrBlank()) {
+              Spacer(modifier = Modifier.height(10.dp))
+              if (offlineModeEnabled && anyMissingTimings) {
+                Text(
+                  text = "عطّل وضع عدم الاتصال مؤقتًا ليتم تجهيزها",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.tertiary,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+              }
+              if (timingsBackfillState.isRunning) {
+                androidx.compose.material3.LinearProgressIndicator(
+                  progress = { timingsBackfillState.progressFraction },
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_timings_backfill_progress"),
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                  text = "جارٍ تجهيز مواضع الآيات: ${com.example.model.toArabicIndicDigits(timingsBackfillState.completedCount)} من ${com.example.model.toArabicIndicDigits(timingsBackfillState.totalCount)}",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = LocalAzkarColors.current.mutedText,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+              } else if (!timingsBackfillState.messageAr.isNullOrBlank() && !offlineModeEnabled) {
+                Text(
+                  text = timingsBackfillState.messageAr,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = LocalAzkarColors.current.mutedText,
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+              }
+              FilledTonalButton(
+                onClick = onStartTimingsBackfillNow,
+                enabled = !offlineModeEnabled && isAudioNetworkAvailable && !timingsBackfillState.isRunning,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .height(48.dp)
+                  .testTag("settings_prepare_ayah_timings_button"),
+              ) {
+                Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("تجهيز مزامنة الآيات الآن")
               }
             }
           }

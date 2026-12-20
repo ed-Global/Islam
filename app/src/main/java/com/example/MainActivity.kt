@@ -207,6 +207,8 @@ class MainActivity : ComponentActivity() {
       val isRecitersScreenOpen by viewModel.isRecitersScreenOpen.collectAsStateWithLifecycle()
       val downloadProgressMap by viewModel.downloadProgressMap.collectAsStateWithLifecycle()
       val downloadQueueState by viewModel.downloadQueueState.collectAsStateWithLifecycle()
+      val timingsBackfillState by viewModel.timingsBackfillState.collectAsStateWithLifecycle()
+      val timingsReadyCountByReciter by viewModel.timingsReadyCountByReciter.collectAsStateWithLifecycle()
       val fullDownloadEstimate by viewModel.fullDownloadEstimate.collectAsStateWithLifecycle()
       val isEstimatingDownloadSize by viewModel.isEstimatingDownloadSize.collectAsStateWithLifecycle()
       val showFullDownloadReciterPicker by viewModel.showFullDownloadReciterPicker.collectAsStateWithLifecycle()
@@ -1191,6 +1193,12 @@ class MainActivity : ComponentActivity() {
                   onClearAllDownloadedAudio = viewModel::clearAllDownloadedSurahAudio,
                   downloadedAudios = downloadedAudios,
                   onDeleteAllDownloadsForReciter = viewModel::deleteAllDownloadsForReciter,
+                  timingsReadyCountByReciter = timingsReadyCountByReciter,
+                  timingsBackfillState = timingsBackfillState,
+                  isAudioNetworkAvailable = remember(audioUiState.offlineModeEnabled, timingsBackfillState) {
+                    viewModel.isAudioNetworkAvailable()
+                  },
+                  onStartTimingsBackfillNow = viewModel::startTimingsBackfillNow,
                   ambientBackgroundState = ambientBackgroundState,
                   onSelectAmbientBackground = viewModel::selectAmbientBackground,
                   onAddCustomAmbientBackground = viewModel::addCustomAmbientBackground,

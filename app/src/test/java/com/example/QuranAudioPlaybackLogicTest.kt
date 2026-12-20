@@ -105,7 +105,8 @@ class QuranAudioPlaybackLogicTest {
         isNetworkAvailable = false,
       ),
     )
-    assertNull(
+    assertEquals(
+      "/data/user/0/app/files/other.mp3",
       QuranAudioLogic.shouldUseLocalSource(
         exactLocalPath = null,
         anyOfflinePath = "/data/user/0/app/files/other.mp3",

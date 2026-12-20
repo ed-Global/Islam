@@ -352,6 +352,18 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     audioController.downloadProgressMap
   val downloadQueueState: StateFlow<com.example.model.FullDownloadQueueState> =
     audioController.downloadQueueState
+
+  val timingsBackfillState: StateFlow<com.example.audio.TimingsBackfillState> =
+    audioController.timingsBackfillState
+
+  val timingsReadyCountByReciter: StateFlow<Map<String, Int>> =
+    audioController.timingsReadyCountByReciter
+
+  fun startTimingsBackfillNow() = audioController.startTimingsBackfillNow()
+
+  fun refreshTimingsReadiness() = audioController.refreshTimingsReadiness()
+
+  fun isAudioNetworkAvailable(): Boolean = audioController.isAudioNetworkAvailable()
   val fullDownloadEstimate: StateFlow<com.example.model.FullDownloadEstimate?> =
     audioController.fullDownloadEstimate
   val isEstimatingDownloadSize: StateFlow<Boolean> =

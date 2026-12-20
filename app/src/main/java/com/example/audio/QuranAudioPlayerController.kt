@@ -169,7 +169,15 @@ class QuranAudioPlayerController(
   val selectedFullDownloadQuality: StateFlow<AudioQualityTier?> =
     _selectedFullDownloadQuality.asStateFlow()
 
+  private val _timingsBackfillState = MutableStateFlow(TimingsBackfillState())
+  val timingsBackfillState: StateFlow<TimingsBackfillState> = _timingsBackfillState.asStateFlow()
+
+  private val _timingsReadyCountByReciter = MutableStateFlow<Map<String, Int>>(emptyMap())
+  val timingsReadyCountByReciter: StateFlow<Map<String, Int>> = _timingsReadyCountByReciter.asStateFlow()
+
+  private var backfillJob: Job? = null
   private var estimateJob: Job? = null
+  @Volatile private var activeTimingsReciterKey: String = ""
   private val activeDownloadJobs = ConcurrentHashMap<String, Job>()
   private var mediaPlayer: MediaPlayer? = null
   private var preloadedNextPlayer: MediaPlayer? = null
@@ -243,7 +251,9 @@ class QuranAudioPlayerController(
       resolveReciter = { key -> _uiState.value.reciters.firstOrNull { it.key == key } },
       onDownloadCompleted = { _ ->
         scope.launch(Dispatchers.IO) {
-          _downloadedAudios.value = repository.loadDownloadedAudios()
+          val updated = repository.loadDownloadedAudios()
+          _downloadedAudios.value = updated
+          refreshTimingsReadinessInternal(updated)
         }
       },
     )
@@ -251,7 +261,9 @@ class QuranAudioPlayerController(
     scope.launch {
       QuranDownloadQueueManager.downloadsChangedSignal.collect { ts ->
         if (ts > 0L) {
-          _downloadedAudios.value = repository.loadDownloadedAudios()
+          val updated = repository.loadDownloadedAudios()
+          _downloadedAudios.value = updated
+          refreshTimingsReadinessInternal(updated)
         }
       }
     }
@@ -280,10 +292,14 @@ class QuranAudioPlayerController(
       if (initialDownloads.any { it.reciterKey.isBlank() }) {
         val fallbackKey = _uiState.value.selectedReciterKey
         val fallbackName = _uiState.value.selectedReciter()?.reciterName.orEmpty()
-        _downloadedAudios.value = repository.migrateLegacyDownloadsIfNeeded(
+        val migrated = repository.migrateLegacyDownloadsIfNeeded(
           defaultReciterKey = fallbackKey,
           defaultReciterName = fallbackName,
         )
+        _downloadedAudios.value = migrated
+        refreshTimingsReadinessInternal(migrated)
+      } else {
+        refreshTimingsReadinessInternal(initialDownloads)
       }
     }
 
@@ -358,6 +374,7 @@ class QuranAudioPlayerController(
         availableRiwayat = riwayat,
         selectedReciterKey = validKey,
       )
+      maybeStartAutoTimingsBackfill()
     }
   }
 
@@ -813,15 +830,25 @@ class QuranAudioPlayerController(
   private fun launchTimingsPrefetch(reciter: QuranReciterMoshaf, surahId: Int) {
     timingsFetchJob?.cancel()
     timingsFetchJob = scope.launch {
-      val timings = if (_uiState.value.offlineModeEnabled) {
-        repository.loadCachedAyahTimingsForReciter(reciter, surahId)
-      } else {
-        repository.loadAyahTimingsForReciter(reciter, surahId)
+      // Strictly read local persistent store first (zero network call when already stored).
+      var timings = when (val local = repository.loadLocalTimingsForReciter(reciter, surahId)) {
+        is TimingLoadResult.Ready -> local.data.entries
+        else -> emptyList()
       }
-      if (timings.isNotEmpty() && _uiState.value.activeSurahId == surahId) {
-        val currentPos = _uiState.value.currentPositionMs
+      if (timings.isEmpty() && !_uiState.value.offlineModeEnabled && repository.isNetworkAvailable()) {
+        val fetched = repository.fetchAndStoreTimingsForReciter(reciter, surahId)
+        if (fetched is com.example.data.TimingFetchResult.Success) {
+          timings = fetched.stored.entries
+          refreshTimingsReadiness()
+        }
+      }
+      val stateNow = _uiState.value
+      val currentReciterKey = stateNow.selectedReciter()?.key ?: stateNow.selectedReciterKey
+      if (timings.isNotEmpty() && stateNow.activeSurahId == surahId && currentReciterKey == reciter.key) {
+        activeTimingsReciterKey = reciter.key
+        val currentPos = stateNow.currentPositionMs
         val synced = QuranAudioLogic.resolveSyncedAyahPosition(surahId, timings, currentPos)
-        _uiState.value = _uiState.value.copy(
+        _uiState.value = stateNow.copy(
           activeAyahTimings = timings,
           activeAyahId = synced?.ayahId,
           activeWordIndex = synced?.activeWordIndex,
@@ -912,7 +939,7 @@ class QuranAudioPlayerController(
         QuranAudioLogic.shouldReuseActiveTimings(
           activeSurahId = currentActiveState.activeSurahId,
           targetSurahId = surahId,
-          activeReciterKey = currentActiveState.selectedReciterKey,
+          activeReciterKey = activeTimingsReciterKey,
           targetReciterKey = reciter.key,
           activeTimings = currentActiveState.activeAyahTimings,
           targetAyahId = safeStart,
@@ -924,52 +951,35 @@ class QuranAudioPlayerController(
       }
 
       val isOfflineMode = _uiState.value.offlineModeEnabled
-      if (isOfflineMode) {
-        val localTrack = repository.resolveTrackForPlayback(
-          reciter = reciter,
-          surahId = surahId,
-          requestedTier = _uiState.value.selectedQualityTier,
-          offlineModeEnabled = true,
-        )
-        if (localTrack == null) {
-          _uiState.value = _uiState.value.copy(
-            isBuffering = false,
-            isPlaying = false,
-            errorMessage = OFFLINE_NOT_DOWNLOADED_MSG,
-            canRetryLastPlayback = false,
-          )
-          notifyServiceState()
-          return@launch
+      val resolvedTrack = repository.resolveTrackForPlayback(
+        reciter = reciter,
+        surahId = surahId,
+        requestedTier = _uiState.value.selectedQualityTier,
+        offlineModeEnabled = isOfflineMode,
+      )
+
+      // 1) Read timings strictly from local persistent store first (zero network call on playback path).
+      var timings = reusableTimings.ifEmpty {
+        when (val local = repository.loadLocalTimingsForReciter(reciter, surahId)) {
+          is TimingLoadResult.Ready -> local.data.entries
+          else -> emptyList()
         }
-        val cachedTimings = reusableTimings.ifEmpty {
-          repository.loadCachedAyahTimingsForReciter(reciter, surahId)
-        }
-        val hasCachedTarget = QuranAudioLogic.findStartPositionForAyah(cachedTimings, safeStart) != null
-        if (!hasCachedTarget) {
-          _uiState.value = _uiState.value.copy(
-            isBuffering = false,
-            isPlaying = false,
-            activeAyahTimings = cachedTimings,
-            missingAyahTimingPrompt = MissingAyahTimingPrompt(
-              surahId = surahId,
-              surahNameAr = surahNameAr,
-              ayahId = safeStart,
-            ),
-            canRetryLastPlayback = false,
-          )
-          notifyServiceState()
-          return@launch
-        }
+      }
+      var hasTargetStartTiming = QuranAudioLogic.findStartPositionForAyah(timings, safeStart) != null
+
+      // If we have a local audio file or online track with ready local timings, play immediately!
+      if (hasTargetStartTiming && resolvedTrack != null) {
+        activeTimingsReciterKey = reciter.key
         _uiState.value = _uiState.value.copy(
-          activeAyahTimings = cachedTimings,
-          activeQualityLabel = localTrack.qualityLabelAr,
-          isPlayingOffline = true,
-          statusNotice = localTrack.qualityFallbackAlert,
+          activeAyahTimings = timings,
+          activeQualityLabel = resolvedTrack.qualityLabelAr,
+          isPlayingOffline = resolvedTrack.isLocalFile,
+          statusNotice = resolvedTrack.qualityFallbackAlert,
         )
         runTimedFullSurahFromAyah(
-          source = localTrack.streamOrLocalPath,
-          isLocal = true,
-          timings = cachedTimings,
+          source = resolvedTrack.streamOrLocalPath,
+          isLocal = resolvedTrack.isLocalFile,
+          timings = timings,
           startAyah = safeStart,
           endAyah = safeEnd,
           singleAyahOnly = singleAyahOnly,
@@ -978,87 +988,100 @@ class QuranAudioPlayerController(
         return@launch
       }
 
-      // 1) Try full-surah playback (preferring local offline file!) with REAL source timestamps
-      val timings = reusableTimings.ifEmpty {
-        repository.loadAyahTimingsForReciter(reciter, surahId)
-      }
-      val hasTargetStartTiming = QuranAudioLogic.findStartPositionForAyah(timings, safeStart) != null
-
-      if (hasTargetStartTiming) {
-        val resolvedTrack = repository.resolveTrackForPlayback(
-          reciter = reciter,
-          surahId = surahId,
-          requestedTier = _uiState.value.selectedQualityTier,
-          offlineModeEnabled = false,
+      val online = !isOfflineMode && repository.isNetworkAvailable()
+      if (resolvedTrack == null && !online) {
+        _uiState.value = _uiState.value.copy(
+          isBuffering = false,
+          isPlaying = false,
+          errorMessage = if (isOfflineMode) {
+            OFFLINE_NOT_DOWNLOADED_MSG
+          } else {
+            "لا يوجد اتصال بالإنترنت، وهذه السورة غير منزّلة أوفلاين لهذا القارئ."
+          },
+          canRetryLastPlayback = !isOfflineMode,
         )
-        if (resolvedTrack != null) {
-          _uiState.value = _uiState.value.copy(
-            activeAyahTimings = timings,
-            activeQualityLabel = resolvedTrack.qualityLabelAr,
-            isPlayingOffline = resolvedTrack.isLocalFile,
-            statusNotice = resolvedTrack.qualityFallbackAlert,
-          )
-          runTimedFullSurahFromAyah(
-            source = resolvedTrack.streamOrLocalPath,
-            isLocal = resolvedTrack.isLocalFile,
-            timings = timings,
-            startAyah = safeStart,
-            endAyah = safeEnd,
-            singleAyahOnly = singleAyahOnly,
-            repeatTotal = normalizedRepeat,
-          )
-          return@launch
-        }
-      }
-
-      // 2) If no source timings exist, try per-ayah MP3 stream with next-ayah preloading
-      val online = repository.isNetworkAvailable()
-      if (!online) {
-        if (!hasTargetStartTiming) {
-          _uiState.value = _uiState.value.copy(
-            isBuffering = false,
-            isPlaying = false,
-            missingAyahTimingPrompt = MissingAyahTimingPrompt(
-              surahId = surahId,
-              surahNameAr = surahNameAr,
-              ayahId = safeStart,
-            ),
-            canRetryLastPlayback = true,
-          )
-        } else {
-          _uiState.value = _uiState.value.copy(
-            isBuffering = false,
-            isPlaying = false,
-            errorMessage = "لا يوجد اتصال بالإنترنت، وهذه السورة غير منزّلة أوفلاين لهذا القارئ.",
-            canRetryLastPlayback = true,
-          )
-        }
         notifyServiceState()
         return@launch
       }
 
-      val targetEnd = safeEnd ?: totalVerses
-      val playedViaPerAyah = runPerAyahStreamingLoop(
-        reciter = reciter,
-        surahId = surahId,
-        startAyah = safeStart,
-        endAyah = targetEnd,
-        repeatTotal = normalizedRepeat,
-        isSingleAyah = singleAyahOnly,
-      )
-      if (!playedViaPerAyah && isActive) {
-        _uiState.value = _uiState.value.copy(
-          isBuffering = false,
-          isPlaying = false,
-          missingAyahTimingPrompt = MissingAyahTimingPrompt(
-            surahId = surahId,
-            surahNameAr = surahNameAr,
-            ayahId = safeStart,
-          ),
-          canRetryLastPlayback = true,
-        )
-        notifyServiceState()
+      // 2) Missing local timings: if online & offline mode OFF, fetch once with strict 3-second timeout.
+      var sourceConfirmedUnavailable = false
+      if (!hasTargetStartTiming && online) {
+        val fetched = kotlinx.coroutines.withTimeoutOrNull(3_000L) {
+          repository.fetchAndStoreTimingsForReciter(reciter, surahId, readTimeoutMs = 3_000)
+        }
+        when (fetched) {
+          is com.example.data.TimingFetchResult.Success -> {
+            timings = fetched.stored.entries
+            hasTargetStartTiming = QuranAudioLogic.findStartPositionForAyah(timings, safeStart) != null
+            refreshTimingsReadiness()
+          }
+          is com.example.data.TimingFetchResult.SourceUnavailable -> {
+            sourceConfirmedUnavailable = true
+          }
+          else -> {
+            // Timeout or transient network failure -> queue background backfill
+            maybeStartAutoTimingsBackfill()
+          }
+        }
       }
+
+      if (hasTargetStartTiming && resolvedTrack != null) {
+        activeTimingsReciterKey = reciter.key
+        _uiState.value = _uiState.value.copy(
+          activeAyahTimings = timings,
+          activeQualityLabel = resolvedTrack.qualityLabelAr,
+          isPlayingOffline = resolvedTrack.isLocalFile,
+          statusNotice = resolvedTrack.qualityFallbackAlert,
+        )
+        runTimedFullSurahFromAyah(
+          source = resolvedTrack.streamOrLocalPath,
+          isLocal = resolvedTrack.isLocalFile,
+          timings = timings,
+          startAyah = safeStart,
+          endAyah = safeEnd,
+          singleAyahOnly = singleAyahOnly,
+          repeatTotal = normalizedRepeat,
+        )
+        return@launch
+      }
+
+      // Never fall back to streaming per-ayah MP3s when a full local download exists on device!
+      // Never silently start from 0ms without explicit user confirmation.
+      if (resolvedTrack?.isLocalFile != true && online && !sourceConfirmedUnavailable) {
+        val targetEnd = safeEnd ?: totalVerses
+        val playedViaPerAyah = runPerAyahStreamingLoop(
+          reciter = reciter,
+          surahId = surahId,
+          startAyah = safeStart,
+          endAyah = targetEnd,
+          repeatTotal = normalizedRepeat,
+          isSingleAyah = singleAyahOnly,
+        )
+        if (playedViaPerAyah || !isActive) return@launch
+      }
+
+      val reason = AyahTimingsStore.resolveMissingTimingReason(
+        offlineModeEnabled = isOfflineMode,
+        isNetworkAvailable = repository.isNetworkAvailable(),
+        sourceConfirmedUnavailable = sourceConfirmedUnavailable,
+      )
+      if (!isOfflineMode && repository.isNetworkAvailable() && !sourceConfirmedUnavailable) {
+        maybeStartAutoTimingsBackfill()
+      }
+      _uiState.value = _uiState.value.copy(
+        isBuffering = false,
+        isPlaying = false,
+        activeAyahTimings = timings,
+        missingAyahTimingPrompt = MissingAyahTimingPrompt(
+          surahId = surahId,
+          surahNameAr = surahNameAr,
+          ayahId = safeStart,
+          messageAr = reason.messageAr(),
+        ),
+        canRetryLastPlayback = !isOfflineMode,
+      )
+      notifyServiceState()
     }
   }
 
@@ -1842,7 +1865,21 @@ class QuranAudioPlayerController(
     surahId: Int,
     cfg: MemorizationConfig,
   ) {
-    val timings: List<AyahTimingEntry> = repository.loadAyahTimingsForMp3Quran(reciter.moshafId, surahId)
+    val localTimings = (repository.loadLocalTimingsForReciter(reciter, surahId) as? TimingLoadResult.Ready)
+      ?.data?.entries.orEmpty()
+    val timings: List<AyahTimingEntry> = localTimings.ifEmpty {
+      if (!_uiState.value.offlineModeEnabled && repository.isNetworkAvailable()) {
+        val fetched = repository.fetchAndStoreTimingsForReciter(reciter, surahId)
+        if (fetched is com.example.data.TimingFetchResult.Success) {
+          refreshTimingsReadiness()
+          fetched.stored.entries
+        } else {
+          emptyList()
+        }
+      } else {
+        emptyList()
+      }
+    }
     if (timings.isEmpty()) {
       _uiState.value = _uiState.value.copy(
         isBuffering = false,
@@ -2605,8 +2642,169 @@ class QuranAudioPlayerController(
       },
       errorMessage = null,
     )
+    if (enabled) {
+      backfillJob?.cancel()
+      backfillJob = null
+      _timingsBackfillState.value = TimingsBackfillState(
+        isRunning = false,
+        messageAr = "عطّل وضع عدم الاتصال مؤقتًا ليتم تجهيزها",
+      )
+    }
     scope.launch(Dispatchers.IO) {
       repository.saveOfflineModeEnabled(enabled)
+      if (!enabled) {
+        maybeStartAutoTimingsBackfill()
+      }
+    }
+  }
+
+  fun isAudioNetworkAvailable(): Boolean = repository.isNetworkAvailable()
+
+  fun refreshTimingsReadiness() {
+    scope.launch(Dispatchers.IO) {
+      refreshTimingsReadinessInternal(_downloadedAudios.value)
+    }
+  }
+
+  private suspend fun refreshTimingsReadinessInternal(downloads: List<DownloadedSurahAudio>) {
+    _timingsReadyCountByReciter.value = repository.countReadyTimingsByReciter(downloads)
+  }
+
+  fun maybeStartAutoTimingsBackfill() {
+    if (_uiState.value.offlineModeEnabled) return
+    if (backfillJob?.isActive == true) return
+    if (_downloadedAudios.value.isEmpty() || _uiState.value.reciters.isEmpty()) return
+    startTimingsBackfillInternal(manualTrigger = false)
+  }
+
+  fun startTimingsBackfillNow() {
+    if (_uiState.value.offlineModeEnabled) {
+      _timingsBackfillState.value = TimingsBackfillState(
+        isRunning = false,
+        messageAr = "عطّل وضع عدم الاتصال مؤقتًا ليتم تجهيزها",
+      )
+      return
+    }
+    if (!repository.isNetworkAvailable()) {
+      _timingsBackfillState.value = TimingsBackfillState(
+        isRunning = false,
+        messageAr = "لا يوجد اتصال بالإنترنت حاليًا. سيتم تجهيز المواضع عند توفر الاتصال.",
+      )
+      return
+    }
+    if (backfillJob?.isActive == true) return
+    startTimingsBackfillInternal(manualTrigger = true)
+  }
+
+  private fun startTimingsBackfillInternal(manualTrigger: Boolean) {
+    backfillJob?.cancel()
+    backfillJob = scope.launch(Dispatchers.IO) {
+      if (_uiState.value.offlineModeEnabled || !repository.isNetworkAvailable()) return@launch
+      val downloads = _downloadedAudios.value
+      val recitersByKey = _uiState.value.reciters.associateBy { it.key }
+      val downloadedByReciter = downloads
+        .filter { it.reciterKey in recitersByKey }
+        .groupBy({ it.reciterKey }, { it.surahId })
+        .mapValues { it.value.toSet() }
+
+      val targets = AyahTimingsStore.findMissingBackfillTargets(
+        downloadedByReciter = downloadedByReciter,
+        offlineModeEnabled = _uiState.value.offlineModeEnabled,
+        isNetworkAvailable = repository.isNetworkAvailable(),
+        hasValidTimings = { key, surahId -> repository.hasValidLocalTimings(key, surahId) },
+      )
+      if (targets.isEmpty()) {
+        refreshTimingsReadinessInternal(downloads)
+        if (manualTrigger) {
+          _timingsBackfillState.value = TimingsBackfillState(
+            isRunning = false,
+            messageAr = "جميع مواضع الآيات للسور المحمّلة جاهزة محليًا.",
+          )
+        }
+        return@launch
+      }
+
+      var completed = 0
+      var failed = 0
+      var unavailable = 0
+      _timingsBackfillState.value = TimingsBackfillState(
+        isRunning = true,
+        totalCount = targets.size,
+        messageAr = "جارٍ تجهيز مواضع الآيات في الخلفية…",
+      )
+
+      try {
+        for ((reciterKey, surahId) in targets) {
+          if (_uiState.value.offlineModeEnabled || !repository.isNetworkAvailable()) {
+            _timingsBackfillState.value = TimingsBackfillState(
+              isRunning = false,
+              completedCount = completed,
+              totalCount = targets.size,
+              failedCount = failed,
+              unavailableCount = unavailable,
+              messageAr = if (_uiState.value.offlineModeEnabled) {
+                "توقف التجهيز لتفعيل وضع عدم الاتصال."
+              } else {
+                "توقف التجهيز لانقطاع الإنترنت وسيُستكمل تلقائيًا عند عودته."
+              },
+            )
+            return@launch
+          }
+          val reciter = recitersByKey[reciterKey] ?: continue
+          _timingsBackfillState.value = _timingsBackfillState.value.copy(
+            currentReciterKey = reciterKey,
+            currentSurahId = surahId,
+            completedCount = completed,
+          )
+
+          var result = repository.fetchAndStoreTimingsForReciter(reciter, surahId, readTimeoutMs = 10_000)
+          if (result is com.example.data.TimingFetchResult.NetworkOrError &&
+            !_uiState.value.offlineModeEnabled &&
+            repository.isNetworkAvailable()
+          ) {
+            delay(800L)
+            result = repository.fetchAndStoreTimingsForReciter(reciter, surahId, readTimeoutMs = 10_000)
+          }
+
+          when (result) {
+            is com.example.data.TimingFetchResult.Success -> {
+              completed++
+              refreshTimingsReadinessInternal(_downloadedAudios.value)
+            }
+            is com.example.data.TimingFetchResult.SourceUnavailable -> {
+              unavailable++
+            }
+            is com.example.data.TimingFetchResult.NetworkOrError -> {
+              failed++
+            }
+          }
+          delay(120L)
+        }
+        refreshTimingsReadinessInternal(_downloadedAudios.value)
+        _timingsBackfillState.value = TimingsBackfillState(
+          isRunning = false,
+          completedCount = completed,
+          totalCount = targets.size,
+          failedCount = failed,
+          unavailableCount = unavailable,
+          messageAr = buildString {
+            append("تم تجهيز ")
+            append(toArabicIndicDigits(completed))
+            append(" سورة")
+            if (unavailable > 0) {
+              append(" • غير متوفر لدى المصدر: ")
+              append(toArabicIndicDigits(unavailable))
+            }
+            if (failed > 0) {
+              append(" • تعذر: ")
+              append(toArabicIndicDigits(failed))
+            }
+          },
+        )
+      } catch (ce: CancellationException) {
+        _timingsBackfillState.value = _timingsBackfillState.value.copy(isRunning = false)
+        throw ce
+      }
     }
   }
 
@@ -2846,6 +3044,8 @@ class QuranAudioPlayerController(
   }
 
   fun release() {
+    backfillJob?.cancel()
+    backfillJob = null
     estimateJob?.cancel()
     activeDownloadJobs.values.forEach { it.cancel() }
     activeDownloadJobs.clear()

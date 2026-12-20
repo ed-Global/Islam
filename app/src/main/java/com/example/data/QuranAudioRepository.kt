@@ -74,6 +74,12 @@ data class DownloadCompletedResult(
   val qualityFallbackAlert: String? = null,
 )
 
+sealed class TimingFetchResult {
+  data class Success(val stored: com.example.audio.StoredAyahTimings) : TimingFetchResult()
+  data object SourceUnavailable : TimingFetchResult()
+  data object NetworkOrError : TimingFetchResult()
+}
+
 class QuranAudioRepository(appContext: Context) {
 
   private val context: Context = appContext.applicationContext ?: appContext
@@ -120,7 +126,9 @@ class QuranAudioRepository(appContext: Context) {
 
   private val rootDir = File(context.filesDir, "quran_audio")
   private val downloadsDir = File(rootDir, "downloads")
-  private val timingsDir = File(rootDir, "timings")
+  private val timingsDir = File(rootDir, "timings") // Legacy cache (read-only migration fallback)
+  private val persistentTimingsDir = File(context.filesDir, "timings")
+  private val ayahTimingsStore = com.example.audio.AyahTimingsStore(persistentTimingsDir)
   private val quranComChaptersCacheFile = File(rootDir, "catalog_qurancom_chapters_ar.json")
   private val quranComAyahRecsCacheFile = File(rootDir, "catalog_qurancom_ayah_recs_ar.json")
   private val mp3QuranCacheFile = File(rootDir, "catalog_mp3quran_ar.json")
@@ -674,15 +682,16 @@ class QuranAudioRepository(appContext: Context) {
       )
     }
 
-    // In offline mode (or no internet), play any saved quality for this reciter+surah with zero network calls
-    if (!online && anyOfflineItem != null && anyOfflineFile != null) {
+    // Local-first rule: ALWAYS use any valid downloaded copy for this (reciter, surah)
+    // regardless of whether offline mode is ON or OFF, or whether quality tier differs.
+    if (anyOfflineItem != null && anyOfflineFile != null) {
       return@withContext QuranAudioJsonParser.resolveAudioTrackForReciter(
         reciter = reciter,
         surahId = surahId,
         requestedTier = requestedTier,
         anyOfflineDownload = anyOfflineItem,
         anyOfflinePath = anyOfflineFile.absolutePath,
-        isNetworkAvailable = false,
+        isNetworkAvailable = online,
       )
     }
 
@@ -992,49 +1001,230 @@ class QuranAudioRepository(appContext: Context) {
   }
 
   /**
-   * Loads official source-provided ayah timestamps for any reciter (Quran.com segments or MP3Quran ayat_timing).
-   * Returns emptyList() when the source provides no official timestamps — never estimates.
+   * Loads validated ayah timings strictly from local persistent storage (`filesDir/timings/{reciter}/{surah}.json`).
+   * Automatically migrates valid legacy cached timings if present (zero network calls).
+   * Deletes any corrupt/truncated file discovered on read.
+   */
+  suspend fun loadLocalTimingsForReciter(
+    reciter: QuranReciterMoshaf,
+    surahId: Int,
+  ): com.example.audio.TimingLoadResult = withContext(Dispatchers.IO) {
+    if (surahId !in 1..114) return@withContext com.example.audio.TimingLoadResult.Missing
+    ensureDirectories()
+    val expectedCount = com.example.model.getStandardSurahVerseCount(surahId)
+
+    when (val primary = ayahTimingsStore.readValidated(reciter.key, surahId, expectedCount)) {
+      is com.example.audio.TimingLoadResult.Ready -> return@withContext primary
+      is com.example.audio.TimingLoadResult.CorruptDeleted -> {
+        // Attempt migration from legacy cache only if valid; otherwise return CorruptDeleted
+        val migrated = tryMigrateLegacyTimingToStore(reciter, surahId, expectedCount)
+        return@withContext if (migrated != null) {
+          com.example.audio.TimingLoadResult.Ready(migrated)
+        } else {
+          primary
+        }
+      }
+      is com.example.audio.TimingLoadResult.Missing -> {
+        val migrated = tryMigrateLegacyTimingToStore(reciter, surahId, expectedCount)
+        return@withContext if (migrated != null) {
+          com.example.audio.TimingLoadResult.Ready(migrated)
+        } else {
+          com.example.audio.TimingLoadResult.Missing
+        }
+      }
+    }
+  }
+
+  private fun tryMigrateLegacyTimingToStore(
+    reciter: QuranReciterMoshaf,
+    surahId: Int,
+    expectedCount: Int,
+  ): com.example.audio.StoredAyahTimings? {
+    if (reciter.quranComChapterReciterId > 0) {
+      val qcomFile = File(timingsDir, "qcom_segments_${reciter.quranComChapterReciterId}_s${surahId}.json")
+      if (qcomFile.isFile) {
+        val parsed = QuranAudioJsonParser.parseQuranComChapterSegmentsJson(readTextSafe(qcomFile), surahId)
+        val stored = com.example.audio.StoredAyahTimings(
+          reciterKey = reciter.key,
+          surahId = surahId,
+          source = com.example.audio.TimingSourceType.OFFICIAL_QURAN_COM,
+          expectedVerseCount = expectedCount,
+          entries = parsed,
+        )
+        if (ayahTimingsStore.saveValidated(stored)) return stored
+      }
+    }
+    if (reciter.moshafId > 0) {
+      val mp3File = File(timingsDir, "moshaf_${reciter.moshafId}_s${surahId}.json")
+      if (mp3File.isFile) {
+        val parsed = QuranAudioJsonParser.parseMp3QuranAyahTimingsJson(readTextSafe(mp3File), surahId)
+        val stored = com.example.audio.StoredAyahTimings(
+          reciterKey = reciter.key,
+          surahId = surahId,
+          source = com.example.audio.TimingSourceType.OFFICIAL_MP3QURAN,
+          expectedVerseCount = expectedCount,
+          entries = parsed,
+        )
+        if (ayahTimingsStore.saveValidated(stored)) return stored
+      }
+    }
+    return null
+  }
+
+  /**
+   * Fetches official source-provided ayah timings with an explicit [readTimeoutMs] and persists
+   * valid records to `filesDir/timings/{reciter}/{surah}.json`. Never estimates timestamps.
+   */
+  suspend fun fetchAndStoreTimingsForReciter(
+    reciter: QuranReciterMoshaf,
+    surahId: Int,
+    readTimeoutMs: Int = READ_TIMEOUT_MS,
+  ): TimingFetchResult = withContext(Dispatchers.IO) {
+    if (surahId !in 1..114) return@withContext TimingFetchResult.SourceUnavailable
+    if (reciter.quranComChapterReciterId <= 0 && reciter.moshafId <= 0) {
+      return@withContext TimingFetchResult.SourceUnavailable
+    }
+    if (!isNetworkAvailable()) return@withContext TimingFetchResult.NetworkOrError
+    ensureDirectories()
+
+    val expectedCount = com.example.model.getStandardSurahVerseCount(surahId)
+    var sawSuccessfulHttpWithoutTimings = false
+    var sawNetworkError = false
+
+    if (reciter.quranComChapterReciterId > 0) {
+      val url = "https://api.quran.com/api/v4/chapter_recitations/${reciter.quranComChapterReciterId}/$surahId?segments=true"
+      val (httpOk, raw) = fetchJsonWithStatus(url, readTimeoutMs)
+      if (!httpOk) {
+        sawNetworkError = true
+      } else if (raw != null) {
+        val parsed = QuranAudioJsonParser.parseQuranComChapterSegmentsJson(raw, surahId)
+        if (parsed.isNotEmpty()) {
+          val stored = com.example.audio.StoredAyahTimings(
+            reciterKey = reciter.key,
+            surahId = surahId,
+            source = com.example.audio.TimingSourceType.OFFICIAL_QURAN_COM,
+            expectedVerseCount = expectedCount,
+            entries = parsed,
+          )
+          if (ayahTimingsStore.saveValidated(stored)) {
+            QuranAudioJsonParser.parseQuranComChapterAudioUrl(raw, surahId)?.let { audioUrl ->
+              quranComChapterAudioUrlCache["${reciter.quranComChapterReciterId}:$surahId"] = audioUrl
+            }
+            return@withContext TimingFetchResult.Success(stored)
+          }
+          sawSuccessfulHttpWithoutTimings = true
+        } else {
+          sawSuccessfulHttpWithoutTimings = true
+        }
+      } else {
+        sawSuccessfulHttpWithoutTimings = true
+      }
+    }
+
+    if (reciter.moshafId > 0) {
+      val url = "https://www.mp3quran.net/api/v3/ayat_timing?surah=$surahId&read=${reciter.moshafId}"
+      val (httpOk, raw) = fetchJsonWithStatus(url, readTimeoutMs)
+      if (!httpOk) {
+        sawNetworkError = true
+      } else if (raw != null) {
+        val parsed = QuranAudioJsonParser.parseMp3QuranAyahTimingsJson(raw, surahId)
+        if (parsed.isNotEmpty()) {
+          val stored = com.example.audio.StoredAyahTimings(
+            reciterKey = reciter.key,
+            surahId = surahId,
+            source = com.example.audio.TimingSourceType.OFFICIAL_MP3QURAN,
+            expectedVerseCount = expectedCount,
+            entries = parsed,
+          )
+          if (ayahTimingsStore.saveValidated(stored)) {
+            return@withContext TimingFetchResult.Success(stored)
+          }
+          sawSuccessfulHttpWithoutTimings = true
+        } else {
+          sawSuccessfulHttpWithoutTimings = true
+        }
+      } else {
+        sawSuccessfulHttpWithoutTimings = true
+      }
+    }
+
+    when {
+      sawSuccessfulHttpWithoutTimings && !sawNetworkError -> TimingFetchResult.SourceUnavailable
+      else -> TimingFetchResult.NetworkOrError
+    }
+  }
+
+  fun hasValidLocalTimings(reciterKey: String, surahId: Int): Boolean =
+    ayahTimingsStore.readValidated(reciterKey, surahId) is com.example.audio.TimingLoadResult.Ready
+
+  suspend fun countReadyTimingsByReciter(
+    downloads: List<DownloadedSurahAudio>,
+  ): Map<String, Int> = withContext(Dispatchers.IO) {
+    ensureDirectories()
+    val grouped = downloads.groupBy({ it.reciterKey }, { it.surahId })
+    val result = LinkedHashMap<String, Int>(grouped.size)
+    for ((reciterKey, surahIds) in grouped) {
+      if (reciterKey.isBlank()) continue
+      result[reciterKey] = ayahTimingsStore.countReadyForSurahs(reciterKey, surahIds.toSet())
+    }
+    result
+  }
+
+  suspend fun computeTimingsStorageStats(reciterKey: String): Pair<Long, Int> = withContext(Dispatchers.IO) {
+    ensureDirectories()
+    ayahTimingsStore.computeStorageStats(reciterKey)
+  }
+
+  suspend fun inspectReciter114Report(
+    reciter: QuranReciterMoshaf,
+    downloadedAudios: List<DownloadedSurahAudio>,
+  ): List<com.example.audio.SurahTimingInspectionRow> = withContext(Dispatchers.IO) {
+    ensureDirectories()
+    val downloadedIds = downloadedAudios
+      .filter { it.reciterKey == reciter.key }
+      .map { it.surahId }
+      .toSet()
+    com.example.audio.AyahTimingsStore.inspectReciter114Report(
+      downloadedSurahIds = downloadedIds,
+      loadTiming = { surahId ->
+        (ayahTimingsStore.readValidated(reciter.key, surahId) as? com.example.audio.TimingLoadResult.Ready)?.data
+      },
+      timingFileSizeBytes = { surahId ->
+        ayahTimingsStore.getTimingFileSizeBytes(reciter.key, surahId)
+      },
+    )
+  }
+
+  /**
+   * Loads official source-provided ayah timestamps for any reciter, reading the persistent
+   * validated local store first and only fetching over network if missing.
    */
   suspend fun loadAyahTimingsForReciter(
     reciter: QuranReciterMoshaf,
     surahId: Int,
   ): List<AyahTimingEntry> = withContext(Dispatchers.IO) {
-    if (reciter.quranComChapterReciterId > 0) {
-      val qcomTimings = loadAyahTimingsForQuranCom(reciter.quranComChapterReciterId, surahId)
-      if (qcomTimings.isNotEmpty()) return@withContext qcomTimings
+    when (val local = loadLocalTimingsForReciter(reciter, surahId)) {
+      is com.example.audio.TimingLoadResult.Ready -> return@withContext local.data.entries
+      else -> Unit
     }
-    if (reciter.moshafId > 0) {
-      val mp3Timings = loadAyahTimingsForMp3Quran(reciter.moshafId, surahId)
-      if (mp3Timings.isNotEmpty()) return@withContext mp3Timings
+    when (val fetched = fetchAndStoreTimingsForReciter(reciter, surahId)) {
+      is TimingFetchResult.Success -> fetched.stored.entries
+      else -> emptyList()
     }
-    emptyList()
   }
 
   /**
-   * Loads official source-provided ayah timestamps strictly from local disk cache (zero network calls).
+   * Loads official source-provided ayah timestamps strictly from local disk storage (zero network calls).
    * Safe to use in offline mode.
    */
   suspend fun loadCachedAyahTimingsForReciter(
     reciter: QuranReciterMoshaf,
     surahId: Int,
   ): List<AyahTimingEntry> = withContext(Dispatchers.IO) {
-    if (surahId !in 1..114) return@withContext emptyList()
-    ensureDirectories()
-    if (reciter.quranComChapterReciterId > 0) {
-      val qcomFile = File(timingsDir, "qcom_segments_${reciter.quranComChapterReciterId}_s${surahId}.json")
-      if (qcomFile.isFile) {
-        val cached = QuranAudioJsonParser.parseQuranComChapterSegmentsJson(readTextSafe(qcomFile), surahId)
-        if (cached.isNotEmpty()) return@withContext cached
-      }
+    when (val local = loadLocalTimingsForReciter(reciter, surahId)) {
+      is com.example.audio.TimingLoadResult.Ready -> local.data.entries
+      else -> emptyList()
     }
-    if (reciter.moshafId > 0) {
-      val mp3File = File(timingsDir, "moshaf_${reciter.moshafId}_s${surahId}.json")
-      if (mp3File.isFile) {
-        val cached = QuranAudioJsonParser.parseMp3QuranAyahTimingsJson(readTextSafe(mp3File), surahId)
-        if (cached.isNotEmpty()) return@withContext cached
-      }
-    }
-    emptyList()
   }
 
   suspend fun downloadSurah(
@@ -1228,6 +1418,11 @@ class QuranAudioRepository(appContext: Context) {
           writeAtomicText(downloadsIndexFile, QuranAudioJsonParser.encodeDownloadedAudiosJson(updated))
         }
 
+        // Fetch and store official ayah timings in the same task without failing audio download.
+        if (loadLocalTimingsForReciter(reciter, surahId) !is com.example.audio.TimingLoadResult.Ready) {
+          runCatching { fetchAndStoreTimingsForReciter(reciter, surahId, readTimeoutMs = 10_000) }
+        }
+
         Result.success(DownloadCompletedResult(record, resolved.qualityFallbackAlert))
       } finally {
         conn.disconnect()
@@ -1362,12 +1557,23 @@ class QuranAudioRepository(appContext: Context) {
     }
   }
 
-  private fun fetchJsonOrNull(urlString: String): String? {
-    if (!QuranAudioJsonParser.isAllowedAudioUrl(urlString)) return null
-    val conn = openSafeHttpConnection(urlString, "GET", READ_TIMEOUT_MS) ?: return null
+  private fun fetchJsonOrNull(urlString: String): String? =
+    fetchJsonWithStatus(urlString, READ_TIMEOUT_MS).second
+
+  private fun fetchJsonWithStatus(urlString: String, readTimeoutMs: Int): Pair<Boolean, String?> {
+    if (!QuranAudioJsonParser.isAllowedAudioUrl(urlString)) return false to null
+    val connectTimeout = minOf(CONNECT_TIMEOUT_MS, readTimeoutMs.coerceAtLeast(1_000))
+    val conn = openSafeHttpConnection(
+      initialUrl = urlString,
+      method = "GET",
+      readTimeoutMs = readTimeoutMs,
+      connectTimeoutMs = connectTimeout,
+    ) ?: return false to null
     return try {
-      if (conn.responseCode !in 200..299) return null
-      conn.inputStream.use { input ->
+      val code = conn.responseCode
+      if (code == 404) return true to null
+      if (code !in 200..299) return false to null
+      val body = conn.inputStream.use { input ->
         val buffer = ByteArray(16 * 1024)
         val out = java.io.ByteArrayOutputStream()
         var total = 0
@@ -1375,13 +1581,14 @@ class QuranAudioRepository(appContext: Context) {
           val n = input.read(buffer)
           if (n <= 0) break
           total += n
-          if (total > MAX_JSON_RESPONSE_BYTES) return null
+          if (total > MAX_JSON_RESPONSE_BYTES) return false to null
           out.write(buffer, 0, n)
         }
         out.toString(Charsets.UTF_8.name())
       }
+      true to body
     } catch (_: Exception) {
-      null
+      false to null
     } finally {
       conn.disconnect()
     }
@@ -1392,6 +1599,7 @@ class QuranAudioRepository(appContext: Context) {
     method: String,
     readTimeoutMs: Int,
     extraHeaders: Map<String, String> = emptyMap(),
+    connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
   ): HttpURLConnection? {
     var currentUrl = QuranAudioJsonParser.normalizeHttpsAudioUrl(initialUrl) ?: return null
     for (hop in 0 until 4) {
@@ -1399,7 +1607,7 @@ class QuranAudioRepository(appContext: Context) {
       val conn = (URL(currentUrl).openConnection() as? HttpURLConnection) ?: return null
       conn.instanceFollowRedirects = false
       conn.requestMethod = method
-      conn.connectTimeout = CONNECT_TIMEOUT_MS
+      conn.connectTimeout = connectTimeoutMs
       conn.readTimeout = readTimeoutMs
       conn.setRequestProperty("User-Agent", "AzkariApp/${BuildConfig.VERSION_NAME} (Android)")
       conn.setRequestProperty("Accept", "*/*")
@@ -1432,6 +1640,7 @@ class QuranAudioRepository(appContext: Context) {
     if (!rootDir.exists()) rootDir.mkdirs()
     if (!downloadsDir.exists()) downloadsDir.mkdirs()
     if (!timingsDir.exists()) timingsDir.mkdirs()
+    if (!persistentTimingsDir.exists()) persistentTimingsDir.mkdirs()
   }
 
   private fun readTextSafe(file: File): String = try {
