@@ -175,9 +175,29 @@ class QuranAudioPlayerController(
   private val _timingsReadyCountByReciter = MutableStateFlow<Map<String, Int>>(emptyMap())
   val timingsReadyCountByReciter: StateFlow<Map<String, Int>> = _timingsReadyCountByReciter.asStateFlow()
 
+  private val _perAyahReadyByReciter = MutableStateFlow<Map<String, Set<Int>>>(emptyMap())
+  val perAyahReadyByReciter: StateFlow<Map<String, Set<Int>>> = _perAyahReadyByReciter.asStateFlow()
+
+  private val _perAyahDownloadState = MutableStateFlow(com.example.model.PerAyahDownloadState())
+  val perAyahDownloadState: StateFlow<com.example.model.PerAyahDownloadState> =
+    _perAyahDownloadState.asStateFlow()
+
+  private val _syncReport = MutableStateFlow<SyncAccuracyReport?>(null)
+  val syncReport: StateFlow<SyncAccuracyReport?> = _syncReport.asStateFlow()
+
+  private val _isRunningSyncDiagnostic = MutableStateFlow(false)
+  val isRunningSyncDiagnostic: StateFlow<Boolean> = _isRunningSyncDiagnostic.asStateFlow()
+
+  private val _syncDiagnosticProgress = MutableStateFlow<String?>(null)
+  val syncDiagnosticProgress: StateFlow<String?> = _syncDiagnosticProgress.asStateFlow()
+
+  private var perAyahDownloadJob: Job? = null
   private var backfillJob: Job? = null
   private var estimateJob: Job? = null
   @Volatile private var activeTimingsReciterKey: String = ""
+  @Volatile private var activePerAyahSession: PerAyahSessionState? = null
+  private var nextGaplessPlayer: MediaPlayer? = null
+  private var nextGaplessAyahId: Int? = null
   private val activeDownloadJobs = ConcurrentHashMap<String, Job>()
   private var mediaPlayer: MediaPlayer? = null
   private var preloadedNextPlayer: MediaPlayer? = null
@@ -472,9 +492,10 @@ class QuranAudioPlayerController(
   }
 
   fun setPlaybackSpeed(speed: Float) {
-    val clamped = speed.coerceIn(0.75f, 1.5f)
+    val clamped = speed.coerceIn(0.75f, 2.0f)
     _uiState.value = _uiState.value.copy(playbackSpeed = clamped)
     applySpeedToActivePlayer(clamped)
+    nextGaplessPlayer?.let { PerAyahGaplessHelper.applySpeedSafe(it, clamped) }
     scope.launch(Dispatchers.IO) {
       repository.savePlaybackSpeed(clamped)
     }
@@ -784,7 +805,30 @@ class QuranAudioPlayerController(
         canRetryLastPlayback = false,
         errorMessage = null,
         statusNotice = null,
+        syncUnavailableReason = null,
+        isPerAyahLocalPlayback = false,
       )
+
+      // Option C (by-construction zero-drift): ALWAYS prefer complete local per-ayah files first!
+      val perAyahManifest = repository.getPerAyahManifest(reciter.key, surahId)
+      if (perAyahManifest != null) {
+        val resolvedPos = PerAyahAudioStore.resolveAyahFromGlobalPositionMs(
+          surahId = surahId,
+          globalPositionMs = startPositionMs,
+          ayahDurationsMs = perAyahManifest.ayahDurationsMs,
+        )
+        startPerAyahGaplessPlayback(
+          reciter = reciter,
+          manifest = perAyahManifest,
+          surahNameAr = surahNameAr,
+          startAyah = resolvedPos?.ayahId ?: 1,
+          endAyah = perAyahManifest.expectedVerseCount,
+          initialOffsetWithinAyahMs = resolvedPos?.offsetWithinAyahMs ?: 0L,
+          repeatTotal = 1,
+          isSingleAyah = false,
+        )
+        return@launch
+      }
 
       val isOfflineMode = _uiState.value.offlineModeEnabled
       val resolved = repository.resolveTrackForPlayback(
@@ -844,19 +888,43 @@ class QuranAudioPlayerController(
       }
       val stateNow = _uiState.value
       val currentReciterKey = stateNow.selectedReciter()?.key ?: stateNow.selectedReciterKey
-      if (timings.isNotEmpty() && stateNow.activeSurahId == surahId && currentReciterKey == reciter.key) {
-        activeTimingsReciterKey = reciter.key
-        val currentPos = stateNow.currentPositionMs
-        val synced = QuranAudioLogic.resolveSyncedAyahPosition(surahId, timings, currentPos)
-        _uiState.value = stateNow.copy(
-          activeAyahTimings = timings,
-          activeAyahId = synced?.ayahId,
-          activeWordIndex = synced?.activeWordIndex,
-          isRecitingBasmalah = synced?.isRecitingBasmalah ?: false,
-        )
-        lastNotifiedAyahId = synced?.ayahId
-        lastNotifiedBasmalah = synced?.isRecitingBasmalah ?: false
-        notifyServiceState()
+      if (stateNow.activeSurahId == surahId && currentReciterKey == reciter.key && !stateNow.isPerAyahLocalPlayback) {
+        if (timings.isNotEmpty()) {
+          // Option B integrity gate: verify official timing end matches actual local audio duration (< 0.5%)
+          val localFile = repository.getLocalFullSurahFile(reciter.key, surahId)
+          if (localFile != null) {
+            val match = repository.validateTimingMatchesLocalAudio(localFile, timings)
+            if (!match.matchesWithinHalfPercent) {
+              activeTimingsReciterKey = ""
+              _uiState.value = stateNow.copy(
+                activeAyahTimings = emptyList(),
+                activeAyahId = null,
+                activeWordIndex = null,
+                isRecitingBasmalah = false,
+                syncUnavailableReason = SyncDiagnosticsLogic.UNAVAILABLE_SYNC_MESSAGE_AR,
+              )
+              notifyServiceState()
+              return@launch
+            }
+          }
+          activeTimingsReciterKey = reciter.key
+          val currentPos = stateNow.currentPositionMs
+          val synced = QuranAudioLogic.resolveSyncedAyahPosition(surahId, timings, currentPos)
+          _uiState.value = stateNow.copy(
+            activeAyahTimings = timings,
+            activeAyahId = synced?.ayahId,
+            activeWordIndex = synced?.activeWordIndex,
+            isRecitingBasmalah = synced?.isRecitingBasmalah ?: false,
+            syncUnavailableReason = null,
+          )
+          lastNotifiedAyahId = synced?.ayahId
+          lastNotifiedBasmalah = synced?.isRecitingBasmalah ?: false
+          notifyServiceState()
+        } else {
+          _uiState.value = stateNow.copy(
+            syncUnavailableReason = SyncDiagnosticsLogic.UNAVAILABLE_SYNC_MESSAGE_AR,
+          )
+        }
       }
     }
   }
@@ -931,8 +999,26 @@ class QuranAudioPlayerController(
         errorMessage = null,
         statusNotice = null,
         missingAyahTimingPrompt = null,
+        syncUnavailableReason = null,
+        isPerAyahLocalPlayback = false,
       )
       notifyServiceState()
+
+      // Option C: ZERO-DRIFT local per-ayah audio — exact ayah starts at 0 ms error offline!
+      val perAyahManifest = repository.getPerAyahManifest(reciter.key, surahId)
+      if (perAyahManifest != null) {
+        startPerAyahGaplessPlayback(
+          reciter = reciter,
+          manifest = perAyahManifest,
+          surahNameAr = surahNameAr,
+          startAyah = safeStart,
+          endAyah = safeEnd ?: perAyahManifest.expectedVerseCount,
+          initialOffsetWithinAyahMs = 0L,
+          repeatTotal = normalizedRepeat,
+          isSingleAyah = singleAyahOnly,
+        )
+        return@launch
+      }
 
       val currentActiveState = _uiState.value
       val reusableTimings = if (
@@ -2045,7 +2131,7 @@ class QuranAudioPlayerController(
     mp.setOnCompletionListener {
       if (!completion.isCompleted) completion.complete(Unit)
     }
-    mp.seekTo(startMs.toInt().coerceAtLeast(0))
+    PerAyahGaplessHelper.seekClosestSafe(mp, startMs)
     mp.start()
     while (scope.isActive && !completion.isCompleted) {
       val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(endMs)
@@ -2201,12 +2287,36 @@ class QuranAudioPlayerController(
   }
 
   fun seekTo(positionMs: Long) {
+    val currentState = _uiState.value
+    val perAyahSession = activePerAyahSession
+    if (perAyahSession != null && currentState.isPerAyahLocalPlayback) {
+      val resolved = PerAyahAudioStore.resolveAyahFromGlobalPositionMs(
+        surahId = perAyahSession.surahId,
+        globalPositionMs = positionMs,
+        ayahDurationsMs = perAyahSession.manifest.ayahDurationsMs,
+      ) ?: return
+      val reciter = currentState.reciters.firstOrNull { it.key == perAyahSession.reciterKey }
+        ?: currentState.selectedReciter() ?: return
+      val wasPlaying = currentState.isPlaying
+      startPerAyahGaplessPlayback(
+        reciter = reciter,
+        manifest = perAyahSession.manifest,
+        surahNameAr = currentState.activeSurahNameAr,
+        startAyah = resolved.ayahId,
+        endAyah = perAyahSession.rangeEndAyah,
+        initialOffsetWithinAyahMs = resolved.offsetWithinAyahMs,
+        repeatTotal = perAyahSession.repeatTotal,
+        isSingleAyah = perAyahSession.isSingleAyah,
+        autoStart = wasPlaying,
+      )
+      return
+    }
+
     val mp = mediaPlayer ?: return
     if (!isPlayerPrepared) return
-    val clamped = positionMs.coerceIn(0L, _uiState.value.durationMs.coerceAtLeast(0L))
+    val clamped = positionMs.coerceIn(0L, currentState.durationMs.coerceAtLeast(0L))
     runCatching {
-      mp.seekTo(clamped.toInt())
-      val currentState = _uiState.value
+      PerAyahGaplessHelper.seekClosestSafe(mp, clamped)
       val synced = QuranAudioLogic.resolveSyncedAyahPosition(
         surahId = currentState.activeSurahId,
         timings = currentState.activeAyahTimings,
@@ -2355,6 +2465,8 @@ class QuranAudioPlayerController(
       currentVolumeFactor = 1.0f
     }
     pausedByTransientFocusLoss = false
+    activePerAyahSession = null
+    releaseNextGaplessPlayer()
     releaseMediaPlayerOnly()
     releasePreloadedPlayer()
     abandonAudioFocus()
@@ -2380,6 +2492,8 @@ class QuranAudioPlayerController(
       statusNotice = if (keepNotice) _uiState.value.statusNotice else null,
       errorMessage = null,
       canRetryLastPlayback = false,
+      syncUnavailableReason = null,
+      isPerAyahLocalPlayback = false,
     )
     lastNotifiedAyahId = null
     lastNotifiedBasmalah = false
@@ -2426,44 +2540,76 @@ class QuranAudioPlayerController(
   private fun startTicker() {
     tickerJob?.cancel()
     tickerJob = scope.launch {
+      var lastPosEmitMs = 0L
       while (isActive) {
         val mp = mediaPlayer
         if (mp != null && isPlayerPrepared) {
           val currentState = _uiState.value
-          val pos = runCatching { mp.currentPosition.toLong().coerceAtLeast(0L) }.getOrDefault(currentState.currentPositionMs)
-          val dur = runCatching { mp.duration.toLong().coerceAtLeast(0L) }.getOrDefault(currentState.durationMs)
-          val synced = QuranAudioLogic.resolveSyncedAyahPosition(
-            surahId = currentState.activeSurahId,
-            timings = currentState.activeAyahTimings,
-            positionMs = pos,
-          )
-          val newAyah = synced?.ayahId ?: currentState.activeAyahId
-          val newBasmalah = synced?.isRecitingBasmalah ?: false
-          val updatedState = currentState.copy(
-            currentPositionMs = pos,
-            durationMs = if (dur > 0L) dur else currentState.durationMs,
-            activeAyahId = newAyah,
-            activeWordIndex = synced?.activeWordIndex,
-            isRecitingBasmalah = newBasmalah,
-          )
-          _uiState.value = updatedState
+          val perAyahSession = activePerAyahSession
+          val rawPos = runCatching { mp.currentPosition.toLong().coerceAtLeast(0L) }.getOrDefault(0L)
+          val pos: Long
+          val dur: Long
+          val newAyah: Int?
+          val newWord: Int?
+          val newBasmalah: Boolean
 
-          // Notify media notification/session ONLY when ayah, basmalah, or sleep-timer minute changes
-          val sleepMin = if (updatedState.sleepTimerRemainingSec > 0) {
-            (updatedState.sleepTimerRemainingSec + 59) / 60
+          if (perAyahSession != null && currentState.isPerAyahLocalPlayback) {
+            pos = PerAyahAudioStore.computeGlobalPositionMs(
+              ayahId = perAyahSession.currentAyah,
+              offsetWithinAyahMs = rawPos,
+              ayahDurationsMs = perAyahSession.manifest.ayahDurationsMs,
+            )
+            dur = perAyahSession.manifest.totalDurationMs
+            newAyah = perAyahSession.currentAyah
+            newWord = null
+            newBasmalah = false
           } else {
-            0
+            pos = rawPos
+            val reportedDur = runCatching { mp.duration.toLong().coerceAtLeast(0L) }.getOrDefault(currentState.durationMs)
+            dur = if (reportedDur > 0L) reportedDur else currentState.durationMs
+            val synced = QuranAudioLogic.resolveSyncedAyahPosition(
+              surahId = currentState.activeSurahId,
+              timings = currentState.activeAyahTimings,
+              positionMs = pos,
+            )
+            newAyah = synced?.ayahId ?: currentState.activeAyahId
+            newWord = synced?.activeWordIndex
+            newBasmalah = synced?.isRecitingBasmalah ?: false
           }
-          if (newAyah != lastNotifiedAyahId || newBasmalah != lastNotifiedBasmalah || sleepMin != lastNotifiedSleepMinute) {
-            lastNotifiedAyahId = newAyah
-            lastNotifiedBasmalah = newBasmalah
-            lastNotifiedSleepMinute = sleepMin
-            notifyServiceState()
+
+          val syncChanged = newAyah != currentState.activeAyahId ||
+            newWord != currentState.activeWordIndex ||
+            newBasmalah != currentState.isRecitingBasmalah
+          val nowMs = System.currentTimeMillis()
+          // Emit immediately on ayah/word/basmalah change (≤ 50ms media-clock poll -> meets 150ms SLA at 2x!),
+          // and throttle position-bar-only emissions to >= 180ms to avoid root recomposition flicker.
+          if (syncChanged || nowMs - lastPosEmitMs >= 180L) {
+            lastPosEmitMs = nowMs
+            val updatedState = currentState.copy(
+              currentPositionMs = pos,
+              durationMs = dur,
+              activeAyahId = newAyah,
+              activeWordIndex = newWord,
+              isRecitingBasmalah = newBasmalah,
+            )
+            _uiState.value = updatedState
+
+            val sleepMin = if (updatedState.sleepTimerRemainingSec > 0) {
+              (updatedState.sleepTimerRemainingSec + 59) / 60
+            } else {
+              0
+            }
+            if (newAyah != lastNotifiedAyahId || newBasmalah != lastNotifiedBasmalah || sleepMin != lastNotifiedSleepMinute) {
+              lastNotifiedAyahId = newAyah
+              lastNotifiedBasmalah = newBasmalah
+              lastNotifiedSleepMinute = sleepMin
+              notifyServiceState()
+            }
           }
 
           maybePersistLastListenSnapshot(force = false, overridePositionMs = pos, overrideDurationMs = dur)
         }
-        delay(200L)
+        delay(50L)
       }
     }
   }
@@ -2668,6 +2814,366 @@ class QuranAudioPlayerController(
 
   private suspend fun refreshTimingsReadinessInternal(downloads: List<DownloadedSurahAudio>) {
     _timingsReadyCountByReciter.value = repository.countReadyTimingsByReciter(downloads)
+    val allReciterKeys = (downloads.map { it.reciterKey } + _uiState.value.selectedReciterKey)
+      .filter { it.isNotBlank() }
+      .toSet()
+    _perAyahReadyByReciter.value = repository.getPerAyahReadyByReciter(allReciterKeys)
+  }
+
+  // =========================================================================
+  // v2.13.0: Gapless per-ayah local playback, diagnostics & exact re-download
+  // =========================================================================
+
+  private fun releaseNextGaplessPlayer() {
+    nextGaplessAyahId = null
+    nextGaplessPlayer?.let { mp ->
+      runCatching { mp.reset() }
+      runCatching { mp.release() }
+    }
+    nextGaplessPlayer = null
+  }
+
+  private fun resolveNextAyahInSession(session: PerAyahSessionState): Pair<Int, Int>? {
+    if (session.currentAyah < session.rangeEndAyah) {
+      return (session.currentAyah + 1) to session.repeatIndex
+    }
+    val canRepeat = session.repeatTotal == QuranAudioLogic.REPEAT_INFINITE || session.repeatIndex < session.repeatTotal
+    if (canRepeat) {
+      return session.rangeStartAyah to (session.repeatIndex + 1)
+    }
+    return null
+  }
+
+  private fun startPerAyahGaplessPlayback(
+    reciter: QuranReciterMoshaf,
+    manifest: PerAyahSurahManifest,
+    surahNameAr: String,
+    startAyah: Int,
+    endAyah: Int,
+    initialOffsetWithinAyahMs: Long,
+    repeatTotal: Int,
+    isSingleAyah: Boolean,
+    autoStart: Boolean = true,
+  ) {
+    releaseNextGaplessPlayer()
+    releaseMediaPlayerOnly()
+    releasePreloadedPlayer()
+
+    val safeStart = startAyah.coerceIn(1, manifest.expectedVerseCount)
+    val safeEnd = endAyah.coerceIn(safeStart, manifest.expectedVerseCount)
+    val session = PerAyahSessionState(
+      reciterKey = reciter.key,
+      surahId = manifest.surahId,
+      manifest = manifest,
+      currentAyah = safeStart,
+      rangeStartAyah = safeStart,
+      rangeEndAyah = safeEnd,
+      repeatTotal = repeatTotal,
+      repeatIndex = 1,
+      isSingleAyah = isSingleAyah,
+    )
+    activePerAyahSession = session
+    activeTimingsReciterKey = ""
+
+    if (!requestAudioFocus()) {
+      _uiState.value = _uiState.value.copy(
+        isBuffering = false,
+        isPlaying = false,
+        errorMessage = "تعذر الحصول على أولوية الصوت من النظام.",
+      )
+      notifyServiceState()
+      return
+    }
+    registerNoisyReceiver()
+
+    val startFile = repository.getPerAyahFile(reciter.key, manifest.surahId, safeStart)
+    try {
+      val currentMp = PerAyahGaplessHelper.buildLocalPlayer(
+        file = startFile,
+        speed = _uiState.value.playbackSpeed,
+        volume = currentVolumeFactor,
+      )
+      if (initialOffsetWithinAyahMs > 0L) {
+        PerAyahGaplessHelper.seekClosestSafe(currentMp, initialOffsetWithinAyahMs)
+      }
+      mediaPlayer = currentMp
+      isPlayerPrepared = true
+      attachPerAyahCompletionAndChainNext(currentMp, session)
+      if (autoStart) currentMp.start()
+
+      val globalPos = PerAyahAudioStore.computeGlobalPositionMs(
+        ayahId = safeStart,
+        offsetWithinAyahMs = initialOffsetWithinAyahMs,
+        ayahDurationsMs = manifest.ayahDurationsMs,
+      )
+      _uiState.value = _uiState.value.copy(
+        activeSurahId = manifest.surahId,
+        activeSurahNameAr = surahNameAr,
+        activeReciterName = reciter.reciterName,
+        activeRiwayahName = reciter.riwayahName,
+        activeQualityLabel = "مزامنة دقيقة • محلي",
+        isPlayingOffline = true,
+        isPerAyahLocalPlayback = true,
+        syncUnavailableReason = null,
+        isBuffering = false,
+        isPlaying = autoStart,
+        durationMs = manifest.totalDurationMs,
+        currentPositionMs = globalPos,
+        activeAyahId = safeStart,
+        activeWordIndex = null,
+        isRecitingBasmalah = false,
+        activeAyahTimings = emptyList(),
+        activeAyahRangeStart = if (safeStart > 1 || safeEnd < manifest.expectedVerseCount) safeStart else null,
+        activeAyahRangeEnd = if (safeStart > 1 || safeEnd < manifest.expectedVerseCount) safeEnd else null,
+        activeAyahRepeatTotal = repeatTotal,
+        activeAyahRepeatIndex = 1,
+        isSingleAyahMode = isSingleAyah,
+        errorMessage = null,
+        missingAyahTimingPrompt = null,
+        canRetryLastPlayback = false,
+      )
+      lastNotifiedAyahId = safeStart
+      lastNotifiedBasmalah = false
+      notifyServiceState()
+      maybePersistLastListenSnapshot(force = true, overridePositionMs = globalPos, overrideDurationMs = manifest.totalDurationMs)
+      if (autoStart) startTicker()
+    } catch (_: Exception) {
+      activePerAyahSession = null
+      releaseNextGaplessPlayer()
+      releaseMediaPlayerOnly()
+      _uiState.value = _uiState.value.copy(
+        isBuffering = false,
+        isPlaying = false,
+        errorMessage = "تعذر تشغيل ملفات الآيات المحلية.",
+      )
+      notifyServiceState()
+    }
+  }
+
+  private fun attachPerAyahCompletionAndChainNext(currentMp: MediaPlayer, session: PerAyahSessionState) {
+    val nextPair = resolveNextAyahInSession(session)
+    if (nextPair != null) {
+      val (nextAyah, _) = nextPair
+      val nextFile = repository.getPerAyahFile(session.reciterKey, session.surahId, nextAyah)
+      if (nextFile.isFile) {
+        runCatching {
+          val nextMp = PerAyahGaplessHelper.buildLocalPlayer(
+            file = nextFile,
+            speed = _uiState.value.playbackSpeed,
+            volume = currentVolumeFactor,
+          )
+          currentMp.setNextMediaPlayer(nextMp)
+          nextGaplessPlayer = nextMp
+          nextGaplessAyahId = nextAyah
+        }
+      }
+    }
+
+    currentMp.setOnCompletionListener { finishedMp ->
+      val active = activePerAyahSession ?: return@setOnCompletionListener
+      if (currentSessionSleepExpired || currentSessionStopByUser) {
+        releaseNextGaplessPlayer()
+        return@setOnCompletionListener
+      }
+      val upcoming = resolveNextAyahInSession(active)
+      if (upcoming == null) {
+        activePerAyahSession = null
+        releaseNextGaplessPlayer()
+        tickerJob?.cancel()
+        releaseMediaPlayerOnly()
+        handleFullSurahCompleted()
+        return@setOnCompletionListener
+      }
+
+      val (nextAyah, nextRepeatIndex) = upcoming
+      val updatedSession = active.copy(currentAyah = nextAyah, repeatIndex = nextRepeatIndex)
+      activePerAyahSession = updatedSession
+
+      val chained = nextGaplessPlayer?.takeIf { nextGaplessAyahId == nextAyah }
+      runCatching { finishedMp.release() }
+      nextGaplessPlayer = null
+      nextGaplessAyahId = null
+
+      val activePlayer = if (chained != null) {
+        PerAyahGaplessHelper.applySpeedSafe(chained, _uiState.value.playbackSpeed)
+        chained
+      } else {
+        val fallbackFile = repository.getPerAyahFile(active.reciterKey, active.surahId, nextAyah)
+        runCatching {
+          PerAyahGaplessHelper.buildLocalPlayer(
+            file = fallbackFile,
+            speed = _uiState.value.playbackSpeed,
+            volume = currentVolumeFactor,
+          ).also { it.start() }
+        }.getOrNull()
+      }
+
+      if (activePlayer == null) {
+        activePerAyahSession = null
+        _uiState.value = _uiState.value.copy(
+          isPlaying = false,
+          errorMessage = "تعذر الانتقال إلى الآية ${toArabicIndicDigits(nextAyah)}.",
+        )
+        notifyServiceState()
+        return@setOnCompletionListener
+      }
+
+      mediaPlayer = activePlayer
+      isPlayerPrepared = true
+      attachPerAyahCompletionAndChainNext(activePlayer, updatedSession)
+
+      val globalPos = PerAyahAudioStore.computeGlobalPositionMs(nextAyah, 0L, active.manifest.ayahDurationsMs)
+      _uiState.value = _uiState.value.copy(
+        activeAyahId = nextAyah,
+        activeAyahRepeatIndex = nextRepeatIndex,
+        currentPositionMs = globalPos,
+        durationMs = active.manifest.totalDurationMs,
+        isPlaying = true,
+      )
+      lastNotifiedAyahId = nextAyah
+      notifyServiceState()
+    }
+  }
+
+  fun runSyncAccuracyDiagnostic(reciterKey: String, surahId: Int, surahNameAr: String) {
+    if (_isRunningSyncDiagnostic.value) return
+    _isRunningSyncDiagnostic.value = true
+    _syncDiagnosticProgress.value = "جارٍ بدء الفحص…"
+    _syncReport.value = null
+    scope.launch {
+      try {
+        val reciter = _uiState.value.reciters.firstOrNull { it.key == reciterKey }
+        val reciterName = reciter?.reciterName
+          ?: _downloadedAudios.value.firstOrNull { it.reciterKey == reciterKey }?.reciterName
+          ?: reciterKey
+        val perAyahManifest = repository.getPerAyahManifest(reciterKey, surahId)
+        val perAyahFirstFile = perAyahManifest?.let { repository.getPerAyahFile(reciterKey, surahId, 1) }
+        val fullFile = repository.getLocalFullSurahFile(reciterKey, surahId)
+        val timings = if (reciter != null) {
+          (repository.loadLocalTimingsForReciter(reciter, surahId) as? TimingLoadResult.Ready)?.data?.entries.orEmpty()
+        } else {
+          emptyList()
+        }
+        val report = SyncDiagnosticsRunner.runDiagnostic(
+          surahId = surahId,
+          surahNameAr = surahNameAr,
+          reciterName = reciterName,
+          localFullSurahFile = fullFile,
+          perAyahManifest = perAyahManifest,
+          perAyahFirstFile = perAyahFirstFile,
+          timings = timings,
+          onProgress = { msg -> _syncDiagnosticProgress.value = msg },
+        )
+        _syncReport.value = report
+      } finally {
+        _isRunningSyncDiagnostic.value = false
+        _syncDiagnosticProgress.value = null
+      }
+    }
+  }
+
+  fun estimatePerAyahRedownloadSize(reciterKey: String, onResult: (Long) -> Unit) {
+    val reciter = _uiState.value.reciters.firstOrNull { it.key == reciterKey } ?: run {
+      onResult(0L)
+      return
+    }
+    _perAyahDownloadState.value = _perAyahDownloadState.value.copy(isEstimating = true, reciterKey = reciterKey)
+    scope.launch {
+      val bytes = repository.estimatePerAyahFullQuranBytes(
+        reciter = reciter,
+        requestedTier = _uiState.value.selectedQualityTier,
+        surahSummaries = surahSummariesProvider(),
+      )
+      _perAyahDownloadState.value = _perAyahDownloadState.value.copy(
+        isEstimating = false,
+        estimatedTotalBytes = bytes,
+      )
+      onResult(bytes)
+    }
+  }
+
+  fun startPerAyahRedownloadForReciter(reciterKey: String) {
+    val reciter = _uiState.value.reciters.firstOrNull { it.key == reciterKey } ?: return
+    if (_uiState.value.offlineModeEnabled) {
+      _perAyahDownloadState.value = com.example.model.PerAyahDownloadState(
+        isRunning = false,
+        messageAr = "عطّل وضع عدم الاتصال أولًا لتنزيل ملفات المزامنة الدقيقة.",
+      )
+      return
+    }
+    if (!repository.supportsPerAyahDownload(reciter)) {
+      _perAyahDownloadState.value = com.example.model.PerAyahDownloadState(
+        isRunning = false,
+        messageAr = SyncDiagnosticsLogic.UNAVAILABLE_SYNC_MESSAGE_AR,
+      )
+      return
+    }
+    perAyahDownloadJob?.cancel()
+    perAyahDownloadJob = scope.launch(Dispatchers.IO) {
+      val downloadedIds = _downloadedAudios.value
+        .filter { it.reciterKey == reciterKey }
+        .map { it.surahId }
+        .distinct()
+        .sorted()
+      val targets = if (downloadedIds.isNotEmpty()) downloadedIds else (1..114).toList()
+      var completed = 0
+      _perAyahDownloadState.value = com.example.model.PerAyahDownloadState(
+        isRunning = true,
+        reciterKey = reciter.key,
+        reciterName = reciter.reciterName,
+        completedSurahs = 0,
+        totalSurahs = targets.size,
+        messageAr = "جارٍ التنزيل بمزامنة دقيقة (ملف لكل آية)…",
+      )
+      val summaries = surahSummariesProvider()
+      try {
+        for (surahId in targets) {
+          if (_uiState.value.offlineModeEnabled || !repository.isNetworkAvailable()) {
+            _perAyahDownloadState.value = _perAyahDownloadState.value.copy(
+              isRunning = false,
+              completedSurahs = completed,
+              messageAr = "توقف التنزيل. يمكنك استئنافه لاحقًا دون فقدان ما اكتمل.",
+            )
+            return@launch
+          }
+          val res = repository.downloadSurahPerAyah(
+            reciter = reciter,
+            surahId = surahId,
+            requestedTier = _uiState.value.selectedQualityTier,
+            surahSummaries = summaries,
+            onAyahProgress = { done, total ->
+              _perAyahDownloadState.value = _perAyahDownloadState.value.copy(
+                currentSurahId = surahId,
+                currentAyah = done,
+                currentSurahTotalAyahs = total,
+                completedSurahs = completed,
+              )
+            },
+          )
+          if (res.isSuccess) {
+            completed++
+            refreshTimingsReadinessInternal(_downloadedAudios.value)
+          }
+        }
+        _perAyahDownloadState.value = _perAyahDownloadState.value.copy(
+          isRunning = false,
+          completedSurahs = completed,
+          messageAr = "اكتمل تنزيل ${toArabicIndicDigits(completed)} من ${toArabicIndicDigits(targets.size)} سورة بمزامنة دقيقة.",
+        )
+      } catch (ce: CancellationException) {
+        _perAyahDownloadState.value = _perAyahDownloadState.value.copy(isRunning = false)
+        throw ce
+      }
+    }
+  }
+
+  fun cancelPerAyahRedownload() {
+    perAyahDownloadJob?.cancel()
+    perAyahDownloadJob = null
+    _perAyahDownloadState.value = _perAyahDownloadState.value.copy(
+      isRunning = false,
+      messageAr = "تم إيقاف التنزيل مؤقتًا (الملفات المكتملة محفوظة).",
+    )
   }
 
   fun maybeStartAutoTimingsBackfill() {
@@ -3044,8 +3550,11 @@ class QuranAudioPlayerController(
   }
 
   fun release() {
+    perAyahDownloadJob?.cancel()
+    perAyahDownloadJob = null
     backfillJob?.cancel()
     backfillJob = null
+    releaseNextGaplessPlayer()
     estimateJob?.cancel()
     activeDownloadJobs.values.forEach { it.cancel() }
     activeDownloadJobs.clear()

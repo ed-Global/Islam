@@ -342,12 +342,33 @@ data class AudioPlayerUiState(
   // Phase 2 (v2.7.0): offline mode & full Quran download preferences
   val offlineModeEnabled: Boolean = false,
   val fullDownloadWifiOnly: Boolean = true,
+  // v2.13.0: exact-sync status (null = available or idle; non-null = show exact message)
+  val syncUnavailableReason: String? = null,
+  val isPerAyahLocalPlayback: Boolean = false,
 ) {
   fun selectedReciter(): QuranReciterMoshaf? =
     reciters.firstOrNull { it.key == selectedReciterKey } ?: reciters.firstOrNull()
 
   val isSleepTimerActive: Boolean
     get() = sleepTimerUntilSurahEnd || (sleepTimerEndEpochMs != null && sleepTimerRemainingSec > 0)
+}
+
+@Immutable
+data class PerAyahDownloadState(
+  val isEstimating: Boolean = false,
+  val isRunning: Boolean = false,
+  val reciterKey: String = "",
+  val reciterName: String = "",
+  val completedSurahs: Int = 0,
+  val totalSurahs: Int = 0,
+  val currentSurahId: Int = 0,
+  val currentAyah: Int = 0,
+  val currentSurahTotalAyahs: Int = 0,
+  val estimatedTotalBytes: Long = 0L,
+  val messageAr: String? = null,
+) {
+  val progressFraction: Float
+    get() = if (totalSurahs <= 0) 0f else (completedSurahs.toFloat() / totalSurahs.toFloat()).coerceIn(0f, 1f)
 }
 
 private val StandardSurahVerseCounts = intArrayOf(

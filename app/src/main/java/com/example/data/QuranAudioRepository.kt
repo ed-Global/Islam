@@ -41,7 +41,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 private val Context.quranAudioDataStore by preferencesDataStore(name = "quran_audio_prefs")
@@ -126,6 +128,8 @@ class QuranAudioRepository(appContext: Context) {
 
   private val rootDir = File(context.filesDir, "quran_audio")
   private val downloadsDir = File(rootDir, "downloads")
+  private val perAyahDir = File(rootDir, "per_ayah")
+  private val perAyahStore = com.example.audio.PerAyahAudioStore(perAyahDir)
   private val timingsDir = File(rootDir, "timings") // Legacy cache (read-only migration fallback)
   private val persistentTimingsDir = File(context.filesDir, "timings")
   private val ayahTimingsStore = com.example.audio.AyahTimingsStore(persistentTimingsDir)
@@ -1227,6 +1231,301 @@ class QuranAudioRepository(appContext: Context) {
     }
   }
 
+  // =========================================================================
+  // v2.13.0: Per-ayah zero-drift local audio store & parallel downloader
+  // (NEVER deletes or modifies legacy full-surah downloads in downloadsDir)
+  // =========================================================================
+
+  suspend fun getLocalFullSurahFile(reciterKey: String, surahId: Int): File? =
+    withContext(Dispatchers.IO) {
+      val match = loadDownloadedAudios().firstOrNull { it.reciterKey == reciterKey && it.surahId == surahId }
+        ?: return@withContext null
+      File(downloadsDir, match.fileName).takeIf { it.isFile && it.length() >= MIN_VALID_MP3_BYTES }
+    }
+
+  suspend fun getPerAyahManifest(reciterKey: String, surahId: Int): com.example.audio.PerAyahSurahManifest? =
+    withContext(Dispatchers.IO) {
+      ensureDirectories()
+      perAyahStore.readValidatedManifest(reciterKey, surahId)
+    }
+
+  fun getPerAyahFile(reciterKey: String, surahId: Int, ayahId: Int): File =
+    perAyahStore.ayahFile(reciterKey, surahId, ayahId)
+
+  suspend fun getPerAyahReadyByReciter(reciterKeys: Set<String>): Map<String, Set<Int>> =
+    withContext(Dispatchers.IO) {
+      ensureDirectories()
+      val out = LinkedHashMap<String, Set<Int>>()
+      for (key in reciterKeys) {
+        if (key.isBlank()) continue
+        val ids = perAyahStore.listReadySurahIds(key)
+        if (ids.isNotEmpty()) out[key] = ids
+      }
+      out
+    }
+
+  fun supportsPerAyahDownload(reciter: QuranReciterMoshaf): Boolean =
+    reciter.quranComAyahRecitationId > 0 ||
+      reciter.source == ReciterAudioSource.ALQURAN_CLOUD ||
+      reciter.fallbackEditionIdentifier.isNotBlank()
+
+  /**
+   * Checks whether [timings] match the actual frame-counted duration of [localFile] within 0.5%.
+   */
+  suspend fun validateTimingMatchesLocalAudio(
+    localFile: File,
+    timings: List<AyahTimingEntry>,
+  ): com.example.audio.TimingDurationMatchResult = withContext(Dispatchers.IO) {
+    val timingEnd = timings.maxOfOrNull { it.endMs } ?: 0L
+    val actualDur = com.example.audio.SyncDiagnosticsRunner.measureExtractorDurationMs(localFile)
+    com.example.audio.SyncDiagnosticsLogic.evaluateTimingDurationMatch(timingEnd, actualDur)
+  }
+
+  /**
+   * Estimates the total full-Quran download size for per-ayah files by probing real file sizes
+   * of Surah Al-Fatihah (7 ayahs) from the reciter's actual per-ayah source.
+   */
+  suspend fun estimatePerAyahFullQuranBytes(
+    reciter: QuranReciterMoshaf,
+    requestedTier: AudioQualityTier,
+    surahSummaries: List<com.example.model.SurahSummary>,
+  ): Long = withContext(Dispatchers.IO) {
+    if (!isNetworkAvailable() || !supportsPerAyahDownload(reciter)) return@withContext 0L
+    val urls = resolvePerAyahSurahUrls(reciter, 1, requestedTier, surahSummaries)?.first ?: return@withContext 0L
+    var sampleBytes = 0L
+    var sampleCount = 0
+    for (ayah in 1..minOf(7, urls.size)) {
+      val url = urls[ayah] ?: continue
+      val len = probeContentLengthOrNull(url)
+      if (len != null && len > 0L) {
+        sampleBytes += len
+        sampleCount++
+      }
+    }
+    com.example.audio.PerAyahAudioStore.estimateFullQuranBytes(sampleBytes, sampleCount)
+  }
+
+  private suspend fun resolvePerAyahSurahUrls(
+    reciter: QuranReciterMoshaf,
+    surahId: Int,
+    requestedTier: AudioQualityTier,
+    surahSummaries: List<com.example.model.SurahSummary>,
+  ): Pair<Map<Int, String>, com.example.audio.PerAyahSourceType>? {
+    val expected = com.example.model.getStandardSurahVerseCount(surahId)
+    if (expected <= 0) return null
+
+    if (reciter.quranComAyahRecitationId > 0) {
+      val qcom = resolveQuranComAyahAudioUrls(reciter, surahId)
+      if (qcom.size >= expected) {
+        return qcom to com.example.audio.PerAyahSourceType.QURAN_COM_BY_CHAPTER
+      }
+    }
+
+    val editionId = when {
+      reciter.source == ReciterAudioSource.ALQURAN_CLOUD -> reciter.editionIdentifier
+      reciter.fallbackEditionIdentifier.isNotBlank() -> reciter.fallbackEditionIdentifier
+      else -> return null
+    }
+    val bitrate = resolveEffectivePerAyahBitrate(reciter, editionId, requestedTier, surahSummaries)
+    val map = LinkedHashMap<Int, String>(expected)
+    for (ayah in 1..expected) {
+      val globalNum = com.example.model.computeGlobalAyahNumber(surahSummaries, surahId, ayah)
+      val url = QuranAudioJsonParser.buildAlQuranAyahUrl(editionId, globalNum, bitrate) ?: return null
+      map[ayah] = url
+    }
+    return map to com.example.audio.PerAyahSourceType.ISLAMIC_NETWORK_CDN
+  }
+
+  private fun resolveEffectivePerAyahBitrate(
+    reciter: QuranReciterMoshaf,
+    editionId: String,
+    requestedTier: AudioQualityTier,
+    surahSummaries: List<com.example.model.SurahSummary>,
+  ): Int {
+    val probeGlobal = com.example.model.computeGlobalAyahNumber(surahSummaries, 1, 1)
+    val candidates = buildList {
+      requestedTier.preferredBitrates.forEach { if (it !in this) add(it) }
+      reciter.availableBitratesKbps.sortedDescending().forEach { if (it !in this) add(it) }
+      listOf(128, 64, 192, 48, 32).forEach { if (it !in this) add(it) }
+    }
+    for (br in candidates) {
+      val url = QuranAudioJsonParser.buildAlQuranAyahUrl(editionId, probeGlobal, br) ?: continue
+      if (isUrlReachable(url)) return br
+    }
+    return 128
+  }
+
+  /**
+   * Downloads all ayahs of [surahId] as separate local MP3 files using 4 concurrent connections,
+   * resuming existing valid files, verifying headers & real durations, and writing `manifest.json`.
+   */
+  suspend fun downloadSurahPerAyah(
+    reciter: QuranReciterMoshaf,
+    surahId: Int,
+    requestedTier: AudioQualityTier,
+    surahSummaries: List<com.example.model.SurahSummary>,
+    onAyahProgress: (doneAyahs: Int, totalAyahs: Int) -> Unit,
+  ): Result<com.example.audio.PerAyahSurahManifest> = withContext(Dispatchers.IO) {
+    if (!isNetworkAvailable()) {
+      return@withContext Result.failure(IOException("لا يوجد اتصال بالإنترنت."))
+    }
+    if (!supportsPerAyahDownload(reciter)) {
+      return@withContext Result.failure(IOException("هذا القارئ لا يدعم التنزيل آية بآية."))
+    }
+    ensureDirectories()
+
+    val existing = perAyahStore.readValidatedManifest(reciter.key, surahId)
+    if (existing != null) {
+      onAyahProgress(existing.expectedVerseCount, existing.expectedVerseCount)
+      return@withContext Result.success(existing)
+    }
+
+    val (urlMap, sourceType) = resolvePerAyahSurahUrls(reciter, surahId, requestedTier, surahSummaries)
+      ?: return@withContext Result.failure(IOException("تعذر الحصول على روابط الآيات لهذا القارئ."))
+
+    val expected = com.example.model.getStandardSurahVerseCount(surahId)
+    val dir = perAyahStore.surahDir(reciter.key, surahId)
+    if (!dir.exists()) dir.mkdirs()
+
+    val semaphore = Semaphore(4)
+    val durations = LongArray(expected)
+    val sizes = LongArray(expected)
+    val completedCounter = java.util.concurrent.atomic.AtomicInteger(0)
+    var firstError: Throwable? = null
+
+    coroutineScope {
+      (1..expected).map { ayah ->
+        async {
+          semaphore.withPermit {
+            currentCoroutineContext().ensureActive()
+            val targetFile = perAyahStore.ayahFile(reciter.key, surahId, ayah)
+            if (targetFile.isFile && targetFile.length() >= com.example.audio.PerAyahAudioStore.MIN_VALID_AYAH_BYTES && hasValidAudioHeader(targetFile)) {
+              val dur = measureLocalAyahDurationMs(targetFile)
+              if (dur > 0L) {
+                durations[ayah - 1] = dur
+                sizes[ayah - 1] = targetFile.length()
+                onAyahProgress(completedCounter.incrementAndGet(), expected)
+                return@withPermit
+              }
+            }
+
+            val url = urlMap[ayah] ?: run {
+              firstError = IOException("رابط الآية $ayah غير متوفر.")
+              return@withPermit
+            }
+            var ok = false
+            for (attempt in 1..3) {
+              if (downloadSingleAyahFile(url, targetFile)) {
+                val dur = measureLocalAyahDurationMs(targetFile)
+                if (dur > 0L) {
+                  durations[ayah - 1] = dur
+                  sizes[ayah - 1] = targetFile.length()
+                  ok = true
+                  break
+                } else {
+                  runCatching { targetFile.delete() }
+                }
+              }
+              if (attempt < 3) kotlinx.coroutines.delay(350L)
+            }
+            if (!ok) {
+              if (firstError == null) {
+                firstError = IOException("تعذر تنزيل الآية $ayah من سورة $surahId.")
+              }
+            } else {
+              onAyahProgress(completedCounter.incrementAndGet(), expected)
+            }
+          }
+        }
+      }.forEach { it.await() }
+    }
+
+    val err = firstError
+    if (err != null || durations.any { it <= 0L }) {
+      return@withContext Result.failure(err ?: IOException("بعض ملفات الآيات لم تكتمل."))
+    }
+
+    val manifest = com.example.audio.PerAyahSurahManifest(
+      reciterKey = reciter.key,
+      surahId = surahId,
+      source = sourceType,
+      expectedVerseCount = expected,
+      ayahDurationsMs = durations.toList(),
+      totalBytes = sizes.sum(),
+    )
+    if (!perAyahStore.saveManifest(manifest)) {
+      return@withContext Result.failure(IOException("تعذر حفظ فهرس الآيات محليًا."))
+    }
+    Result.success(manifest)
+  }
+
+  private fun downloadSingleAyahFile(urlString: String, target: File): Boolean {
+    if (!QuranAudioJsonParser.isAllowedAudioUrl(urlString)) return false
+    val tmp = File(target.parentFile, "${target.name}.part")
+    val conn = openSafeHttpConnection(urlString, "GET", readTimeoutMs = 15_000, connectTimeoutMs = 8_000)
+      ?: return false
+    return try {
+      if (conn.responseCode !in 200..299) return false
+      conn.inputStream.use { input ->
+        FileOutputStream(tmp).use { output ->
+          val buf = ByteArray(16 * 1024)
+          while (true) {
+            val n = input.read(buf)
+            if (n <= 0) break
+            output.write(buf, 0, n)
+          }
+          output.flush()
+        }
+      }
+      if (tmp.length() < com.example.audio.PerAyahAudioStore.MIN_VALID_AYAH_BYTES || !hasValidAudioHeader(tmp)) {
+        runCatching { tmp.delete() }
+        return false
+      }
+      if (target.exists()) target.delete()
+      if (!tmp.renameTo(target)) {
+        tmp.copyTo(target, overwrite = true)
+        tmp.delete()
+      }
+      true
+    } catch (_: Exception) {
+      runCatching { tmp.delete() }
+      false
+    } finally {
+      conn.disconnect()
+    }
+  }
+
+  private fun measureLocalAyahDurationMs(file: File): Long {
+    val mmr = android.media.MediaMetadataRetriever()
+    val fromMmr = try {
+      mmr.setDataSource(file.absolutePath)
+      mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+    } catch (_: Exception) {
+      0L
+    } finally {
+      runCatching { mmr.release() }
+    }
+    if (fromMmr > 0L) return fromMmr
+    return com.example.audio.SyncDiagnosticsRunner.measureExtractorDurationMs(file)
+  }
+
+  private fun probeContentLengthOrNull(urlString: String): Long? {
+    if (!QuranAudioJsonParser.isAllowedAudioUrl(urlString)) return null
+    val conn = openSafeHttpConnection(urlString, "HEAD", readTimeoutMs = PROBE_TIMEOUT_MS, connectTimeoutMs = PROBE_TIMEOUT_MS)
+      ?: return null
+    return try {
+      if (conn.responseCode in 200..299) {
+        conn.contentLengthLong.takeIf { it > 0L }
+      } else {
+        null
+      }
+    } catch (_: Exception) {
+      null
+    } finally {
+      conn.disconnect()
+    }
+  }
+
   suspend fun downloadSurah(
     reciter: QuranReciterMoshaf,
     surahId: Int,
@@ -1639,6 +1938,7 @@ class QuranAudioRepository(appContext: Context) {
   private fun ensureDirectories() {
     if (!rootDir.exists()) rootDir.mkdirs()
     if (!downloadsDir.exists()) downloadsDir.mkdirs()
+    if (!perAyahDir.exists()) perAyahDir.mkdirs()
     if (!timingsDir.exists()) timingsDir.mkdirs()
     if (!persistentTimingsDir.exists()) persistentTimingsDir.mkdirs()
   }

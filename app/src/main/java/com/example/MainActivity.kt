@@ -125,6 +125,7 @@ private enum class SettingsSubScreen {
   MAIN,
   NOTIFICATIONS,
   BATTERY_GUIDE,
+  SYNC_DIAGNOSTICS,
 }
 
 private data class NavDestination(
@@ -209,6 +210,11 @@ class MainActivity : ComponentActivity() {
       val downloadQueueState by viewModel.downloadQueueState.collectAsStateWithLifecycle()
       val timingsBackfillState by viewModel.timingsBackfillState.collectAsStateWithLifecycle()
       val timingsReadyCountByReciter by viewModel.timingsReadyCountByReciter.collectAsStateWithLifecycle()
+      val perAyahReadyByReciter by viewModel.perAyahReadyByReciter.collectAsStateWithLifecycle()
+      val perAyahDownloadState by viewModel.perAyahDownloadState.collectAsStateWithLifecycle()
+      val syncReport by viewModel.syncReport.collectAsStateWithLifecycle()
+      val isRunningSyncDiagnostic by viewModel.isRunningSyncDiagnostic.collectAsStateWithLifecycle()
+      val syncDiagnosticProgress by viewModel.syncDiagnosticProgress.collectAsStateWithLifecycle()
       val fullDownloadEstimate by viewModel.fullDownloadEstimate.collectAsStateWithLifecycle()
       val isEstimatingDownloadSize by viewModel.isEstimatingDownloadSize.collectAsStateWithLifecycle()
       val showFullDownloadReciterPicker by viewModel.showFullDownloadReciterPicker.collectAsStateWithLifecycle()
@@ -1199,6 +1205,12 @@ class MainActivity : ComponentActivity() {
                     viewModel.isAudioNetworkAvailable()
                   },
                   onStartTimingsBackfillNow = viewModel::startTimingsBackfillNow,
+                  perAyahReadyByReciter = perAyahReadyByReciter,
+                  perAyahDownloadState = perAyahDownloadState,
+                  onEstimatePerAyahSize = viewModel::estimatePerAyahRedownloadSize,
+                  onStartPerAyahRedownload = viewModel::startPerAyahRedownloadForReciter,
+                  onCancelPerAyahRedownload = viewModel::cancelPerAyahRedownload,
+                  onOpenSyncDiagnostics = { settingsSubScreen = SettingsSubScreen.SYNC_DIAGNOSTICS },
                   ambientBackgroundState = ambientBackgroundState,
                   onSelectAmbientBackground = viewModel::selectAmbientBackground,
                   onAddCustomAmbientBackground = viewModel::addCustomAmbientBackground,
@@ -1245,6 +1257,18 @@ class MainActivity : ComponentActivity() {
                   onSaveScroll = { idx, off ->
                     viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_SETTINGS_BATTERY_GUIDE, idx, off)
                   },
+                  modifier = modifier,
+                )
+
+                SettingsSubScreen.SYNC_DIAGNOSTICS -> com.example.ui.screens.SyncDiagnosticsScreen(
+                  downloadedAudios = downloadedAudios,
+                  perAyahReadyByReciter = perAyahReadyByReciter,
+                  activeSurahId = audioUiState.activeSurahId,
+                  isRunning = isRunningSyncDiagnostic,
+                  progressMessage = syncDiagnosticProgress,
+                  report = syncReport,
+                  onRunTest = viewModel::runSyncAccuracyDiagnostic,
+                  onBack = { settingsSubScreen = SettingsSubScreen.MAIN },
                   modifier = modifier,
                 )
               }

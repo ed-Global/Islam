@@ -364,6 +364,33 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   fun refreshTimingsReadiness() = audioController.refreshTimingsReadiness()
 
   fun isAudioNetworkAvailable(): Boolean = audioController.isAudioNetworkAvailable()
+
+  val perAyahReadyByReciter: StateFlow<Map<String, Set<Int>>> =
+    audioController.perAyahReadyByReciter
+
+  val perAyahDownloadState: StateFlow<com.example.model.PerAyahDownloadState> =
+    audioController.perAyahDownloadState
+
+  val syncReport: StateFlow<com.example.audio.SyncAccuracyReport?> =
+    audioController.syncReport
+
+  val isRunningSyncDiagnostic: StateFlow<Boolean> =
+    audioController.isRunningSyncDiagnostic
+
+  val syncDiagnosticProgress: StateFlow<String?> =
+    audioController.syncDiagnosticProgress
+
+  fun runSyncAccuracyDiagnostic(reciterKey: String, surahId: Int, surahNameAr: String) =
+    audioController.runSyncAccuracyDiagnostic(reciterKey, surahId, surahNameAr)
+
+  fun estimatePerAyahRedownloadSize(reciterKey: String, onResult: (Long) -> Unit) =
+    audioController.estimatePerAyahRedownloadSize(reciterKey, onResult)
+
+  fun startPerAyahRedownloadForReciter(reciterKey: String) =
+    audioController.startPerAyahRedownloadForReciter(reciterKey)
+
+  fun cancelPerAyahRedownload() =
+    audioController.cancelPerAyahRedownload()
   val fullDownloadEstimate: StateFlow<com.example.model.FullDownloadEstimate?> =
     audioController.fullDownloadEstimate
   val isEstimatingDownloadSize: StateFlow<Boolean> =

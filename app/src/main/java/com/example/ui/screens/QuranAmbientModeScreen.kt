@@ -534,8 +534,10 @@ fun QuranAmbientModeScreen(
         .safeDrawingPadding(),
     ) {
       val isLandscapeWide = maxWidth > maxHeight && maxWidth >= 560.dp
+      val syncUnavailableReason = audioState.syncUnavailableReason
       val showScrollingList =
-        syncedPrefs.syncedDisplayMode == SyncedAyahDisplayMode.SCROLLING_LIST &&
+        syncUnavailableReason.isNullOrBlank() &&
+          syncedPrefs.syncedDisplayMode == SyncedAyahDisplayMode.SCROLLING_LIST &&
           surahContent != null &&
           surahContent.verses.isNotEmpty()
 
@@ -672,7 +674,7 @@ fun QuranAmbientModeScreen(
             AnimatedContent(
               targetState = Triple(
                 if (audioState.isRecitingBasmalah) 0 else activeAyahId,
-                resolvedAyahText,
+                if (!syncUnavailableReason.isNullOrBlank()) null else resolvedAyahText,
                 audioState.activeWordIndex,
               ),
               transitionSpec = {
@@ -685,7 +687,17 @@ fun QuranAmbientModeScreen(
               contentKey = { it.first to it.second },
               label = "ambient_ayah_fade_landscape",
             ) { (_, text, wordIdx) ->
-              if (!text.isNullOrBlank()) {
+              if (!syncUnavailableReason.isNullOrBlank()) {
+                Text(
+                  text = syncUnavailableReason,
+                  style = MaterialTheme.typography.titleMedium.copy(shadow = softTextShadow),
+                  color = Color.White.copy(alpha = 0.88f),
+                  textAlign = TextAlign.Center,
+                  modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .testTag("ambient_sync_unavailable_message"),
+                )
+              } else if (!text.isNullOrBlank()) {
                 Column(
                   modifier = Modifier.fillMaxWidth(),
                   verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -760,7 +772,19 @@ fun QuranAmbientModeScreen(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
           )
-          if (!resolvedAyahText.isNullOrBlank()) {
+          if (!syncUnavailableReason.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(18.dp))
+            Text(
+              text = syncUnavailableReason,
+              style = MaterialTheme.typography.bodyLarge.copy(shadow = softTextShadow),
+              color = Color.White.copy(alpha = 0.88f),
+              textAlign = TextAlign.Center,
+              modifier = Modifier
+                .widthIn(max = 520.dp)
+                .padding(horizontal = 16.dp)
+                .testTag("ambient_sync_unavailable_message"),
+            )
+          } else if (!resolvedAyahText.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(18.dp))
             AnimatedContent(
               targetState = Triple(

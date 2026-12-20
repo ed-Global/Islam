@@ -168,6 +168,12 @@ fun SettingsScreen(
   timingsBackfillState: com.example.audio.TimingsBackfillState = com.example.audio.TimingsBackfillState(),
   isAudioNetworkAvailable: Boolean = true,
   onStartTimingsBackfillNow: () -> Unit = {},
+  perAyahReadyByReciter: Map<String, Set<Int>> = emptyMap(),
+  perAyahDownloadState: com.example.model.PerAyahDownloadState = com.example.model.PerAyahDownloadState(),
+  onEstimatePerAyahSize: (String, (Long) -> Unit) -> Unit = { _, _ -> },
+  onStartPerAyahRedownload: (String) -> Unit = {},
+  onCancelPerAyahRedownload: () -> Unit = {},
+  onOpenSyncDiagnostics: () -> Unit = {},
   ambientBackgroundState: com.example.model.AmbientBackgroundState = com.example.model.AmbientBackgroundState(),
   onSelectAmbientBackground: (String) -> Unit = {},
   onAddCustomAmbientBackground: (Uri) -> Unit = {},
@@ -185,6 +191,11 @@ fun SettingsScreen(
   var confirmResetLifetime by rememberSaveable { mutableStateOf(false) }
   var confirmClearAllDownloads by rememberSaveable { mutableStateOf(false) }
   var pendingDeleteReciterGroup by remember { mutableStateOf<com.example.audio.QuranDownloadLogic.ReciterDownloadGroup?>(null) }
+  var pendingPerAyahReciterGroup by remember { mutableStateOf<com.example.audio.QuranDownloadLogic.ReciterDownloadGroup?>(null) }
+  var pendingPerAyahEstimatedBytes by remember { mutableStateOf<Long?>(null) }
+  var pendingPerAyahEstimating by remember { mutableStateOf(false) }
+  var versionTapCount by remember { mutableStateOf(0) }
+  var lastVersionTapAtMs by remember { mutableStateOf(0L) }
   var showCountryDialog by rememberSaveable { mutableStateOf(false) }
   var showMethodDialog by rememberSaveable { mutableStateOf(false) }
   var backupInput by rememberSaveable { mutableStateOf("") }
@@ -214,6 +225,75 @@ fun SettingsScreen(
       onConfirmDelete = {
         onDeleteAllDownloadsForReciter(grp.reciterKey)
         pendingDeleteReciterGroup = null
+      },
+    )
+  }
+
+  pendingPerAyahReciterGroup?.let { grp ->
+    AlertDialog(
+      onDismissRequest = {
+        pendingPerAyahReciterGroup = null
+        pendingPerAyahEstimatedBytes = null
+        pendingPerAyahEstimating = false
+      },
+      title = { Text("إعادة التنزيل بمزامنة دقيقة") },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "سيتم تنزيل تلاوة ${grp.reciterName} كملف صوت مستقل لكل آية في مجلد جديد، ما يضمن مزامنة دقيقة بالبناء بدون أي انحراف متراكم أو الحاجة لتوقيتات خارجية.",
+            style = MaterialTheme.typography.bodyMedium,
+          )
+          val sizeText = when {
+            pendingPerAyahEstimating -> "جارٍ حساب الحجم المتوقع من المصدر…"
+            pendingPerAyahEstimatedBytes != null && pendingPerAyahEstimatedBytes!! > 0L ->
+              "الحجم التقريبي للمصحف كاملاً: ${com.example.audio.QuranDownloadLogic.formatMegabytesAr(pendingPerAyahEstimatedBytes!!)}"
+            else -> "تعذّر تقدير الحجم حالياً (قد لا يدعم هذا القارئ التنزيل لكل آية أو لا يوجد اتصال)."
+          }
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = sizeText,
+              style = MaterialTheme.typography.bodySmall,
+              fontWeight = FontWeight.SemiBold,
+              color = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.padding(10.dp),
+            )
+          }
+          Text(
+            text = "لن يتم حذف الملفات المحمّلة القديمة تلقائياً؛ ستبقى كما هي إلى أن تقرر حذفها بنفسك.",
+            style = MaterialTheme.typography.labelSmall,
+            color = LocalAzkarColors.current.mutedText,
+          )
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            val key = grp.reciterKey
+            pendingPerAyahReciterGroup = null
+            pendingPerAyahEstimatedBytes = null
+            pendingPerAyahEstimating = false
+            onStartPerAyahRedownload(key)
+          },
+          enabled = !offlineModeEnabled && isAudioNetworkAvailable && !perAyahDownloadState.isRunning,
+          modifier = Modifier.testTag("settings_confirm_per_ayah_redownload_button"),
+        ) {
+          Text("بدء التنزيل")
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = {
+            pendingPerAyahReciterGroup = null
+            pendingPerAyahEstimatedBytes = null
+            pendingPerAyahEstimating = false
+          },
+        ) {
+          Text("إلغاء")
+        }
       },
     )
   }
@@ -1347,50 +1427,141 @@ fun SettingsScreen(
                   border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder.copy(alpha = 0.6f)),
                   modifier = Modifier.fillMaxWidth(),
                 ) {
-                  Row(
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                  Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 4.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                          text = grp.reciterName,
+                          style = MaterialTheme.typography.bodyMedium,
+                          fontWeight = FontWeight.SemiBold,
+                          color = MaterialTheme.colorScheme.onSurface,
+                          maxLines = 1,
+                          overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                        val readyTimingsCount = (timingsReadyCountByReciter[grp.reciterKey] ?: 0)
+                          .coerceIn(0, grp.uniqueSurahCount)
+                        val perAyahReadyCount = perAyahReadyByReciter[grp.reciterKey]?.size ?: 0
+                        Text(
+                          text = "الصوت: ${com.example.model.toArabicIndicDigits(grp.uniqueSurahCount)} من ١١٤ • ${com.example.audio.QuranDownloadLogic.formatMegabytesAr(grp.totalBytes)}",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = LocalAzkarColors.current.mutedText,
+                        )
+                        Text(
+                          text = "مواضع الآيات جاهزة: ${com.example.model.toArabicIndicDigits(readyTimingsCount)} من ١١٤",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = if (readyTimingsCount >= grp.uniqueSurahCount && grp.uniqueSurahCount > 0) {
+                            MaterialTheme.colorScheme.primary
+                          } else {
+                            LocalAzkarColors.current.mutedText
+                          },
+                        )
+                        if (perAyahReadyCount > 0) {
+                          Text(
+                            text = "مزامنة دقيقة (ملف لكل آية): ${com.example.model.toArabicIndicDigits(perAyahReadyCount)} من ١١٤",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                          )
+                        }
+                      }
+                      androidx.compose.material3.IconButton(
+                        onClick = { pendingDeleteReciterGroup = grp },
+                        modifier = Modifier
+                          .size(48.dp)
+                          .testTag("settings_delete_reciter_${grp.reciterKey}"),
+                      ) {
+                        Icon(
+                          imageVector = Icons.Rounded.DeleteOutline,
+                          contentDescription = "حذف تنزيلات ${grp.reciterName}",
+                          tint = MaterialTheme.colorScheme.error,
+                        )
+                      }
+                    }
+                    Row(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                    ) {
+                      OutlinedButton(
+                        onClick = {
+                          pendingPerAyahReciterGroup = grp
+                          pendingPerAyahEstimatedBytes = null
+                          pendingPerAyahEstimating = true
+                          onEstimatePerAyahSize(grp.reciterKey) { bytes ->
+                            pendingPerAyahEstimatedBytes = bytes
+                            pendingPerAyahEstimating = false
+                          }
+                        },
+                        enabled = !offlineModeEnabled && isAudioNetworkAvailable && !perAyahDownloadState.isRunning,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                          .fillMaxWidth()
+                          .height(48.dp)
+                          .testTag("settings_per_ayah_redownload_${grp.reciterKey}"),
+                      ) {
+                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("إعادة التنزيل بمزامنة دقيقة")
+                      }
+                    }
+                  }
+                }
+              }
+            }
+
+            if (perAyahDownloadState.isRunning || !perAyahDownloadState.messageAr.isNullOrBlank()) {
+              Spacer(modifier = Modifier.height(10.dp))
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Column(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                  verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                  if (perAyahDownloadState.isRunning) {
+                    Text(
+                      text = "جارٍ التنزيل بمزامنة دقيقة (${perAyahDownloadState.reciterName}): ${com.example.model.toArabicIndicDigits(perAyahDownloadState.completedSurahs)} من ${com.example.model.toArabicIndicDigits(perAyahDownloadState.totalSurahs)}",
+                      style = MaterialTheme.typography.bodySmall,
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                    androidx.compose.material3.LinearProgressIndicator(
+                      progress = { perAyahDownloadState.progressFraction },
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_per_ayah_download_progress"),
+                    )
+                    if (perAyahDownloadState.currentSurahId > 0) {
                       Text(
-                        text = grp.reciterName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                      )
-                      val readyTimingsCount = (timingsReadyCountByReciter[grp.reciterKey] ?: 0)
-                        .coerceIn(0, grp.uniqueSurahCount)
-                      Text(
-                        text = "الصوت: ${com.example.model.toArabicIndicDigits(grp.uniqueSurahCount)} من ١١٤ • ${com.example.audio.QuranDownloadLogic.formatMegabytesAr(grp.totalBytes)}",
+                        text = "السورة ${com.example.model.toArabicIndicDigits(perAyahDownloadState.currentSurahId)} • الآية ${com.example.model.toArabicIndicDigits(perAyahDownloadState.currentAyah)} من ${com.example.model.toArabicIndicDigits(perAyahDownloadState.currentSurahTotalAyahs)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = LocalAzkarColors.current.mutedText,
                       )
-                      Text(
-                        text = "مواضع الآيات جاهزة: ${com.example.model.toArabicIndicDigits(readyTimingsCount)} من ١١٤",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (readyTimingsCount >= grp.uniqueSurahCount && grp.uniqueSurahCount > 0) {
-                          MaterialTheme.colorScheme.primary
-                        } else {
-                          LocalAzkarColors.current.mutedText
-                        },
-                      )
                     }
-                    androidx.compose.material3.IconButton(
-                      onClick = { pendingDeleteReciterGroup = grp },
+                    OutlinedButton(
+                      onClick = onCancelPerAyahRedownload,
+                      shape = RoundedCornerShape(10.dp),
                       modifier = Modifier
-                        .size(48.dp)
-                        .testTag("settings_delete_reciter_${grp.reciterKey}"),
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_cancel_per_ayah_download_button"),
                     ) {
-                      Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "حذف تنزيلات ${grp.reciterName}",
-                        tint = MaterialTheme.colorScheme.error,
-                      )
+                      Text("إيقاف مؤقت")
                     }
+                  } else if (!perAyahDownloadState.messageAr.isNullOrBlank()) {
+                    Text(
+                      text = perAyahDownloadState.messageAr,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = LocalAzkarColors.current.mutedText,
+                    )
                   }
                 }
               }
@@ -1496,7 +1667,31 @@ fun SettingsScreen(
           icon = Icons.Rounded.Info,
           modifier = sectionModifier,
         ) {
-          InfoLine(label = "الإصدار", value = BuildConfig.VERSION_NAME)
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(8.dp))
+              .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+              ) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastVersionTapAtMs > 3_000L) {
+                  versionTapCount = 1
+                } else {
+                  versionTapCount += 1
+                }
+                lastVersionTapAtMs = now
+                if (versionTapCount >= 7) {
+                  versionTapCount = 0
+                  onOpenSyncDiagnostics()
+                }
+              }
+              .padding(vertical = 4.dp)
+              .testTag("settings_version_tap_target"),
+          ) {
+            InfoLine(label = "الإصدار", value = BuildConfig.VERSION_NAME)
+          }
           Spacer(modifier = Modifier.height(8.dp))
           InfoLine(label = "المطور", value = "مصطفى محمد إسماعيل")
           Spacer(modifier = Modifier.height(8.dp))
