@@ -644,4 +644,153 @@ class QuranAudioParserTest {
     assertTrue(merged[0].hasMultiBitrateSupport)
     assertEquals("ar.abdulbasitmurattal", merged[0].fallbackEditionIdentifier)
   }
+
+  @Test
+  fun abdulBasit_removesLiteralDuplicatesButPreservesMurattalMujawwadWarshAndDistinctPerson() {
+    val all114 = (1..114).toSet()
+    val qcom = QuranAudioJsonParser.parseQuranComChapterRecitersJson(
+      """
+      {
+        "chapter_reciters": [
+          {"id": 1, "name": "AbdulBaset AbdulSamad", "arabic_name": "عبد الباسط عبد الصمد", "style": {"name": "Mujawwad"}, "qirat": {"name": "Hafs"}},
+          {"id": 2, "name": "AbdulBaset AbdulSamad", "arabic_name": "عبد الباسط عبد الصمد", "style": {"name": "Murattal"}, "qirat": {"name": "Hafs"}},
+          {"id": 999, "name": "AbdulBaset AbdulSamad", "arabic_name": "عبدالباسط عبدالصمد", "style": {"name": "Murattal"}, "qirat": {"name": "حفص عن عاصم"}},
+          {"id": 174, "name": "AbdulBaset AbdulSamad", "arabic_name": "عبد الباسط عبد الصمد", "style": {"name": "Murattal"}, "qirat": {"name": "ورش عن نافع"}}
+        ]
+      }
+      """.trimIndent(),
+    )
+    val aqc = QuranAudioJsonParser.parseAlQuranAudioEditionsJson(
+      """
+      {
+        "code": 200,
+        "data": [
+          {"identifier": "ar.abdulbasitmurattal", "language": "ar", "name": "عبد الباسط عبد الصمد مرتل", "englishName": "Abdul Basit", "format": "audio", "type": "versebyverse"},
+          {"identifier": "ar.abdulsamad", "language": "ar", "name": "عبد الباسط عبد الصمد", "englishName": "Abdul Samad", "format": "audio", "type": "versebyverse"},
+          {"identifier": "ar.husarymuallim", "language": "ar", "name": "محمود خليل الحصري", "englishName": "Husary Muallim", "format": "audio", "type": "versebyverse"}
+        ]
+      }
+      """.trimIndent(),
+      surahBitratesByEdition = mapOf(
+        "ar.abdulbasitmurattal" to listOf(192, 64),
+        "ar.abdulsamad" to listOf(64),
+        "ar.husarymuallim" to listOf(128),
+      ),
+    )
+    val mp3 = listOf(
+      QuranReciterMoshaf(
+        key = "mp3q_51",
+        source = ReciterAudioSource.MP3QURAN,
+        reciterName = "عبدالباسط عبدالصمد",
+        riwayahName = "حفص عن عاصم - مرتل",
+        moshafId = 51,
+        serverUrl = "https://server7.mp3quran.net/basit/",
+        availableSurahs = all114,
+      ),
+      QuranReciterMoshaf(
+        key = "mp3q_52_partial",
+        source = ReciterAudioSource.MP3QURAN,
+        reciterName = "عبدالباسط عبدالصمد",
+        riwayahName = "حفص عن عاصم - مجود",
+        moshafId = 52,
+        serverUrl = "https://server7.mp3quran.net/basit/partial/",
+        availableSurahs = setOf(1, 2, 3),
+      ),
+      QuranReciterMoshaf(
+        key = "mp3q_53",
+        source = ReciterAudioSource.MP3QURAN,
+        reciterName = "عبدالباسط عبدالصمد",
+        riwayahName = "ورش عن نافع",
+        moshafId = 53,
+        serverUrl = "https://server7.mp3quran.net/basit/Rewayah-Warsh/",
+        availableSurahs = all114,
+      ),
+      QuranReciterMoshaf(
+        key = "mp3q_hashim",
+        source = ReciterAudioSource.MP3QURAN,
+        reciterName = "عبد الباسط هاشم",
+        riwayahName = "حفص عن عاصم - مرتل",
+        moshafId = 900,
+        serverUrl = "https://server11.mp3quran.net/hashim/",
+        availableSurahs = all114,
+      ),
+    )
+
+    val merged = QuranAudioJsonParser.mergeReciterCatalogs(
+      mp3QuranReciters = mp3,
+      alQuranEditions = aqc,
+      quranComReciters = qcom,
+    )
+
+    // Abdul Basit Abdus Samad keeps EXACTLY 3 entries: Murattal, Mujawwad, Warsh (no literal duplicates!)
+    val abdulBasitEntries = merged.filter { it.reciterName.contains("عبد الصمد") || it.reciterName.contains("عبدالصمد") }
+    assertEquals(3, abdulBasitEntries.size)
+
+    val murattal = abdulBasitEntries.single { it.riwayahName == "حفص عن عاصم - مرتل" }
+    val mujawwad = abdulBasitEntries.single { it.riwayahName == "حفص عن عاصم - مجود" }
+    val warsh = abdulBasitEntries.single { it.riwayahName.contains("ورش") }
+
+    // ar.abdulbasitmurattal -> Murattal, ar.abdulsamad -> Mujawwad (NOT Murattal!)
+    assertEquals("ar.abdulbasitmurattal", murattal.fallbackEditionIdentifier)
+    assertEquals("ar.abdulsamad", mujawwad.fallbackEditionIdentifier)
+    assertEquals(51, murattal.moshafId)
+    // Partial MP3Quran moshaf (only 3 surahs) must NOT pollute complete Quran.com Mujawwad!
+    assertEquals(0, mujawwad.moshafId)
+    assertEquals("", mujawwad.fallbackServerUrl)
+    // Warsh kept separate and linked to complete Warsh server
+    assertEquals(53, warsh.moshafId)
+
+    // Different person ("عبد الباسط هاشم") MUST NOT be merged into Abdul Basit Abdus Samad!
+    assertEquals(1, merged.count { it.reciterName == "عبد الباسط هاشم" })
+
+    // ar.husarymuallim MUST be labeled معلم (not مرتل)
+    val husaryMuallim = merged.single { it.key == "aqc_ar.husarymuallim" }
+    assertEquals("حفص عن عاصم - معلم", husaryMuallim.riwayahName)
+  }
+
+  @Test
+  fun mergeReciterCatalogs_deduplicatesLiteralDuplicatesForNonFamousRecitersAndArabicQirat() {
+    val all114 = (1..114).toSet()
+    val qcom = QuranAudioJsonParser.parseQuranComChapterRecitersJson(
+      """
+      {
+        "chapter_reciters": [
+          {"id": 501, "name": "Sheikh Test Reciter", "arabic_name": "الشيخ فلان الفلاني", "style": "Murattal", "qirat": "قالون عن نافع"},
+          {"id": 502, "name": "Test Reciter", "arabic_name": "فلان الفلاني", "style": "Murattal", "qirat": "قالون عن نافع"}
+        ]
+      }
+      """.trimIndent(),
+    )
+    val mp3 = listOf(
+      QuranReciterMoshaf(
+        key = "mp3q_801",
+        source = ReciterAudioSource.MP3QURAN,
+        reciterName = "فلان الفلاني",
+        riwayahName = "حفص عن عاصم - مرتل",
+        moshafId = 801,
+        serverUrl = "https://server9.mp3quran.net/test/",
+        availableSurahs = all114,
+      ),
+      QuranReciterMoshaf(
+        key = "mp3q_802",
+        source = ReciterAudioSource.MP3QURAN,
+        reciterName = "فلان الفلاني (مرتل)",
+        riwayahName = "حفص عن عاصم - مرتل",
+        moshafId = 802,
+        serverUrl = "https://server9.mp3quran.net/test2/",
+        availableSurahs = all114,
+      ),
+    )
+
+    val merged = QuranAudioJsonParser.mergeReciterCatalogs(
+      mp3QuranReciters = mp3,
+      alQuranEditions = emptyList(),
+      quranComReciters = qcom,
+    )
+
+    // Exactly 1 Qaloon + 1 Hafs Murattal (Arabic Qaloon was NOT falsely merged into Hafs!)
+    assertEquals(2, merged.size)
+    assertEquals(1, merged.count { it.riwayahName.contains("قالون") })
+    assertEquals(1, merged.count { it.riwayahName.contains("حفص") })
+  }
 }

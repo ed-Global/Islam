@@ -76,7 +76,22 @@ object QuranAudioJsonParser {
     FamousReciterProfile("afasy", 1, "الأكثر شهرة", listOf("مشاري العفاسي", "مشاري راشد", "العفاسي", "mishari", "mishary", "afasy", "alafasy")),
     FamousReciterProfile("yasser_dosari", 2, "الأكثر شهرة", listOf("ياسر الدوسري", "yasser al dosari", "yasser dosari", "yasser_ad_dussary")),
     FamousReciterProfile("maher_muaiqly", 3, "الأكثر شهرة", listOf("ماهر المعيقلي", "المعيقلي", "maher al muaiqly", "maher al mueaqly", "muaiqly", "mueaqly")),
-    FamousReciterProfile("abdulbasit", 4, "كبار القراء", listOf("عبد الباسط", "عبدالباسط", "abdul basit", "abdulbasit", "abdulsamad", "abdul samad")),
+    FamousReciterProfile(
+      "abdulbasit",
+      4,
+      "كبار القراء",
+      listOf(
+        "عبد الباسط عبد الصمد",
+        "عبدالباسط عبدالصمد",
+        "عبد الباسط عبدالصمد",
+        "عبدالباسط عبد الصمد",
+        "abdulbaset",
+        "abdulbasit abdulsamad",
+        "abdul basit abdul samad",
+        "abdulsamad",
+        "abdul samad",
+      ),
+    ),
     FamousReciterProfile("husary", 5, "كبار القراء", listOf("الحصري", "husary", "hussary", "hosari")),
     FamousReciterProfile("minshawi", 6, "كبار القراء", listOf("المنشاوي", "minshawi", "minshawy", "menshawi")),
     FamousReciterProfile("sudais", 7, "الأكثر شهرة", listOf("السديس", "sudais", "sudays")),
@@ -379,19 +394,30 @@ object QuranAudioJsonParser {
   private fun formatQuranComStyleAndQiratAr(styleRaw: String, qiratRaw: String): String {
     val styleLower = styleRaw.lowercase(Locale.ROOT)
     val qiratLower = qiratRaw.lowercase(Locale.ROOT)
+    val qiratNorm = normalizeIdentityText(qiratRaw)
     val riwayahBase = when {
-      qiratLower.contains("warsh") -> "ورش عن نافع"
-      qiratLower.contains("qaloon") || qiratLower.contains("qalun") -> "قالون عن نافع"
-      qiratLower.contains("douri") || qiratLower.contains("duri") -> "الدوري عن أبي عمرو"
-      qiratLower.contains("sousi") || qiratLower.contains("susi") -> "السوسي عن أبي عمرو"
-      qiratLower.contains("shubah") || qiratLower.contains("shu'bah") -> "شعبة عن عاصم"
+      qiratLower.contains("warsh") || qiratNorm.contains("ورش") -> "ورش عن نافع"
+      qiratLower.contains("qaloon") || qiratLower.contains("qalun") || qiratNorm.contains("قالون") -> "قالون عن نافع"
+      qiratLower.contains("douri") || qiratLower.contains("duri") || qiratNorm.contains("دوري") -> "الدوري عن أبي عمرو"
+      qiratLower.contains("sousi") || qiratLower.contains("susi") || qiratNorm.contains("سوسي") -> "السوسي عن أبي عمرو"
+      qiratLower.contains("shubah") || qiratLower.contains("shu'bah") || qiratNorm.contains("شعبه") -> "شعبة عن عاصم"
+      qiratLower.contains("khalaf") || qiratNorm.contains("خلف") -> "خلف عن حمزة"
+      qiratLower.contains("bazzi") || qiratNorm.contains("بزي") -> "البزي عن ابن كثير"
+      qiratLower.contains("qunbul") || qiratNorm.contains("قنبل") -> "قنبل عن ابن كثير"
+      qiratLower.contains("ruways") || qiratNorm.contains("رويس") -> "رويس عن يعقوب"
+      qiratLower.contains("rawh") || qiratNorm.contains("روح") -> "روح عن يعقوب"
+      qiratLower.contains("hisham") || qiratNorm.contains("هشام") -> "هشام عن ابن عامر"
+      qiratLower.contains("dhakwan") || qiratNorm.contains("ذكوان") -> "ابن ذكوان عن ابن عامر"
+      qiratLower.contains("khallad") || qiratNorm.contains("خلاد") -> "خلاد عن حمزة"
+      qiratLower.contains("wardan") || qiratNorm.contains("وردان") -> "ابن وردان عن أبي جعفر"
+      qiratLower.contains("jammaz") || qiratNorm.contains("جماز") -> "ابن جماز عن أبي جعفر"
       else -> "حفص عن عاصم"
     }
     return when {
-      styleLower.contains("mujawwad") || styleRaw.contains("مجود") -> "$riwayahBase - مجود"
-      styleLower.contains("muallim") || styleLower.contains("teacher") || styleRaw.contains("معلم") ->
+      styleLower.contains("mujawwad") || styleRaw.contains("مجود") || styleRaw.contains("المجود") -> "$riwayahBase - مجود"
+      styleLower.contains("muallim") || styleLower.contains("teacher") || styleRaw.contains("معلم") || styleRaw.contains("المعلم") ->
         "$riwayahBase - معلم"
-      styleLower.contains("murattal") || styleRaw.contains("مرتل") -> "$riwayahBase - مرتل"
+      styleLower.contains("murattal") || styleRaw.contains("مرتل") || styleRaw.contains("المرتل") -> "$riwayahBase - مرتل"
       else -> riwayahBase
     }
   }
@@ -607,11 +633,13 @@ object QuranAudioJsonParser {
         val englishName = (obj["englishName"] as? String)?.trim().orEmpty()
         if (rawName.isBlank()) continue
 
-        val isMujawwad = identifier.contains("mujawwad", ignoreCase = true) ||
+        val isMujawwad = identifier.equals("ar.abdulsamad", ignoreCase = true) ||
+          identifier.contains("mujawwad", ignoreCase = true) ||
           rawName.contains("مجود") ||
           rawName.contains("المجود")
-        val isMuallim = identifier.contains("minshawi", ignoreCase = true) &&
-          rawName.contains("معلم")
+        val isMuallim = identifier.contains("muallim", ignoreCase = true) ||
+          rawName.contains("معلم") ||
+          rawName.contains("المعلم")
         val riwayahLabel = when {
           isMujawwad -> "حفص عن عاصم - مجود"
           isMuallim -> "حفص عن عاصم - معلم"
@@ -709,10 +737,11 @@ object QuranAudioJsonParser {
         .sortedDescending()
         .ifEmpty { primary.availableBitratesKbps }
 
+      val canUseSecondaryMp3 = secondary.availableSurahs.size >= 110 || primary.availableSurahs.size < 110
       val fallbackServer = when {
         primary.fallbackServerUrl.isNotBlank() -> primary.fallbackServerUrl
-        secondary.source == ReciterAudioSource.MP3QURAN && secondary.serverUrl.isNotBlank() -> secondary.serverUrl
-        secondary.fallbackServerUrl.isNotBlank() -> secondary.fallbackServerUrl
+        canUseSecondaryMp3 && secondary.source == ReciterAudioSource.MP3QURAN && secondary.serverUrl.isNotBlank() -> secondary.serverUrl
+        canUseSecondaryMp3 && secondary.fallbackServerUrl.isNotBlank() -> secondary.fallbackServerUrl
         else -> ""
       }
 
@@ -735,7 +764,11 @@ object QuranAudioJsonParser {
 
       val mergedRank = minOf(primary.popularityRank, secondary.popularityRank)
       val mergedBadge = primary.badgeLabelAr.ifBlank { secondary.badgeLabelAr }
-      val mergedMoshafId = if (primary.moshafId > 0) primary.moshafId else secondary.moshafId
+      val mergedMoshafId = when {
+        primary.moshafId > 0 -> primary.moshafId
+        canUseSecondaryMp3 && secondary.moshafId > 0 -> secondary.moshafId
+        else -> 0
+      }
 
       deduped[mergeKey] = primary.copy(
         reciterName = preferredArabicName,
@@ -760,7 +793,56 @@ object QuranAudioJsonParser {
     for (r in alQuranEditions) mergeInto(r)
     for (r in mp3QuranReciters) mergeInto(r)
 
-    return deduped.values.sortedWith(
+    // Safety pass: remove any remaining literal duplicates sharing the exact normalized
+    // display name + style/riwayah bucket (never merges distinct styles or riwayahs).
+    val literalDeduped = LinkedHashMap<String, QuranReciterMoshaf>(deduped.size)
+    for (item in deduped.values) {
+      val normName = normalizeForDedup(item.reciterName)
+        .ifBlank { normalizeForDedup(item.englishName) }
+        .replace(" ", "")
+      val bucket = extractStyleBucket(item.riwayahName, item.reciterName)
+      val literalKey = if (normName.isNotBlank()) "$normName|$bucket" else item.key
+      val prev = literalDeduped[literalKey]
+      if (prev == null) {
+        literalDeduped[literalKey] = item
+      } else {
+        val primary = choosePreferredReciter(prev, item)
+        val secondary = if (primary === prev) item else prev
+        val mergedBitrates = (primary.availableBitratesKbps + secondary.availableBitratesKbps)
+          .filter { it in 16..320 }
+          .distinct()
+          .sortedDescending()
+          .ifEmpty { primary.availableBitratesKbps }
+        val canUseSecondaryMp3 = secondary.availableSurahs.size >= 110 || primary.availableSurahs.size < 110
+        literalDeduped[literalKey] = primary.copy(
+          moshafId = when {
+            primary.moshafId > 0 -> primary.moshafId
+            canUseSecondaryMp3 && secondary.moshafId > 0 -> secondary.moshafId
+            else -> 0
+          },
+          availableBitratesKbps = mergedBitrates,
+          hasMultiBitrateSupport = mergedBitrates.size > 1,
+          popularityRank = minOf(primary.popularityRank, secondary.popularityRank),
+          badgeLabelAr = primary.badgeLabelAr.ifBlank { secondary.badgeLabelAr },
+          fallbackServerUrl = when {
+            primary.fallbackServerUrl.isNotBlank() -> primary.fallbackServerUrl
+            canUseSecondaryMp3 && secondary.source == ReciterAudioSource.MP3QURAN && secondary.serverUrl.isNotBlank() -> secondary.serverUrl
+            canUseSecondaryMp3 && secondary.fallbackServerUrl.isNotBlank() -> secondary.fallbackServerUrl
+            else -> ""
+          },
+          fallbackEditionIdentifier = when {
+            primary.fallbackEditionIdentifier.isNotBlank() -> primary.fallbackEditionIdentifier
+            secondary.source == ReciterAudioSource.ALQURAN_CLOUD && secondary.editionIdentifier.isNotBlank() -> secondary.editionIdentifier
+            secondary.fallbackEditionIdentifier.isNotBlank() -> secondary.fallbackEditionIdentifier
+            else -> ""
+          },
+          quranComAyahRecitationId = if (primary.quranComAyahRecitationId > 0) primary.quranComAyahRecitationId else secondary.quranComAyahRecitationId,
+          supportsDirectAyahFiles = primary.supportsDirectAyahFiles || secondary.supportsDirectAyahFiles,
+        )
+      }
+    }
+
+    return literalDeduped.values.sortedWith(
       compareBy<QuranReciterMoshaf> { it.popularityRank }
         .thenBy { styleSortOrder(it.riwayahName) }
         .thenBy { it.source.ordinal }
@@ -776,6 +858,9 @@ object QuranAudioJsonParser {
     val aComplete = a.availableSurahs.size >= 110
     val bComplete = b.availableSurahs.size >= 110
     if (aComplete != bComplete) return if (aComplete) a else b
+    if (a.availableSurahs.size != b.availableSurahs.size) {
+      return if (a.availableSurahs.size > b.availableSurahs.size) a else b
+    }
     return if (a.source.ordinal <= b.source.ordinal) a else b
   }
 
@@ -813,6 +898,7 @@ object QuranAudioJsonParser {
     "الشيخ", "شيخ", "القارئ", "القاري", "الامام", "امام",
     "د", "دكتور", "الدكتور", "الاستاذ", "استاذ", "الحافظ",
     "بن", "ابن",
+    "sheikh", "shaykh", "shaikh", "imam", "qari", "dr",
   )
 
   private fun normalizeForDedup(raw: String): String {
@@ -838,6 +924,8 @@ object QuranAudioJsonParser {
       .map { token -> if (token == "ابي") "ابو" else token }
     if (filteredTokens.isEmpty()) return base
     return filteredTokens.joinToString(" ")
+      .replace("عبدالرحمان", "عبدالرحمن")
+      .replace("عبد الرحمان", "عبدالرحمن")
       .replace("عبد ", "عبد")
       .replace("ابو ", "ابو")
       .replace("بو ", "بو")
@@ -874,10 +962,16 @@ object QuranAudioJsonParser {
       text.contains("السوسي") || text.contains("سوسي") -> "sousi"
       text.contains("شعبه") -> "shubah"
       text.contains("خلف") -> "khalaf"
+      text.contains("خلاد") -> "khallad"
       text.contains("البزي") || text.contains("بزي") -> "bazzi"
       text.contains("قنبل") -> "qunbul"
       text.contains("رويس") -> "ruways"
       text.contains("روح") -> "rawh"
+      text.contains("هشام") -> "hisham"
+      text.contains("ذكوان") -> "ibn_dhakwan"
+      text.contains("وردان") -> "ibn_wardan"
+      text.contains("جماز") -> "ibn_jammaz"
+      text.contains("حارث") -> "abu_harith"
       text.contains("حفص") -> "hafs"
       else -> null
     }
@@ -888,7 +982,16 @@ object QuranAudioJsonParser {
       else -> null
     }
     val category = detectCategory(normRiwayah) ?: detectCategory(normName) ?: "hafs"
-    val style = detectStyle(normRiwayah) ?: detectStyle(normName) ?: "murattal"
+    val riwayahStyle = detectStyle(normRiwayah)
+    val nameStyle = detectStyle(normName)
+    // Prefer an explicit special style (مجود/معلم) in the reciter's own name over a default "مرتل"
+    val style = when {
+      riwayahStyle == "mujawwad" || riwayahStyle == "muallim" -> riwayahStyle
+      nameStyle == "mujawwad" || nameStyle == "muallim" -> nameStyle
+      riwayahStyle != null -> riwayahStyle
+      nameStyle != null -> nameStyle
+      else -> "murattal"
+    }
     return "${category}_${style}"
   }
 

@@ -95,7 +95,7 @@ class QuranAudioRepository(appContext: Context) {
     private const val ALQURAN_EDITIONS_URL = "https://api.alquran.cloud/v1/edition/format/audio"
     private const val CDN_SURAH_INFO_URL = "https://cdn.islamic.network/quran/info/by-surah/info.json"
     private const val CDN_AYAH_INFO_URL = "https://cdn.islamic.network/quran/info/by-ayah/info.json"
-    private const val CATALOG_SCHEMA_VERSION = "3"
+    private const val CATALOG_SCHEMA_VERSION = "4"
     private const val CONNECT_TIMEOUT_MS = 10_000
     private const val READ_TIMEOUT_MS = 25_000
     private const val PROBE_TIMEOUT_MS = 4_500
