@@ -111,8 +111,12 @@ class MushafRepository(private val context: Context) {
         tafsirCache[cacheKey]?.let { return@withContext it }
       }
       val assetPath = "data/tafsir/$allowedSlug/$surahId.json"
-      val raw = context.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use {
-        it.readText()
+      val raw = try {
+        context.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use {
+          it.readText()
+        }
+      } catch (_: Exception) {
+        return@withContext emptyMap()
       }
       val parsed = MushafDataParser.parseSurahTafsirJson(raw)
       cacheMutex.withLock {

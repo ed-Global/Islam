@@ -121,11 +121,13 @@ object QuranDownloadQueueManager {
           messageAr = "اكتمل تنزيل القرآن كاملًا.",
         )
       } else {
+        val mergedCompleted = restored.completedSurahIds + doneInTarget
+        val mergedCount = (mergedCompleted.size + restored.skippedSurahsCount).coerceAtMost(restored.totalSurahs)
         _queueState.value = restored.copy(
           status = FullDownloadStatus.PAUSED,
-          completedSurahIds = restored.completedSurahIds + doneInTarget,
+          completedSurahIds = mergedCompleted,
           currentSurahProgressMap = emptyMap(),
-          messageAr = restored.messageAr ?: "لديك تنزيل غير مكتمل (${restored.completedCount + doneInTarget.size} من ${restored.totalSurahs}). اضغط استئناف للمتابعة.",
+          messageAr = restored.messageAr ?: "لديك تنزيل غير مكتمل ($mergedCount من ${restored.totalSurahs}). اضغط استئناف للمتابعة.",
         )
       }
     }
@@ -455,10 +457,12 @@ object QuranDownloadQueueManager {
     var lastNotificationUpdateMs = 0L
     var pausedDueToNetwork = false
 
-    val tasks = pending.map { surahId ->
-      scope.async {
-        semaphore.withPermit {
-          if (isPausedRequested || isCancelRequested) return@withPermit
+    try {
+      kotlinx.coroutines.coroutineScope {
+        pending.map { surahId ->
+          async {
+            semaphore.withPermit {
+              if (isPausedRequested || isCancelRequested) return@withPermit
 
           if (!repo.isNetworkAvailable() || (wifiOnly && !repo.isUnmeteredWifiConnected())) {
             pausedDueToNetwork = true
@@ -554,10 +558,8 @@ object QuranDownloadQueueManager {
           }
         }
       }
-    }
-
-    try {
-      tasks.awaitAll()
+        }.awaitAll()
+      }
     } catch (ce: CancellationException) {
       throw ce
     }
