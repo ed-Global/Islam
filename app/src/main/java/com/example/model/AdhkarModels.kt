@@ -14,6 +14,7 @@ enum class HomeSubScreen {
   PRAYER_TIMES,
   TASBEEH,
   TAHFEEZ,
+  KHATMAH,
 }
 
 enum class AppThemeId(

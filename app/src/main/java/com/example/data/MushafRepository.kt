@@ -81,6 +81,19 @@ class MushafRepository(private val context: Context) {
       ?: 0
   }
 
+  suspend fun findStartPageForSurah(surahId: Int): Int = withContext(Dispatchers.IO) {
+    val page = ensureCatalogLoaded()?.versesBySurahId?.get(surahId)
+      ?.firstOrNull()
+      ?.page
+      ?: 0
+    if (page in 1..604) page else 1
+  }
+
+  suspend fun buildPageToSurahNameMap(): Map<Int, String> = withContext(Dispatchers.IO) {
+    val map = ensureCatalogLoaded()?.firstVerseByPage ?: return@withContext emptyMap()
+    map.mapValues { (_, target) -> target.surahNameAr }
+  }
+
   suspend fun loadSurahContent(surahId: Int): SurahContent? = withContext(Dispatchers.IO) {
     val catalog = ensureCatalogLoaded() ?: return@withContext null
     val summary = catalog.summaries.firstOrNull { it.id == surahId } ?: return@withContext null

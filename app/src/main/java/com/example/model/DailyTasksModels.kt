@@ -32,6 +32,8 @@ data class DailyTaskUiItem(
   val subtitleAr: String? = null,
   val prayerId: PrayerId? = null,
   val adhkarCategoryId: String? = null,
+  val isPrayerTimeEntered: Boolean = false,
+  val targetPage: Int? = null,
 )
 
 @Immutable
@@ -43,6 +45,19 @@ data class DailyTasksPersistedState(
 )
 
 @Immutable
+data class DailyTasksStreakState(
+  val completedDayKeys: Set<String> = emptySet(),
+)
+
+@Immutable
+data class DailyTaskStreakDayItem(
+  val dayKey: String,
+  val shortLabelAr: String,
+  val isCompleted: Boolean,
+  val isToday: Boolean,
+)
+
+@Immutable
 data class DailyTasksSummary(
   val dayKey: String,
   val items: List<DailyTaskUiItem>,
@@ -50,9 +65,15 @@ data class DailyTasksSummary(
   val totalCount: Int,
   val enabledOptionalIds: Set<String>,
   val dailyWirdPages: Int,
+  val hasUncheckedEnteredPrayer: Boolean = false,
+  val isKhatmahWirdActive: Boolean = false,
+  val khatmahWirdFirstUnreadPage: Int? = null,
 ) {
   val progressFraction: Float
     get() = if (totalCount > 0) (completedCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f) else 0f
+
+  val isAllCompleted: Boolean
+    get() = totalCount > 0 && completedCount >= totalCount
 }
 
 object DailyTasksLogic {
@@ -152,6 +173,102 @@ object DailyTasksLogic {
 
   fun clampWirdPages(pages: Int): Int = pages.coerceIn(MIN_WIRD_PAGES, MAX_WIRD_PAGES)
 
+  /**
+   * Computes consecutive completed Fajr-days streak ending at [activeDayKey]
+   * (or ending yesterday if today is not yet completed so the streak does not flicker to 0 mid-day).
+   */
+  fun computeStreakCount(
+    completedDayKeys: Set<String>,
+    activeDayKey: String,
+    timeZone: TimeZone = TimeZone.getDefault(),
+  ): Int {
+    if (completedDayKeys.isEmpty()) return 0
+    val startKey = if (activeDayKey in completedDayKeys) {
+      activeDayKey
+    } else {
+      shiftDayKey(activeDayKey, -1, timeZone) ?: return 0
+    }
+    var count = 0
+    var cursor: String? = startKey
+    while (cursor != null && cursor in completedDayKeys && count < 3650) {
+      count++
+      cursor = shiftDayKey(cursor, -1, timeZone)
+    }
+    return count
+  }
+
+  fun buildLast7DaysStrip(
+    completedDayKeys: Set<String>,
+    activeDayKey: String,
+    timeZone: TimeZone = TimeZone.getDefault(),
+  ): List<DailyTaskStreakDayItem> {
+    val result = ArrayList<DailyTaskStreakDayItem>(7)
+    for (offset in -6..0) {
+      val key = shiftDayKey(activeDayKey, offset, timeZone) ?: continue
+      result.add(
+        DailyTaskStreakDayItem(
+          dayKey = key,
+          shortLabelAr = dayShortLabelAr(key, timeZone),
+          isCompleted = key in completedDayKeys,
+          isToday = offset == 0,
+        ),
+      )
+    }
+    return result
+  }
+
+  fun shiftDayKey(
+    dayKey: String,
+    deltaDays: Int,
+    timeZone: TimeZone = TimeZone.getDefault(),
+  ): String? {
+    val parts = dayKey.trim().split('-')
+    if (parts.size != 3) return null
+    val y = parts[0].toIntOrNull() ?: return null
+    val m = parts[1].toIntOrNull() ?: return null
+    val d = parts[2].toIntOrNull() ?: return null
+    val cal = Calendar.getInstance(timeZone).apply {
+      clear()
+      set(Calendar.YEAR, y)
+      set(Calendar.MONTH, m - 1)
+      set(Calendar.DAY_OF_MONTH, d)
+      set(Calendar.HOUR_OF_DAY, 12)
+      add(Calendar.DAY_OF_MONTH, deltaDays)
+    }
+    return String.format(
+      Locale.US,
+      "%04d-%02d-%02d",
+      cal.get(Calendar.YEAR),
+      cal.get(Calendar.MONTH) + 1,
+      cal.get(Calendar.DAY_OF_MONTH),
+    )
+  }
+
+  private fun dayShortLabelAr(dayKey: String, timeZone: TimeZone): String {
+    val parts = dayKey.trim().split('-')
+    if (parts.size != 3) return ""
+    val y = parts[0].toIntOrNull() ?: return ""
+    val m = parts[1].toIntOrNull() ?: return ""
+    val d = parts[2].toIntOrNull() ?: return ""
+    val cal = Calendar.getInstance(timeZone).apply {
+      clear()
+      set(Calendar.YEAR, y)
+      set(Calendar.MONTH, m - 1)
+      set(Calendar.DAY_OF_MONTH, d)
+      set(Calendar.HOUR_OF_DAY, 12)
+    }
+    return when (cal.get(Calendar.DAY_OF_WEEK)) {
+      Calendar.SATURDAY -> "س"
+      Calendar.SUNDAY -> "ح"
+      Calendar.MONDAY -> "ن"
+      Calendar.TUESDAY -> "ث"
+      Calendar.WEDNESDAY -> "ر"
+      Calendar.THURSDAY -> "خ"
+      Calendar.FRIDAY -> "ج"
+      else -> ""
+    }
+  }
+
   fun buildSummary(
     persisted: DailyTasksPersistedState,
     prayerSchedule: PrayerSchedule,
@@ -160,6 +277,9 @@ object DailyTasksLogic {
     timeZone: TimeZone = TimeZone.getDefault(),
     tahfeezDailyPages: Int? = null,
     isTahfeezTodayDone: Boolean = false,
+    useKhatmahSource: Boolean = false,
+    khatmahSummary: KhatmahTodaySummary? = null,
+    khatmahRangeLabelAr: String? = null,
   ): DailyTasksSummary {
     val todayFajrMillis = prayerSchedule.entries
       .firstOrNull { it.prayerId == PrayerId.FAJR }
@@ -179,11 +299,22 @@ object DailyTasksLogic {
     }
 
     val enabledOptional = sanitizeOptionalIds(persisted.enabledOptionalIds)
-    val effectiveWirdPages = clampWirdPages(
-      if (tahfeezDailyPages != null && tahfeezDailyPages > 0) tahfeezDailyPages else persisted.dailyWirdPages,
-    )
+    val effectiveWirdPages = when {
+      useKhatmahSource && khatmahSummary?.isActive == true -> khatmahSummary.targetPagesToday
+      tahfeezDailyPages != null && tahfeezDailyPages > 0 -> clampWirdPages(tahfeezDailyPages)
+      else -> clampWirdPages(persisted.dailyWirdPages)
+    }
 
-    val visibleDefs = defaultTasks + optionalTasks.filter { it.id in enabledOptional }
+    val showWirdTask = if (useKhatmahSource) {
+      khatmahSummary?.isActive == true
+    } else {
+      TASK_DAILY_WIRD in enabledOptional
+    }
+
+    val optionalVisible = optionalTasks.filter { def ->
+      if (def.id == TASK_DAILY_WIRD) showWirdTask else def.id in enabledOptional
+    }
+    val visibleDefs = defaultTasks + optionalVisible
 
     val items = visibleDefs.map { def ->
       when (def.kind) {
@@ -196,7 +327,7 @@ object DailyTasksLogic {
           )
           val checked = def.id in effectiveManualCompleted
           val sub = when {
-            !isEnabled && entry != null -> "يُفعّل عند الأذان (${entry.formattedTime})"
+            !isEnabled && entry != null -> "يبدأ وقتها ${entry.formattedTime}"
             entry != null -> entry.formattedTime
             else -> null
           }
@@ -209,6 +340,7 @@ object DailyTasksLogic {
             isEnabled = isEnabled,
             subtitleAr = sub,
             prayerId = def.prayerId,
+            isPrayerTimeEntered = isEnabled && entry != null,
           )
         }
         DailyTaskKind.ADHKAR -> {
@@ -227,23 +359,40 @@ object DailyTasksLogic {
           )
         }
         DailyTaskKind.DAILY_WIRD -> {
-          val autoDone = isTahfeezTodayDone
-          val manualDone = def.id in effectiveManualCompleted
-          val title = "الورد اليومي (${toArabicIndicDigits(effectiveWirdPages)} صفحة)"
-          DailyTaskUiItem(
-            id = def.id,
-            titleAr = title,
-            kind = def.kind,
-            isCompleted = autoDone || manualDone,
-            isCompletedAutomatically = autoDone,
-            isEnabled = true,
-            subtitleAr = if (autoDone) "مكتمل" else "اضغط لفتح المصحف",
-          )
+          if (useKhatmahSource && khatmahSummary != null) {
+            val title = "الورد اليومي (${toArabicIndicDigits(khatmahSummary.targetPagesToday)} صفحة)"
+            val subtitle = khatmahRangeLabelAr?.takeIf { it.isNotBlank() }
+              ?: "اضغط لفتح المصحف من ص ${toArabicIndicDigits(khatmahSummary.firstUnreadPage)}"
+            DailyTaskUiItem(
+              id = def.id,
+              titleAr = title,
+              kind = def.kind,
+              isCompleted = khatmahSummary.isTodayCompleted,
+              isCompletedAutomatically = false,
+              isEnabled = true,
+              subtitleAr = subtitle,
+              targetPage = khatmahSummary.firstUnreadPage,
+            )
+          } else {
+            val autoDone = isTahfeezTodayDone
+            val manualDone = def.id in effectiveManualCompleted
+            val title = "الورد اليومي (${toArabicIndicDigits(effectiveWirdPages)} صفحة)"
+            DailyTaskUiItem(
+              id = def.id,
+              titleAr = title,
+              kind = def.kind,
+              isCompleted = autoDone || manualDone,
+              isCompletedAutomatically = autoDone,
+              isEnabled = true,
+              subtitleAr = if (autoDone) "مكتمل" else "اضغط لفتح المصحف",
+            )
+          }
         }
       }
     }
 
     val doneCount = items.count { it.isCompleted }
+    val hasAlert = items.any { it.kind == DailyTaskKind.PRAYER && it.isPrayerTimeEntered && !it.isCompleted }
     return DailyTasksSummary(
       dayKey = activeDayKey,
       items = items,
@@ -251,6 +400,9 @@ object DailyTasksLogic {
       totalCount = items.size,
       enabledOptionalIds = enabledOptional,
       dailyWirdPages = effectiveWirdPages,
+      hasUncheckedEnteredPrayer = hasAlert,
+      isKhatmahWirdActive = useKhatmahSource && khatmahSummary?.isActive == true,
+      khatmahWirdFirstUnreadPage = khatmahSummary?.firstUnreadPage,
     )
   }
 }

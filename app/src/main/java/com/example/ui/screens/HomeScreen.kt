@@ -55,7 +55,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +80,9 @@ import com.example.model.AppSettings
 import com.example.model.DailyAdhkarProgress
 import com.example.model.DailyTasksLogic
 import com.example.model.DailyTasksPersistedState
+import com.example.model.DailyTasksStreakState
+import com.example.model.KhatmahPersistedState
+import com.example.model.KhatmahStatus
 import com.example.model.MushafReadingPosition
 import com.example.model.NextPrayerCountdown
 import com.example.model.PrayerId
@@ -88,7 +93,8 @@ import com.example.model.TahfeezPersistedState
 import com.example.model.TasbeehState
 import com.example.model.toArabicIndicDigits
 import com.example.ui.components.ArabesqueHeaderBackground
-import com.example.ui.components.DailyTasksCard
+import com.example.ui.components.DailyTasksCompactIconButton
+import com.example.ui.components.DailyTasksModalSheet
 import com.example.ui.components.SecurityIntegrityBanner
 import com.example.ui.components.categoryIcon
 import com.example.ui.theme.AzkarDimens
@@ -98,6 +104,7 @@ import com.example.util.AdhanCalculator
 import com.example.util.AfterPrayerCycle
 import com.example.util.AfterPrayerCycleHelper
 import com.example.util.ArabicDateFormatter
+import com.example.util.KhatmahPlanner
 import java.util.Calendar
 import kotlinx.coroutines.delay
 
@@ -136,9 +143,17 @@ fun HomeScreen(
   initialScroll: com.example.viewmodel.ListScrollPosition = com.example.viewmodel.ListScrollPosition(),
   onSaveScroll: (Int, Int) -> Unit = { _, _ -> },
   dailyTasksState: DailyTasksPersistedState = DailyTasksPersistedState(),
+  dailyTasksStreakState: DailyTasksStreakState = DailyTasksStreakState(),
+  khatmahState: KhatmahPersistedState = KhatmahPersistedState(),
+  pageToSurahNameMap: Map<Int, String> = emptyMap(),
   onToggleDailyTask: (dayKey: String, taskId: String, checked: Boolean) -> Unit = { _, _, _ -> },
   onToggleDailyOptionalTask: (taskId: String, enabled: Boolean) -> Unit = { _, _ -> },
   onChangeDailyWirdPages: (Int) -> Unit = {},
+  onSetDailyTaskStreakDayCompleted: (dayKey: String, completed: Boolean) -> Unit = { _, _ -> },
+  onOpenKhatmah: (startWizard: Boolean) -> Unit = {},
+  onOpenMushafPage: (Int) -> Unit = {},
+  onSetKhatmahReachedPage: (Int) -> Unit = {},
+  onShowDailyTasksSavedMessage: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var resumeTick by remember { mutableIntStateOf(0) }
@@ -147,6 +162,7 @@ fun HomeScreen(
   }
 
   var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+  var showTasksSheet by rememberSaveable { mutableStateOf(false) }
 
   val resolvedTimeZone = remember(
     prayerSettings.useGpsLocation,
@@ -453,11 +469,35 @@ fun HomeScreen(
         }
       }
 
-      item(key = "home_daily_tasks", contentType = "daily_tasks") {
+      item(key = "home_quick_access", contentType = "quick_access") {
         val completedCategoryIds = remember(categories, completedByCategory) {
           categories.filter { cat ->
             cat.items.isNotEmpty() && (completedByCategory[cat.id] ?: 0) >= cat.items.size
           }.mapTo(mutableSetOf()) { it.id }
+        }
+        val todayFajrMillis = remember(prayerSchedule) {
+          prayerSchedule.entries.firstOrNull { it.prayerId == PrayerId.FAJR }?.timeMillis ?: 0L
+        }
+        val activeFajrDayKey = remember(nowMillis / 60_000L, todayFajrMillis, resolvedTimeZone) {
+          DailyTasksLogic.resolveFajrDayKey(
+            nowMillis = nowMillis,
+            todayFajrMillis = todayFajrMillis,
+            timeZone = resolvedTimeZone,
+          )
+        }
+        val khatmahTodaySummary = remember(khatmahState, activeFajrDayKey) {
+          KhatmahPlanner.computeTodaySummary(khatmahState, activeFajrDayKey)
+        }
+        val khatmahRangeLabel = remember(khatmahTodaySummary, pageToSurahNameMap) {
+          if (khatmahTodaySummary.isActive) {
+            KhatmahPlanner.formatWirdRangeAr(
+              startPage = khatmahTodaySummary.rangeStartPage,
+              endPage = khatmahTodaySummary.rangeEndPage,
+              pageToSurahName = { p -> pageToSurahNameMap[p].orEmpty() },
+            )
+          } else {
+            null
+          }
         }
         val dailyTasksSummary = remember(
           dailyTasksState,
@@ -465,6 +505,8 @@ fun HomeScreen(
           nowMillis / 60_000L,
           completedCategoryIds,
           resolvedTimeZone,
+          khatmahTodaySummary,
+          khatmahRangeLabel,
         ) {
           DailyTasksLogic.buildSummary(
             persisted = dailyTasksState,
@@ -472,31 +514,77 @@ fun HomeScreen(
             nowMillis = nowMillis,
             completedAdhkarCategoryIds = completedCategoryIds,
             timeZone = resolvedTimeZone,
+            useKhatmahSource = true,
+            khatmahSummary = khatmahTodaySummary,
+            khatmahRangeLabelAr = khatmahRangeLabel,
           )
         }
-        Spacer(modifier = Modifier.height(18.dp))
-        DailyTasksCard(
-          summary = dailyTasksSummary,
-          onToggleTask = { taskId, checked ->
-            onToggleDailyTask(dailyTasksSummary.dayKey, taskId, checked)
-          },
-          onOpenAdhkarCategory = onOpenCategory,
-          onOpenDailyWird = onResumeReading,
-          onToggleOptionalTask = onToggleDailyOptionalTask,
-          onChangeDailyWirdPages = onChangeDailyWirdPages,
-          modifier = Modifier.padding(horizontal = AzkarDimens.ScreenHorizontal),
-        )
-      }
 
-      item(key = "home_quick_access", contentType = "quick_access") {
+        val isTodayMarkedInStreak = dailyTasksSummary.dayKey in dailyTasksStreakState.completedDayKeys
+        LaunchedEffect(dailyTasksSummary.dayKey, dailyTasksSummary.isAllCompleted) {
+          if (dailyTasksSummary.totalCount > 0 && dailyTasksSummary.isAllCompleted != isTodayMarkedInStreak) {
+            onSetDailyTaskStreakDayCompleted(dailyTasksSummary.dayKey, dailyTasksSummary.isAllCompleted)
+          }
+        }
+
+        val streakCount = remember(dailyTasksStreakState.completedDayKeys, dailyTasksSummary.dayKey, resolvedTimeZone) {
+          DailyTasksLogic.computeStreakCount(
+            completedDayKeys = dailyTasksStreakState.completedDayKeys,
+            activeDayKey = dailyTasksSummary.dayKey,
+            timeZone = resolvedTimeZone,
+          )
+        }
+        val streakDays = remember(dailyTasksStreakState.completedDayKeys, dailyTasksSummary.dayKey, resolvedTimeZone) {
+          DailyTasksLogic.buildLast7DaysStrip(
+            completedDayKeys = dailyTasksStreakState.completedDayKeys,
+            activeDayKey = dailyTasksSummary.dayKey,
+            timeZone = resolvedTimeZone,
+          )
+        }
+
         Spacer(modifier = Modifier.height(20.dp))
-        Text(
-          text = "وصول سريع",
-          style = MaterialTheme.typography.titleLarge,
-          color = MaterialTheme.colorScheme.onBackground,
-          modifier = Modifier.padding(horizontal = 20.dp),
-        )
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = "وصول سريع",
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onBackground,
+          )
+          DailyTasksCompactIconButton(
+            summary = dailyTasksSummary,
+            onClick = { showTasksSheet = true },
+          )
+        }
         Spacer(modifier = Modifier.height(10.dp))
+
+        if (showTasksSheet) {
+          DailyTasksModalSheet(
+            summary = dailyTasksSummary,
+            dateDisplayLabelAr = gregorianDate,
+            streakCount = streakCount,
+            streakDays = streakDays,
+            khatmahStartPage = khatmahState.startPage,
+            onToggleTask = { taskId, checked ->
+              onToggleDailyTask(dailyTasksSummary.dayKey, taskId, checked)
+            },
+            onOpenAdhkarCategory = onOpenCategory,
+            onOpenWirdPage = onOpenMushafPage,
+            onToggleOptionalTask = onToggleDailyOptionalTask,
+            onOpenKhatmahWizard = { onOpenKhatmah(true) },
+            onOpenKhatmahScreen = { onOpenKhatmah(false) },
+            onSetKhatmahReachedPage = onSetKhatmahReachedPage,
+            onDoneClick = {
+              showTasksSheet = false
+              onShowDailyTasksSavedMessage()
+            },
+            onDismiss = { showTasksSheet = false },
+          )
+        }
 
         val resumeSubtitle = mushafReadingPosition?.let { pos ->
           pos.surahNameAr
@@ -584,6 +672,68 @@ fun HomeScreen(
                 .weight(1f)
                 .testTag("quick_access_resume"),
             )
+          }
+
+          Surface(
+            onClick = { onOpenKhatmah(false) },
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("quick_access_khatmah"),
+          ) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(22.dp),
+                )
+                Column {
+                  Text(
+                    text = "ختمتي",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text = when (khatmahState.status) {
+                      KhatmahStatus.ACTIVE -> "مقروء ${toArabicIndicDigits(khatmahState.pagesCompleted)} من ${toArabicIndicDigits(khatmahState.totalPagesToRead)} صفحة"
+                      KhatmahStatus.PAUSED -> "متوقفة مؤقتًا • اضغط للاستئناف"
+                      KhatmahStatus.COMPLETED -> "ختمتَ القرآن، تقبل الله منك"
+                      KhatmahStatus.NONE -> "ابدأ ختمة بمدة محددة أو مفتوحة"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LocalAzkarColors.current.mutedText,
+                  )
+                }
+              }
+              if (khatmahState.status == KhatmahStatus.ACTIVE) {
+                Text(
+                  text = "${toArabicIndicDigits(khatmahState.progressPercent)}٪",
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              } else {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                  contentDescription = "فتح ختمتي",
+                  tint = MaterialTheme.colorScheme.primary,
+                )
+              }
+            }
           }
         }
       }

@@ -141,6 +141,57 @@ object QuranAudioLogic {
     )
   }
 
+  sealed class ReaderPlayAction {
+    data object ToggleCurrent : ReaderPlayAction()
+    data class PlayFromAyah(val ayahId: Int) : ReaderPlayAction()
+    data class PlayFromPosition(val startPositionMs: Long) : ReaderPlayAction()
+  }
+
+  /**
+   * Decides what the reader's play button should do:
+   * 1) If an ayah is selected and not already actively playing that exact ayah, play from it.
+   * 2) If this surah is already active in full-surah playback, toggle play/pause.
+   * 3) Otherwise resume from the last saved position for this surah, or start at 0ms.
+   */
+  fun resolveReaderPlayAction(
+    surahId: Int,
+    activeSurahId: Int?,
+    activeAyahId: Int?,
+    selectedAyahId: Int?,
+    isSameSurahActive: Boolean,
+    lastListenSurahId: Int?,
+    lastListenPositionMs: Long,
+  ): ReaderPlayAction {
+    if (selectedAyahId != null && selectedAyahId > 0) {
+      if (isSameSurahActive && activeSurahId == surahId && activeAyahId == selectedAyahId) {
+        return ReaderPlayAction.ToggleCurrent
+      }
+      return ReaderPlayAction.PlayFromAyah(selectedAyahId)
+    }
+    if (isSameSurahActive && activeSurahId == surahId) {
+      return ReaderPlayAction.ToggleCurrent
+    }
+    if (lastListenSurahId == surahId && lastListenPositionMs > 0L) {
+      return ReaderPlayAction.PlayFromPosition(lastListenPositionMs)
+    }
+    return ReaderPlayAction.PlayFromPosition(0L)
+  }
+
+  fun shouldReuseActiveTimings(
+    activeSurahId: Int?,
+    targetSurahId: Int,
+    activeReciterKey: String,
+    targetReciterKey: String,
+    activeTimings: List<AyahTimingEntry>,
+    targetAyahId: Int,
+  ): Boolean {
+    return activeSurahId == targetSurahId &&
+      activeReciterKey.isNotBlank() &&
+      activeReciterKey == targetReciterKey &&
+      activeTimings.isNotEmpty() &&
+      findStartPositionForAyah(activeTimings, targetAyahId) != null
+  }
+
   const val SYNCED_MIN_FONT_SIZE_SP = 18f
   const val SYNCED_MAX_FONT_SIZE_SP = 42f
   const val SYNCED_DEFAULT_FONT_SIZE_SP = 28f

@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -69,6 +70,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -123,6 +125,7 @@ import com.example.audio.QuranAudioLogic
 import com.example.ui.components.ArabesqueHeaderBackground
 import com.example.ui.components.AyahActionsBottomSheet
 import com.example.ui.components.AyahRangeRepeatBottomSheet
+import com.example.ui.components.GoToAyahDialog
 import com.example.ui.components.QuranAudioControlsSheet
 import com.example.ui.components.QuranAudioDockBar
 import com.example.ui.components.ReciterPickerBottomSheet
@@ -170,6 +173,7 @@ fun SurahReaderScreen(
   onUpdateReadingPosition: (surahId: Int, surahNameAr: String, ayahId: Int) -> Unit,
   onClearPendingScroll: () -> Unit,
   onOpenSurah: (Int) -> Unit,
+  onOpenSurahAtAyah: (surahId: Int, ayahId: Int) -> Unit = { sId, _ -> onOpenSurah(sId) },
   onOpenPage: (Int) -> Unit,
   onBack: () -> Unit,
   audioUiState: AudioPlayerUiState = AudioPlayerUiState(),
@@ -192,6 +196,8 @@ fun SurahReaderScreen(
   onClearAllDownloads: () -> Unit = {},
   onClearAudioMessages: () -> Unit = {},
   onPlayFromAyah: (surahId: Int, surahNameAr: String, startAyah: Int, endAyah: Int?, singleAyahOnly: Boolean, repeatCount: Int) -> Unit = { _, _, _, _, _, _ -> },
+  onDismissMissingAyahTimingPrompt: () -> Unit = {},
+  onConfirmPlayFromSurahStartForPrompt: () -> Unit = {},
   onRetryAudio: () -> Unit = {},
   onAyahLongPressHaptic: () -> Unit = {},
   onStartSleepTimerMinutes: (Int) -> Unit = {},
@@ -202,6 +208,7 @@ fun SurahReaderScreen(
   modifier: Modifier = Modifier,
 ) {
   var showJumpPageDialog by rememberSaveable { mutableStateOf(false) }
+  var showGoToAyahDialog by rememberSaveable { mutableStateOf(false) }
   var showSurahPickerSheet by rememberSaveable { mutableStateOf(false) }
   var showAudioControlsSheet by rememberSaveable { mutableStateOf(false) }
   var showReciterPickerSheet by rememberSaveable { mutableStateOf(false) }
@@ -293,6 +300,23 @@ fun SurahReaderScreen(
       onConfirm = { page ->
         showJumpPageDialog = false
         onOpenPage(page)
+      },
+    )
+  }
+
+  if (showGoToAyahDialog) {
+    GoToAyahDialog(
+      surahs = surahs,
+      initialSurahId = surahContent?.summary?.id ?: 1,
+      onDismiss = { showGoToAyahDialog = false },
+      onConfirm = { surahId, ayahId ->
+        showGoToAyahDialog = false
+        if (surahContent?.summary?.id == surahId) {
+          onSelectAyah(ayahId)
+          onOpenSurahAtAyah(surahId, ayahId)
+        } else {
+          onOpenSurahAtAyah(surahId, ayahId)
+        }
       },
     )
   }
@@ -486,8 +510,30 @@ fun SurahReaderScreen(
                 }
               }
             }
+            Spacer(modifier = Modifier.width(6.dp))
+            Surface(
+              onClick = { showGoToAyahDialog = true },
+              shape = RoundedCornerShape(14.dp),
+              color = Color.White.copy(alpha = 0.18f),
+              border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
+              modifier = Modifier
+                .height(48.dp)
+                .testTag("reader_go_to_ayah_button"),
+            ) {
+              Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 10.dp),
+              ) {
+                Text(
+                  text = "آية",
+                  style = MaterialTheme.typography.labelLarge,
+                  color = Color.White,
+                  fontWeight = FontWeight.Bold,
+                )
+              }
+            }
             if (currentVisiblePage > 0) {
-              Spacer(modifier = Modifier.width(8.dp))
+              Spacer(modifier = Modifier.width(6.dp))
               Surface(
                 onClick = { showJumpPageDialog = true },
                 shape = RoundedCornerShape(14.dp),
@@ -499,10 +545,10 @@ fun SurahReaderScreen(
               ) {
                 Box(
                   contentAlignment = Alignment.Center,
-                  modifier = Modifier.padding(horizontal = 12.dp),
+                  modifier = Modifier.padding(horizontal = 10.dp),
                 ) {
                   Text(
-                    text = "ص ${toArabicIndicDigits(currentVisiblePage)} / ٦٠٤",
+                    text = "ص ${toArabicIndicDigits(currentVisiblePage)}",
                     style = MaterialTheme.typography.labelLarge,
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
@@ -726,7 +772,23 @@ fun SurahReaderScreen(
             downloadedAudios = downloadedAudios,
             downloadProgressMap = downloadProgressMap,
             onPlayOrToggleNormal = {
-              onPlayOrToggleNormalSurah(currentSurahId, currentSurahName)
+              val isSameActive = audioUiState.activeSurahId == currentSurahId && (audioUiState.isPlaying || audioUiState.isBuffering)
+              when (
+                val action = QuranAudioLogic.resolveReaderPlayAction(
+                  surahId = currentSurahId,
+                  activeSurahId = audioUiState.activeSurahId,
+                  activeAyahId = audioUiState.activeAyahId,
+                  selectedAyahId = selectedAyahId,
+                  isSameSurahActive = isSameActive,
+                  lastListenSurahId = audioUiState.lastListenSnapshot?.surahId,
+                  lastListenPositionMs = audioUiState.lastListenSnapshot?.positionMs ?: 0L,
+                )
+              ) {
+                is QuranAudioLogic.ReaderPlayAction.PlayFromAyah -> {
+                  onPlayFromAyah(currentSurahId, currentSurahName, action.ayahId, null, false, 1)
+                }
+                else -> onPlayOrToggleNormalSurah(currentSurahId, currentSurahName)
+              }
             },
             onSkipMemorizationRead = onSkipMemorizationRead,
             onStopPlayback = onStopAudio,
@@ -778,7 +840,23 @@ fun SurahReaderScreen(
           onSelectQualityTier = onSelectAudioQualityTier,
           onSelectPlaybackMode = onSelectAudioPlaybackMode,
           onPlayOrToggleNormal = {
-            onPlayOrToggleNormalSurah(currentSurahId, currentSurahName)
+            val isSameActive = audioUiState.activeSurahId == currentSurahId && (audioUiState.isPlaying || audioUiState.isBuffering)
+            when (
+              val action = QuranAudioLogic.resolveReaderPlayAction(
+                surahId = currentSurahId,
+                activeSurahId = audioUiState.activeSurahId,
+                activeAyahId = audioUiState.activeAyahId,
+                selectedAyahId = selectedAyahId,
+                isSameSurahActive = isSameActive,
+                lastListenSurahId = audioUiState.lastListenSnapshot?.surahId,
+                lastListenPositionMs = audioUiState.lastListenSnapshot?.positionMs ?: 0L,
+              )
+            ) {
+              is QuranAudioLogic.ReaderPlayAction.PlayFromAyah -> {
+                onPlayFromAyah(currentSurahId, currentSurahName, action.ayahId, null, false, 1)
+              }
+              else -> onPlayOrToggleNormalSurah(currentSurahId, currentSurahName)
+            }
           },
           onSeekTo = onSeekAudio,
           onSetSpeed = onSetAudioSpeed,
@@ -894,6 +972,34 @@ fun SurahReaderScreen(
           onDismiss = { showReciterPickerSheet = false },
           onSelectReciter = onSelectAudioReciter,
           onRefreshCatalog = onRefreshAudioReciters,
+        )
+      }
+
+      audioUiState.missingAyahTimingPrompt?.let { prompt ->
+        AlertDialog(
+          onDismissRequest = onDismissMissingAyahTimingPrompt,
+          title = { Text("تعذّر تحديد موضع الآية") },
+          text = {
+            Text(
+              "${prompt.messageAr}\n\n(سورة ${prompt.surahNameAr} - الآية ${toArabicIndicDigits(prompt.ayahId)})",
+            )
+          },
+          confirmButton = {
+            TextButton(
+              onClick = onConfirmPlayFromSurahStartForPrompt,
+              modifier = Modifier.testTag("missing_timing_start_from_beginning_button"),
+            ) {
+              Text("ابدأ من أول السورة")
+            }
+          },
+          dismissButton = {
+            TextButton(
+              onClick = onDismissMissingAyahTimingPrompt,
+              modifier = Modifier.testTag("missing_timing_cancel_button"),
+            ) {
+              Text("إلغاء")
+            }
+          },
         )
       }
 

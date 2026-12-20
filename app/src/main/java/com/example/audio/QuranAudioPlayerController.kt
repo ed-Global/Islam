@@ -22,6 +22,7 @@ import com.example.model.LastListenSnapshot
 import com.example.model.MemorizationConfig
 import com.example.model.MemorizationPhase
 import com.example.model.MemorizationRuntimeState
+import com.example.model.MissingAyahTimingPrompt
 import com.example.model.QuranReciterMoshaf
 import com.example.model.ReciterAudioSource
 import com.example.model.SurahDownloadProgress
@@ -902,8 +903,25 @@ class QuranAudioPlayerController(
         canRetryLastPlayback = false,
         errorMessage = null,
         statusNotice = null,
+        missingAyahTimingPrompt = null,
       )
       notifyServiceState()
+
+      val currentActiveState = _uiState.value
+      val reusableTimings = if (
+        QuranAudioLogic.shouldReuseActiveTimings(
+          activeSurahId = currentActiveState.activeSurahId,
+          targetSurahId = surahId,
+          activeReciterKey = currentActiveState.selectedReciterKey,
+          targetReciterKey = reciter.key,
+          activeTimings = currentActiveState.activeAyahTimings,
+          targetAyahId = safeStart,
+        )
+      ) {
+        currentActiveState.activeAyahTimings
+      } else {
+        emptyList()
+      }
 
       val isOfflineMode = _uiState.value.offlineModeEnabled
       if (isOfflineMode) {
@@ -923,23 +941,47 @@ class QuranAudioPlayerController(
           notifyServiceState()
           return@launch
         }
-        // In offline mode, never make network timing requests — play the downloaded surah cleanly
+        val cachedTimings = reusableTimings.ifEmpty {
+          repository.loadCachedAyahTimingsForReciter(reciter, surahId)
+        }
+        val hasCachedTarget = QuranAudioLogic.findStartPositionForAyah(cachedTimings, safeStart) != null
+        if (!hasCachedTarget) {
+          _uiState.value = _uiState.value.copy(
+            isBuffering = false,
+            isPlaying = false,
+            activeAyahTimings = cachedTimings,
+            missingAyahTimingPrompt = MissingAyahTimingPrompt(
+              surahId = surahId,
+              surahNameAr = surahNameAr,
+              ayahId = safeStart,
+            ),
+            canRetryLastPlayback = false,
+          )
+          notifyServiceState()
+          return@launch
+        }
         _uiState.value = _uiState.value.copy(
+          activeAyahTimings = cachedTimings,
           activeQualityLabel = localTrack.qualityLabelAr,
           isPlayingOffline = true,
           statusNotice = localTrack.qualityFallbackAlert,
         )
-        prepareAndPlaySingleSource(
+        runTimedFullSurahFromAyah(
           source = localTrack.streamOrLocalPath,
           isLocal = true,
-          speed = _uiState.value.playbackSpeed,
-          startPositionMs = 0L,
+          timings = cachedTimings,
+          startAyah = safeStart,
+          endAyah = safeEnd,
+          singleAyahOnly = singleAyahOnly,
+          repeatTotal = normalizedRepeat,
         )
         return@launch
       }
 
       // 1) Try full-surah playback (preferring local offline file!) with REAL source timestamps
-      val timings = repository.loadAyahTimingsForReciter(reciter, surahId)
+      val timings = reusableTimings.ifEmpty {
+        repository.loadAyahTimingsForReciter(reciter, surahId)
+      }
       val hasTargetStartTiming = QuranAudioLogic.findStartPositionForAyah(timings, safeStart) != null
 
       if (hasTargetStartTiming) {
@@ -969,20 +1011,28 @@ class QuranAudioPlayerController(
         }
       }
 
-      // 2) If continuing continuously from a specific ayah and no source timings exist, try per-ayah MP3 stream with next-ayah preloading
+      // 2) If no source timings exist, try per-ayah MP3 stream with next-ayah preloading
       val online = repository.isNetworkAvailable()
       if (!online) {
-        val msg = if (!hasTargetStartTiming) {
-          "لا يوجد اتصال بالإنترنت، وتوقيت الآيات الفردية غير محفوظ لهذه السورة."
+        if (!hasTargetStartTiming) {
+          _uiState.value = _uiState.value.copy(
+            isBuffering = false,
+            isPlaying = false,
+            missingAyahTimingPrompt = MissingAyahTimingPrompt(
+              surahId = surahId,
+              surahNameAr = surahNameAr,
+              ayahId = safeStart,
+            ),
+            canRetryLastPlayback = true,
+          )
         } else {
-          "لا يوجد اتصال بالإنترنت، وهذه السورة غير منزّلة أوفلاين لهذا القارئ."
+          _uiState.value = _uiState.value.copy(
+            isBuffering = false,
+            isPlaying = false,
+            errorMessage = "لا يوجد اتصال بالإنترنت، وهذه السورة غير منزّلة أوفلاين لهذا القارئ.",
+            canRetryLastPlayback = true,
+          )
         }
-        _uiState.value = _uiState.value.copy(
-          isBuffering = false,
-          isPlaying = false,
-          errorMessage = msg,
-          canRetryLastPlayback = true,
-        )
         notifyServiceState()
         return@launch
       }
@@ -1000,12 +1050,26 @@ class QuranAudioPlayerController(
         _uiState.value = _uiState.value.copy(
           isBuffering = false,
           isPlaying = false,
-          errorMessage = "الاستماع من آية محددة غير متوفر لهذا القارئ حاليًا. جرّب اختيار قارئ يدعم الآيات مثل العفاسي أو الحصري أو المنشاوي.",
+          missingAyahTimingPrompt = MissingAyahTimingPrompt(
+            surahId = surahId,
+            surahNameAr = surahNameAr,
+            ayahId = safeStart,
+          ),
           canRetryLastPlayback = true,
         )
         notifyServiceState()
       }
     }
+  }
+
+  fun dismissMissingAyahTimingPrompt() {
+    _uiState.value = _uiState.value.copy(missingAyahTimingPrompt = null)
+  }
+
+  fun confirmPlayFromSurahStartForPrompt() {
+    val prompt = _uiState.value.missingAyahTimingPrompt ?: return
+    _uiState.value = _uiState.value.copy(missingAyahTimingPrompt = null)
+    playSurahFromPosition(prompt.surahId, prompt.surahNameAr, 0L)
   }
 
   private suspend fun runTimedFullSurahFromAyah(
@@ -1108,8 +1172,28 @@ class QuranAudioPlayerController(
     mp.setOnCompletionListener {
       if (!completion.isCompleted) completion.complete(Unit)
     }
+    val seekDone = CompletableDeferred<Unit>()
     runCatching {
-      mp.seekTo(startMs.toInt().coerceAtLeast(0))
+      if (startMs > 0L) {
+        mp.setOnSeekCompleteListener {
+          it.setOnSeekCompleteListener(null)
+          if (!seekDone.isCompleted) seekDone.complete(Unit)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          mp.seekTo(startMs, MediaPlayer.SEEK_CLOSEST)
+        } else {
+          mp.seekTo(startMs.toInt().coerceAtLeast(0))
+        }
+      } else {
+        seekDone.complete(Unit)
+      }
+    }.onFailure {
+      mp.setOnSeekCompleteListener(null)
+      return false
+    }
+    kotlinx.coroutines.withTimeoutOrNull(2_000L) { seekDone.await() }
+    mp.setOnSeekCompleteListener(null)
+    runCatching {
       applyVolumeToActivePlayer(currentVolumeFactor)
       mp.start()
     }.onFailure { return false }
@@ -1348,32 +1432,66 @@ class QuranAudioPlayerController(
           applyVolumeToActivePlayer(currentVolumeFactor)
           val dur = runCatching { player.duration.toLong().coerceAtLeast(0L) }.getOrDefault(0L)
           val safeStart = if (dur > 0L) startPositionMs.coerceIn(0L, (dur - 500L).coerceAtLeast(0L)) else startPositionMs.coerceAtLeast(0L)
-          if (safeStart > 0L) {
-            runCatching { player.seekTo(safeStart.toInt()) }
+          fun beginPlaybackAfterSeek() {
+            runCatching { player.start() }
+            val synced = QuranAudioLogic.resolveSyncedAyahPosition(
+              surahId = _uiState.value.activeSurahId,
+              timings = _uiState.value.activeAyahTimings,
+              positionMs = safeStart,
+            )
+            val activeAyah = initialAyahId ?: synced?.ayahId
+            _uiState.value = _uiState.value.copy(
+              isBuffering = false,
+              isPlaying = true,
+              durationMs = dur,
+              currentPositionMs = safeStart,
+              activeAyahId = activeAyah,
+              activeWordIndex = synced?.activeWordIndex,
+              isRecitingBasmalah = synced?.isRecitingBasmalah ?: false,
+              errorMessage = null,
+              missingAyahTimingPrompt = null,
+              canRetryLastPlayback = false,
+            )
+            lastNotifiedAyahId = activeAyah
+            lastNotifiedBasmalah = synced?.isRecitingBasmalah ?: false
+            notifyServiceState()
+            maybePersistLastListenSnapshot(force = true)
+            startTicker()
           }
-          player.start()
-          val synced = QuranAudioLogic.resolveSyncedAyahPosition(
-            surahId = _uiState.value.activeSurahId,
-            timings = _uiState.value.activeAyahTimings,
-            positionMs = safeStart,
-          )
-          val activeAyah = initialAyahId ?: synced?.ayahId
-          _uiState.value = _uiState.value.copy(
-            isBuffering = false,
-            isPlaying = true,
-            durationMs = dur,
-            currentPositionMs = safeStart,
-            activeAyahId = activeAyah,
-            activeWordIndex = synced?.activeWordIndex,
-            isRecitingBasmalah = synced?.isRecitingBasmalah ?: false,
-            errorMessage = null,
-            canRetryLastPlayback = false,
-          )
-          lastNotifiedAyahId = activeAyah
-          lastNotifiedBasmalah = synced?.isRecitingBasmalah ?: false
-          notifyServiceState()
-          maybePersistLastListenSnapshot(force = true)
-          startTicker()
+          if (safeStart > 0L) {
+            var started = false
+            player.setOnSeekCompleteListener { soughtPlayer ->
+              soughtPlayer.setOnSeekCompleteListener(null)
+              if (!started && mediaPlayer === soughtPlayer) {
+                started = true
+                beginPlaybackAfterSeek()
+              }
+            }
+            val seekOk = runCatching {
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                player.seekTo(safeStart, MediaPlayer.SEEK_CLOSEST)
+              } else {
+                player.seekTo(safeStart.toInt())
+              }
+            }.isSuccess
+            if (!seekOk && !started) {
+              player.setOnSeekCompleteListener(null)
+              started = true
+              beginPlaybackAfterSeek()
+            } else {
+              // Safety fallback in case a device codec never emits onSeekComplete
+              scope.launch {
+                delay(1_800L)
+                if (!started && mediaPlayer === player && isPlayerPrepared) {
+                  player.setOnSeekCompleteListener(null)
+                  started = true
+                  beginPlaybackAfterSeek()
+                }
+              }
+            }
+          } else {
+            beginPlaybackAfterSeek()
+          }
         }
         setOnCompletionListener {
           tickerJob?.cancel()

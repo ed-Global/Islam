@@ -12,12 +12,19 @@ import com.example.audio.QuranAudioPlayerController
 import com.example.data.AdhkarRepository
 import com.example.data.AmbientBackgroundRepository
 import com.example.data.DailyTasksRepository
+import com.example.data.KhatmahRepository
 import com.example.data.MushafRepository
 import com.example.model.AdhkarCategory
 import com.example.model.AfterPrayerCycleProgress
 import com.example.model.AmbientBackgroundState
 import com.example.model.AppSettings
+import com.example.model.DailyTasksLogic
 import com.example.model.DailyTasksPersistedState
+import com.example.model.DailyTasksStreakState
+import com.example.model.KhatmahPersistedState
+import com.example.model.KhatmahStartType
+import com.example.model.KhatmahStatus
+import com.example.model.KhatmahType
 import com.example.model.AppTab
 import com.example.model.AppThemeId
 import com.example.model.AudioPlaybackMode
@@ -73,6 +80,7 @@ import com.example.util.AfterPrayerCycleHelper
 import com.example.util.FeedbackHelper
 import com.example.util.GpsFetchResult
 import com.example.util.LocationHelper
+import com.example.util.KhatmahPlanner
 import com.example.util.TahfeezPlanner
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -292,11 +300,24 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val mushafRepository = MushafRepository(application)
   private val ambientBackgroundRepository = AmbientBackgroundRepository(application)
   private val dailyTasksRepository = DailyTasksRepository(application)
+  private val khatmahRepository = KhatmahRepository(application)
   private val feedback = FeedbackHelper(application)
   val currentInstallTimeMillis: Long = repository.getPackageFirstInstallTimeMillis()
 
   private val _dailyTasksState = MutableStateFlow(DailyTasksPersistedState())
   val dailyTasksState: StateFlow<DailyTasksPersistedState> = _dailyTasksState.asStateFlow()
+
+  private val _dailyTasksStreakState = MutableStateFlow(DailyTasksStreakState())
+  val dailyTasksStreakState: StateFlow<DailyTasksStreakState> = _dailyTasksStreakState.asStateFlow()
+
+  private val _khatmahState = MutableStateFlow(KhatmahPersistedState())
+  val khatmahState: StateFlow<KhatmahPersistedState> = _khatmahState.asStateFlow()
+
+  private val _khatmahOpenWizardFlag = MutableStateFlow(false)
+  val khatmahOpenWizardFlag: StateFlow<Boolean> = _khatmahOpenWizardFlag.asStateFlow()
+
+  private val _pageToSurahNameMap = MutableStateFlow<Map<Int, String>>(emptyMap())
+  val pageToSurahNameMap: StateFlow<Map<Int, String>> = _pageToSurahNameMap.asStateFlow()
 
   private val _ambientBackgroundState = MutableStateFlow(AmbientBackgroundState())
   val ambientBackgroundState: StateFlow<AmbientBackgroundState> =
@@ -508,6 +529,18 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     viewModelScope.launch {
+      dailyTasksRepository.streakStateFlow.collect { state ->
+        _dailyTasksStreakState.value = state
+      }
+    }
+
+    viewModelScope.launch {
+      khatmahRepository.stateFlow.collect { state ->
+        _khatmahState.value = state
+      }
+    }
+
+    viewModelScope.launch {
       ambientBackgroundRepository.prefsFlow.collect { prefs ->
         _ambientSyncedPrefs.value = prefs
         _ambientBackgroundState.value = _ambientBackgroundState.value.copy(
@@ -613,6 +646,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       val initialBookmarks = mushafRepository.bookmarksFlow.first()
       val initialTahfeez = mushafRepository.tahfeezStateFlow.first()
       val surahs = mushafRepository.loadSurahSummaries()
+      val pageMap = mushafRepository.buildPageToSurahNameMap()
       val headerAyah = mushafRepository.getSurahAyahText(33, 41).orEmpty()
       if (!hasDirtyReadingPosition) {
         _mushafReadingPosition.value = initialReadingPos
@@ -620,7 +654,29 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       _mushafBookmarks.value = initialBookmarks
       _tahfeezState.value = initialTahfeez
       _surahSummaries.value = surahs
+      _pageToSurahNameMap.value = pageMap
       _dhikrHeaderAyahText.value = headerAyah
+
+      // One-time safe migration from legacy simple "الورد اليومي" to OPEN Khatmah
+      val alreadyMigrated = khatmahRepository.hasMigratedFromSimpleWird()
+      if (!alreadyMigrated) {
+        val currentKhatmah = khatmahRepository.stateFlow.first()
+        val legacyDaily = dailyTasksRepository.stateFlow.first()
+        val legacyWirdEnabled = DailyTasksLogic.TASK_DAILY_WIRD in legacyDaily.enabledOptionalIds
+        val todayKey = resolveCurrentFajrDayKey()
+        val migrated = KhatmahPlanner.migrateFromSimpleWirdIfNeeded(
+          existing = currentKhatmah,
+          alreadyMigrated = false,
+          legacyWirdEnabled = legacyWirdEnabled,
+          legacyWirdPages = legacyDaily.dailyWirdPages,
+          lastReadingPage = initialReadingPos?.pageNumber ?: 0,
+          todayDateKey = todayKey,
+        )
+        khatmahRepository.markMigrationChecked(migrated)
+        if (migrated != null) {
+          _khatmahState.value = migrated
+        }
+      }
     }
   }
 
@@ -1052,6 +1108,22 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     _homeSubScreen.value = HomeSubScreen.TAHFEEZ
   }
 
+  fun openKhatmah(startWizard: Boolean = false) {
+    _khatmahOpenWizardFlag.value = startWizard
+    selectTab(AppTab.HOME)
+    _homeSubScreen.value = HomeSubScreen.KHATMAH
+  }
+
+  fun consumeKhatmahOpenWizardFlag() {
+    _khatmahOpenWizardFlag.value = false
+  }
+
+  fun openMushafAtPage(pageNumber: Int) {
+    val safePage = pageNumber.coerceIn(1, 604)
+    selectTab(AppTab.MUSHAF)
+    openPage(safePage)
+  }
+
   fun closeHomeSubScreen() {
     _homeSubScreen.value = HomeSubScreen.NONE
   }
@@ -1095,6 +1167,12 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun playOrToggleNormalSurahAudio(surahId: Int, surahNameAr: String) =
     audioController.playOrToggleNormalSurah(surahId, surahNameAr)
+
+  fun dismissMissingAyahTimingPrompt() =
+    audioController.dismissMissingAyahTimingPrompt()
+
+  fun confirmPlayFromSurahStartForPrompt() =
+    audioController.confirmPlayFromSurahStartForPrompt()
 
   fun startAudioMemorizationSession(
     surahId: Int,
@@ -2231,9 +2309,32 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch { ambientBackgroundRepository.setSyncedWordHighlight(enabled) }
   }
 
+  fun resolveCurrentFajrDayKey(): String {
+    val now = System.currentTimeMillis()
+    val tz = _prayerSettings.value.resolvedTimeZone()
+    val todayFajr = _prayerSchedule.value.entries
+      .firstOrNull { it.prayerId == PrayerId.FAJR }
+      ?.timeMillis ?: 0L
+    return DailyTasksLogic.resolveFajrDayKey(
+      nowMillis = now,
+      todayFajrMillis = todayFajr,
+      timeZone = tz,
+    )
+  }
+
   fun setDailyTaskCompleted(dayKey: String, taskId: String, completed: Boolean) {
+    if (taskId == DailyTasksLogic.TASK_DAILY_WIRD && _khatmahState.value.status != KhatmahStatus.NONE) {
+      toggleKhatmahTodayWird(completed, dayKey)
+      return
+    }
     viewModelScope.launch {
       dailyTasksRepository.setTaskCompleted(dayKey, taskId, completed)
+    }
+  }
+
+  fun setDailyTaskStreakDayCompleted(dayKey: String, completed: Boolean) {
+    viewModelScope.launch {
+      dailyTasksRepository.setStreakDayCompleted(dayKey, completed)
     }
   }
 
@@ -2246,6 +2347,90 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   fun setDailyWirdPages(pages: Int) {
     viewModelScope.launch {
       dailyTasksRepository.setDailyWirdPages(pages)
+    }
+  }
+
+  fun startNewKhatmah(
+    type: KhatmahType,
+    startType: KhatmahStartType,
+    startSurahId: Int,
+    startPage: Int,
+    totalDays: Int,
+    openPagesPerDay: Int,
+  ) {
+    viewModelScope.launch {
+      val resolvedStartPage = if (startType == KhatmahStartType.SURAH) {
+        mushafRepository.findStartPageForSurah(startSurahId.coerceIn(1, 114))
+      } else if (startType == KhatmahStartType.AL_FATIHAH) {
+        1
+      } else {
+        KhatmahPlanner.clampPage(startPage)
+      }
+      val todayKey = resolveCurrentFajrDayKey()
+      val updated = KhatmahPlanner.createNewKhatmah(
+        existing = _khatmahState.value,
+        id = "khatmah_${System.currentTimeMillis()}",
+        type = type,
+        startType = startType,
+        startSurahId = startSurahId,
+        startPage = resolvedStartPage,
+        totalDays = totalDays,
+        openPagesPerDay = openPagesPerDay,
+        todayDateKey = todayKey,
+      )
+      _khatmahState.value = updated
+      khatmahRepository.saveState(updated)
+    }
+  }
+
+  fun changeKhatmahFixedDays(newDays: Int) {
+    viewModelScope.launch {
+      val todayKey = resolveCurrentFajrDayKey()
+      val updated = KhatmahPlanner.changeFixedDuration(_khatmahState.value, newDays, todayKey)
+      _khatmahState.value = updated
+      khatmahRepository.saveState(updated)
+    }
+  }
+
+  fun changeKhatmahOpenPagesPerDay(newPages: Int) {
+    viewModelScope.launch {
+      val updated = KhatmahPlanner.changeOpenPagesPerDay(_khatmahState.value, newPages)
+      _khatmahState.value = updated
+      khatmahRepository.saveState(updated)
+    }
+  }
+
+  fun setKhatmahPaused(paused: Boolean) {
+    viewModelScope.launch {
+      val updated = KhatmahPlanner.setPaused(_khatmahState.value, paused)
+      _khatmahState.value = updated
+      khatmahRepository.saveState(updated)
+    }
+  }
+
+  fun finishKhatmah(recordInHistory: Boolean = true) {
+    viewModelScope.launch {
+      val todayKey = resolveCurrentFajrDayKey()
+      val updated = KhatmahPlanner.finishKhatmah(_khatmahState.value, todayKey, recordInHistory)
+      _khatmahState.value = updated
+      khatmahRepository.saveState(updated)
+    }
+  }
+
+  fun setKhatmahReachedPage(reachedPage: Int) {
+    viewModelScope.launch {
+      val todayKey = resolveCurrentFajrDayKey()
+      val updated = KhatmahPlanner.setReachedPage(_khatmahState.value, reachedPage, todayKey)
+      _khatmahState.value = updated
+      khatmahRepository.saveState(updated)
+    }
+  }
+
+  fun toggleKhatmahTodayWird(checked: Boolean, dayKey: String = resolveCurrentFajrDayKey()) {
+    viewModelScope.launch {
+      val updated = KhatmahPlanner.toggleTodayWird(_khatmahState.value, dayKey, checked)
+      _khatmahState.value = updated
+      khatmahRepository.saveState(updated)
     }
   }
 }

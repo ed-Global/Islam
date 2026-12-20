@@ -37,6 +37,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteForever
@@ -50,6 +51,7 @@ import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Timer
@@ -1620,6 +1622,24 @@ fun SettingsScreen(
         }
       }
 
+      var settingsSearchQuery by rememberSaveable { mutableStateOf("") }
+      val normalizedQuery = settingsSearchQuery.trim()
+      fun matches(vararg keywords: String): Boolean {
+        if (normalizedQuery.isEmpty()) return true
+        return keywords.any { it.contains(normalizedQuery, ignoreCase = true) }
+      }
+      val showAppearance = matches("المظهر", "الثيم", "السمة", "داكن", "فاتح", "خط", "حجم")
+      val showNotifications = matches("الإشعارات", "إشعار", "تنبيه", "أذان", "صوت", "منبه")
+      val showPrayer = matches("مواقيت", "الصلاة", "الموقع", "مدينة", "حساب", "مذهب", "تعديل")
+      val showIqama = matches("الإقامة", "إقامة", "دقائق")
+      val showBehavior = matches("المهام", "الختمة", "السلوك", "اهتزاز", "نقر", "انتقال تلقائي", "الفضل", "هجري")
+      val showAudio = matches("القرآن", "الصوت", "المحمّل", "تنزيل", "حذف", "ذاكرة")
+      val showAmbient = matches("خلفية", "استماع", "هادئ", "ملء الشاشة", "قرآن")
+      val showData = matches("البيانات", "نسخ", "احتياطي", "استعادة", "تصفير", "السبحة", "حذف")
+      val showAbout = matches("حول", "التطبيق", "إصدار", "سياسة", "مشاركة", "تواصل")
+      val anyMatch = showAppearance || showNotifications || showPrayer || showIqama ||
+        showBehavior || showAudio || showAmbient || showData || showAbout
+
       LazyColumn(
         state = listState,
         modifier = Modifier
@@ -1669,7 +1689,44 @@ fun SettingsScreen(
           }
         }
 
-        if (isTwoColumn) {
+        item(key = "settings_search_bar", contentType = "search") {
+          OutlinedTextField(
+            value = settingsSearchQuery,
+            onValueChange = { settingsSearchQuery = it },
+            placeholder = { Text("ابحث في الإعدادات...") },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            trailingIcon = {
+              if (settingsSearchQuery.isNotEmpty()) {
+                androidx.compose.material3.IconButton(
+                  onClick = { settingsSearchQuery = "" },
+                  modifier = Modifier.size(48.dp),
+                ) {
+                  Icon(Icons.Rounded.Close, contentDescription = "مسح البحث")
+                }
+              }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp)
+              .testTag("settings_search_input"),
+          )
+        }
+
+        if (!anyMatch) {
+          item(key = "settings_no_results") {
+            Text(
+              text = "لا توجد إعدادات مطابقة لـ «$normalizedQuery»",
+              style = MaterialTheme.typography.bodyMedium,
+              color = LocalAzkarColors.current.mutedText,
+              textAlign = TextAlign.Center,
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            )
+          }
+        } else if (isTwoColumn && normalizedQuery.isEmpty()) {
           item(key = "settings_row_top", contentType = "settings_row") {
             Row(
               modifier = Modifier
@@ -1720,37 +1777,101 @@ fun SettingsScreen(
             }
           }
         } else {
-          item(key = "settings_notifications", contentType = "settings_notifications") {
-            notificationsSection(Modifier.padding(horizontal = 16.dp))
+          if (showAppearance) {
+            item(key = "settings_group_appearance") {
+              SettingsGroupHeader("المظهر والثيمات", Icons.Rounded.Palette)
+            }
+            item(key = "settings_appearance", contentType = "settings_appearance") {
+              appearanceSection(Modifier.padding(horizontal = 16.dp))
+            }
           }
-          item(key = "settings_prayer", contentType = "settings_prayer") {
-            prayerSection(Modifier.padding(horizontal = 16.dp))
+          if (showNotifications || showPrayer || showIqama) {
+            item(key = "settings_group_notifications") {
+              SettingsGroupHeader("الإشعارات والمواقيت", Icons.Rounded.NotificationsActive)
+            }
+            if (showNotifications) {
+              item(key = "settings_notifications", contentType = "settings_notifications") {
+                notificationsSection(Modifier.padding(horizontal = 16.dp))
+              }
+            }
+            if (showPrayer) {
+              item(key = "settings_prayer", contentType = "settings_prayer") {
+                prayerSection(Modifier.padding(horizontal = 16.dp))
+              }
+            }
+            if (showIqama) {
+              item(key = "settings_iqama", contentType = "settings_iqama") {
+                iqamaSection(Modifier.padding(horizontal = 16.dp))
+              }
+            }
           }
-          item(key = "settings_iqama", contentType = "settings_iqama") {
-            iqamaSection(Modifier.padding(horizontal = 16.dp))
+          if (showAudio || showAmbient) {
+            item(key = "settings_group_quran_audio") {
+              SettingsGroupHeader("القرآن والصوت", Icons.Rounded.Wallpaper)
+            }
+            if (showAudio) {
+              item(key = "settings_downloaded_audio", contentType = "settings_downloaded_audio") {
+                downloadedAudioSection(Modifier.padding(horizontal = 16.dp))
+              }
+            }
+            if (showAmbient) {
+              item(key = "settings_ambient_background", contentType = "settings_ambient_background") {
+                ambientBackgroundSection(Modifier.padding(horizontal = 16.dp))
+              }
+            }
           }
-          item(key = "settings_appearance", contentType = "settings_appearance") {
-            appearanceSection(Modifier.padding(horizontal = 16.dp))
+          if (showBehavior) {
+            item(key = "settings_group_tasks_khatmah") {
+              SettingsGroupHeader("المهام والختمة", Icons.Rounded.Tune)
+            }
+            item(key = "settings_behavior", contentType = "settings_behavior") {
+              behaviorSection(Modifier.padding(horizontal = 16.dp))
+            }
           }
-          item(key = "settings_behavior", contentType = "settings_behavior") {
-            behaviorSection(Modifier.padding(horizontal = 16.dp))
+          if (showData) {
+            item(key = "settings_group_data") {
+              SettingsGroupHeader("البيانات والنسخ الاحتياطي", Icons.Rounded.Storage)
+            }
+            item(key = "settings_data", contentType = "settings_data") {
+              dataSection(Modifier.padding(horizontal = 16.dp))
+            }
           }
-          item(key = "settings_downloaded_audio", contentType = "settings_downloaded_audio") {
-            downloadedAudioSection(Modifier.padding(horizontal = 16.dp))
-          }
-          item(key = "settings_ambient_background", contentType = "settings_ambient_background") {
-            ambientBackgroundSection(Modifier.padding(horizontal = 16.dp))
-          }
-          item(key = "settings_data", contentType = "settings_data") {
-            dataSection(Modifier.padding(horizontal = 16.dp))
-          }
-          item(key = "settings_about", contentType = "settings_about") {
-            aboutSection(Modifier.padding(horizontal = 16.dp))
+          if (showAbout) {
+            item(key = "settings_group_about") {
+              SettingsGroupHeader("حول التطبيق", Icons.Rounded.Info)
+            }
+            item(key = "settings_about", contentType = "settings_about") {
+              aboutSection(Modifier.padding(horizontal = 16.dp))
+            }
           }
         }
       }
     }
   }
+
+@Composable
+private fun SettingsGroupHeader(title: String, icon: ImageVector) {
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .padding(start = 20.dp, end = 20.dp, top = 6.dp),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Icon(
+      imageVector = icon,
+      contentDescription = null,
+      tint = MaterialTheme.colorScheme.primary,
+      modifier = Modifier.size(18.dp),
+    )
+    Text(
+      text = title,
+      style = MaterialTheme.typography.titleSmall,
+      fontWeight = FontWeight.Bold,
+      color = MaterialTheme.colorScheme.primary,
+    )
+  }
+}
 
 @Composable
 private fun SettingsSectionCard(

@@ -102,6 +102,7 @@ import com.example.ui.screens.PrayerTimesScreen
 import com.example.ui.screens.QuranListenScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SurahReaderScreen
+import com.example.ui.screens.KhatmahScreen
 import com.example.ui.screens.TahfeezScreen
 import com.example.ui.screens.TasbeehScreen
 import com.example.ui.screens.WhatsNewDialog
@@ -164,6 +165,10 @@ class MainActivity : ComponentActivity() {
       val afterPrayerProgress by viewModel.afterPrayerProgress.collectAsStateWithLifecycle()
       val tasbeehState by viewModel.tasbeehState.collectAsStateWithLifecycle()
       val tahfeezState by viewModel.tahfeezState.collectAsStateWithLifecycle()
+      val khatmahState by viewModel.khatmahState.collectAsStateWithLifecycle()
+      val khatmahOpenWizardFlag by viewModel.khatmahOpenWizardFlag.collectAsStateWithLifecycle()
+      val pageToSurahNameMap by viewModel.pageToSurahNameMap.collectAsStateWithLifecycle()
+      val dailyTasksStreakState by viewModel.dailyTasksStreakState.collectAsStateWithLifecycle()
       val prayerSettings by viewModel.prayerSettings.collectAsStateWithLifecycle()
       val prayerSchedule by viewModel.prayerSchedule.collectAsStateWithLifecycle()
       val currentAfterPrayerCycle by viewModel.currentAfterPrayerCycle.collectAsStateWithLifecycle()
@@ -812,6 +817,7 @@ class MainActivity : ComponentActivity() {
             },
             onClearPendingScroll = viewModel::clearPendingScrollToAyah,
             onOpenSurah = { surahId -> viewModel.openSurah(surahId, null, fromReaderNavigation = true) },
+            onOpenSurahAtAyah = { surahId, ayahId -> viewModel.openSurah(surahId, ayahId, fromReaderNavigation = true) },
             onOpenPage = { page -> viewModel.openPage(page, fromReaderNavigation = true) },
             onBack = viewModel::closeSurah,
             audioUiState = audioUiState,
@@ -834,6 +840,8 @@ class MainActivity : ComponentActivity() {
             onClearAllDownloads = viewModel::clearAllDownloadedSurahAudio,
             onClearAudioMessages = viewModel::clearAudioErrorAndNotice,
             onPlayFromAyah = viewModel::playFromAyahAudio,
+            onDismissMissingAyahTimingPrompt = viewModel::dismissMissingAyahTimingPrompt,
+            onConfirmPlayFromSurahStartForPrompt = viewModel::confirmPlayFromSurahStartForPrompt,
             onRetryAudio = viewModel::retryLastAudioPlayback,
             onAyahLongPressHaptic = viewModel::triggerDhikrInfoLongPressHaptic,
             onStartSleepTimerMinutes = viewModel::startSleepTimerMinutes,
@@ -955,6 +963,24 @@ class MainActivity : ComponentActivity() {
               viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_TAHFEEZ_SCHEDULE, idx, off)
             },
           )
+        } else if (currentTab == AppTab.HOME && homeSubScreen == HomeSubScreen.KHATMAH) {
+          KhatmahScreen(
+            state = khatmahState,
+            todayDateKey = viewModel.resolveCurrentFajrDayKey(),
+            surahSummaries = surahSummaries,
+            pageToSurahNameMap = pageToSurahNameMap,
+            openWizardInitially = khatmahOpenWizardFlag,
+            onConsumeOpenWizardFlag = viewModel::consumeKhatmahOpenWizardFlag,
+            onBack = viewModel::closeHomeSubScreen,
+            onOpenMushafPage = viewModel::openMushafAtPage,
+            onStartNewKhatmah = viewModel::startNewKhatmah,
+            onChangeFixedDays = viewModel::changeKhatmahFixedDays,
+            onChangeOpenPagesPerDay = viewModel::changeKhatmahOpenPagesPerDay,
+            onSetPaused = viewModel::setKhatmahPaused,
+            onFinishKhatmah = viewModel::finishKhatmah,
+            onSetReachedPage = viewModel::setKhatmahReachedPage,
+            onToggleTodayWird = { checked -> viewModel.toggleKhatmahTodayWird(checked) },
+          )
         } else {
           BackHandler(enabled = currentTab != AppTab.HOME) {
             snackbarHostState.currentSnackbarData?.dismiss()
@@ -1015,9 +1041,25 @@ class MainActivity : ComponentActivity() {
                   viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_HOME_MAIN, idx, off)
                 },
                 dailyTasksState = dailyTasksState,
+                dailyTasksStreakState = dailyTasksStreakState,
+                khatmahState = khatmahState,
+                pageToSurahNameMap = pageToSurahNameMap,
                 onToggleDailyTask = viewModel::setDailyTaskCompleted,
                 onToggleDailyOptionalTask = viewModel::setDailyOptionalTaskEnabled,
                 onChangeDailyWirdPages = viewModel::setDailyWirdPages,
+                onSetDailyTaskStreakDayCompleted = viewModel::setDailyTaskStreakDayCompleted,
+                onOpenKhatmah = viewModel::openKhatmah,
+                onOpenMushafPage = viewModel::openMushafAtPage,
+                onSetKhatmahReachedPage = viewModel::setKhatmahReachedPage,
+                onShowDailyTasksSavedMessage = {
+                  scope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(
+                      message = "تم حفظ مهامك",
+                      duration = SnackbarDuration.Short,
+                    )
+                  }
+                },
                 modifier = modifier,
               )
 

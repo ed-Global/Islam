@@ -283,6 +283,14 @@ data class FullDownloadQueueState(
 }
 
 @Immutable
+data class MissingAyahTimingPrompt(
+  val surahId: Int,
+  val surahNameAr: String,
+  val ayahId: Int,
+  val messageAr: String = "تعذّر تحديد موضع هذه الآية في الصوت",
+)
+
+@Immutable
 data class AudioPlayerUiState(
   val isCatalogLoading: Boolean = false,
   val catalogError: String? = null,
@@ -306,6 +314,7 @@ data class AudioPlayerUiState(
   val durationMs: Long = 0L,
   val statusNotice: String? = null,
   val errorMessage: String? = null,
+  val missingAyahTimingPrompt: MissingAyahTimingPrompt? = null,
   val memorization: MemorizationRuntimeState = MemorizationRuntimeState(),
   val memorizationReadSecondsPref: Int = 8,
   val memorizationRepeatsPref: Int = 2,

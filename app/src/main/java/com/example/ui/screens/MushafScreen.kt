@@ -81,6 +81,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import com.example.audio.QuranAudioPlayerController
 import com.example.audio.QuranDownloadLogic
+import com.example.ui.components.GoToAyahDialog
 import com.example.model.AudioPlayerUiState
 import com.example.model.DownloadedSurahAudio
 import com.example.model.FullDownloadQueueState
@@ -161,6 +162,7 @@ fun MushafScreen(
   var searchQuery by rememberSaveable { mutableStateOf(initialSearchQuery) }
   var downloadedOnlyFilter by rememberSaveable { mutableStateOf(false) }
   var showJumpPageDialog by rememberSaveable { mutableStateOf(false) }
+  var showGoToAyahDialog by rememberSaveable { mutableStateOf(false) }
   var confirmClearAllDownloads by rememberSaveable { mutableStateOf(false) }
   var pendingDeleteSurah by remember { mutableStateOf<Pair<Int, String>?>(null) }
 
@@ -189,6 +191,18 @@ fun MushafScreen(
       onConfirm = { page ->
         showJumpPageDialog = false
         onOpenPage(page)
+      },
+    )
+  }
+
+  if (showGoToAyahDialog) {
+    GoToAyahDialog(
+      surahs = surahs,
+      initialSurahId = readingPosition?.surahId ?: 1,
+      onDismiss = { showGoToAyahDialog = false },
+      onConfirm = { surahId, ayahId ->
+        showGoToAyahDialog = false
+        onOpenSurah(surahId, ayahId)
       },
     )
   }
@@ -668,27 +682,55 @@ fun MushafScreen(
                 .testTag("mushaf_search_input"),
             )
 
-            FilledTonalButton(
-              onClick = { showJumpPageDialog = true },
-              shape = RoundedCornerShape(16.dp),
-              contentPadding = PaddingValues(horizontal = 16.dp),
-              modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .testTag("mushaf_jump_page_button"),
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Icon(
-                imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-              )
-              Spacer(modifier = Modifier.width(8.dp))
-              Text(
-                text = "اذهب إلى صفحة (١ - ٦٠٤)",
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-              )
+              FilledTonalButton(
+                onClick = { showJumpPageDialog = true },
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                modifier = Modifier
+                  .weight(1f)
+                  .height(48.dp)
+                  .testTag("mushaf_jump_page_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.MenuBook,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  text = "اذهب لصفحة",
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+
+              FilledTonalButton(
+                onClick = { showGoToAyahDialog = true },
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                modifier = Modifier
+                  .weight(1f)
+                  .height(48.dp)
+                  .testTag("mushaf_go_to_ayah_button"),
+              ) {
+                Icon(
+                  imageVector = Icons.Rounded.Search,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  text = "اذهب إلى آية",
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
             }
 
             SharedSurahListControlsBar(
