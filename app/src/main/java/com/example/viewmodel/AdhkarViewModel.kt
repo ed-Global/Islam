@@ -1251,6 +1251,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun resumeAudioPlayback() = audioController.resumePlayback()
 
+  fun toggleAudioPlayPause(fallbackSurahId: Int? = null, fallbackSurahNameAr: String = "") =
+    audioController.togglePlayPause(fallbackSurahId, fallbackSurahNameAr)
+
   fun seekAudioPlayback(positionMs: Long) = audioController.seekTo(positionMs)
 
   fun stopAudioPlayback() = audioController.stopPlayback()

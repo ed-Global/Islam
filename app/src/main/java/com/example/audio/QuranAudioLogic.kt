@@ -434,3 +434,40 @@ object SleepTimerMath {
     return String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
   }
 }
+
+enum class PlayPauseAction {
+  PLAY_FIRST_SURAH,
+  PAUSE,
+  RESUME,
+  REPREPARE_AND_PLAY,
+  IGNORE_DEBOUNCE,
+}
+
+object PlayPauseDecisionLogic {
+  const val PLAY_PAUSE_DEBOUNCE_MS = 350L
+
+  fun resolveAction(
+    activeSurahId: Int?,
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    hasPreparedPlayer: Boolean,
+    lastToggleElapsedMs: Long,
+    nowElapsedMs: Long,
+    debounceMs: Long = PLAY_PAUSE_DEBOUNCE_MS,
+  ): PlayPauseAction {
+    if (lastToggleElapsedMs > 0L && (nowElapsedMs - lastToggleElapsedMs) in 0L until debounceMs) {
+      return PlayPauseAction.IGNORE_DEBOUNCE
+    }
+    if (activeSurahId == null) {
+      return PlayPauseAction.PLAY_FIRST_SURAH
+    }
+    if (isPlaying || isBuffering) {
+      return PlayPauseAction.PAUSE
+    }
+    return if (hasPreparedPlayer) {
+      PlayPauseAction.RESUME
+    } else {
+      PlayPauseAction.REPREPARE_AND_PLAY
+    }
+  }
+}

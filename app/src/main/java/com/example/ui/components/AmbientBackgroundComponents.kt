@@ -1,6 +1,8 @@
 package com.example.ui.components
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -57,7 +59,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,12 +75,14 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.R
 import com.example.model.AmbientBackgroundItem
 import com.example.model.AmbientBackgroundKind
@@ -84,8 +90,12 @@ import com.example.model.AmbientBackgroundState
 import com.example.model.BuiltInAmbientBackgrounds
 import com.example.ui.theme.LocalAzkarColors
 
+private const val BUILT_IN_FULL_MIN_DIM_PX = 720
+private const val BUILT_IN_FULL_MAX_DIM_PX = 1600
+private const val BUILT_IN_THUMBNAIL_MAX_DIM_PX = 256
+
 private object AmbientImageBitmapCache {
-  private val cache = object : LruCache<String, ImageBitmap>(8) {}
+  private val cache = object : LruCache<String, ImageBitmap>(16) {}
 
   fun get(key: String): ImageBitmap? = cache.get(key)
 
@@ -96,6 +106,67 @@ private object AmbientImageBitmapCache {
   fun remove(key: String) {
     cache.remove(key)
   }
+}
+
+private fun builtInCacheKey(resId: Int, targetMaxDimPx: Int): String = "res_${resId}_$targetMaxDimPx"
+
+private fun calculateSampleSizeForMaxDim(width: Int, height: Int, maxDimPx: Int): Int {
+  var inSampleSize = 1
+  val largest = maxOf(width, height)
+  val target = maxDimPx.coerceAtLeast(1)
+  while (largest / inSampleSize > target * 2) {
+    inSampleSize *= 2
+  }
+  return inSampleSize.coerceAtLeast(1)
+}
+
+private suspend fun decodeSampledDrawableBitmap(
+  context: Context,
+  resId: Int,
+  targetMaxDimPx: Int,
+): ImageBitmap? = withContext(Dispatchers.IO) {
+  val key = builtInCacheKey(resId, targetMaxDimPx)
+  AmbientImageBitmapCache.get(key)?.let { return@withContext it }
+  runCatching {
+    val resources = context.applicationContext.resources
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeResource(resources, resId, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+    val options = BitmapFactory.Options().apply {
+      inSampleSize = calculateSampleSizeForMaxDim(bounds.outWidth, bounds.outHeight, targetMaxDimPx)
+      inPreferredConfig = Bitmap.Config.ARGB_8888
+    }
+    val decoded = BitmapFactory.decodeResource(resources, resId, options) ?: return@runCatching null
+    decoded.asImageBitmap().also { AmbientImageBitmapCache.put(key, it) }
+  }.getOrNull()
+}
+
+@Composable
+private fun rememberBuiltInAmbientImageBitmap(
+  resId: Int?,
+  targetMaxDimPx: Int,
+): ImageBitmap? {
+  val context = LocalContext.current
+  val key = resId?.let { builtInCacheKey(it, targetMaxDimPx) }
+  var imageBitmap by remember(key) {
+    mutableStateOf(key?.let { AmbientImageBitmapCache.get(it) })
+  }
+  LaunchedEffect(key) {
+    if (resId == null || key == null) {
+      imageBitmap = null
+      return@LaunchedEffect
+    }
+    val cached = AmbientImageBitmapCache.get(key)
+    if (cached != null) {
+      imageBitmap = cached
+      return@LaunchedEffect
+    }
+    val loaded = decodeSampledDrawableBitmap(context, resId, targetMaxDimPx)
+    if (loaded != null) {
+      imageBitmap = loaded
+    }
+  }
+  return imageBitmap
 }
 
 private fun resolveBuiltInDrawableRes(drawableKey: String?): Int? = when (drawableKey) {
@@ -140,13 +211,19 @@ fun AmbientBackgroundRenderer(
   showReadabilityOverlay: Boolean = true,
   modifier: Modifier = Modifier,
 ) {
-  val motionScale: Float
-  val motionTranslateX: Float
-  val motionTranslateY: Float
+  val context = LocalContext.current
+  val fullTargetMaxDimPx = remember(context) {
+    val dm = context.resources.displayMetrics
+    maxOf(dm.widthPixels, dm.heightPixels).coerceIn(BUILT_IN_FULL_MIN_DIM_PX, BUILT_IN_FULL_MAX_DIM_PX)
+  }
+
+  val motionScaleState: State<Float>
+  val motionTranslateXState: State<Float>
+  val motionTranslateYState: State<Float>
 
   if (animateMotion) {
     val infinite = rememberInfiniteTransition(label = "ambient_motion")
-    motionScale = infinite.animateFloat(
+    motionScaleState = infinite.animateFloat(
       initialValue = 1.0f,
       targetValue = 1.09f,
       animationSpec = infiniteRepeatable(
@@ -154,8 +231,8 @@ fun AmbientBackgroundRenderer(
         repeatMode = RepeatMode.Reverse,
       ),
       label = "ambient_scale",
-    ).value
-    motionTranslateX = infinite.animateFloat(
+    )
+    motionTranslateXState = infinite.animateFloat(
       initialValue = -16f,
       targetValue = 16f,
       animationSpec = infiniteRepeatable(
@@ -163,8 +240,8 @@ fun AmbientBackgroundRenderer(
         repeatMode = RepeatMode.Reverse,
       ),
       label = "ambient_tx",
-    ).value
-    motionTranslateY = infinite.animateFloat(
+    )
+    motionTranslateYState = infinite.animateFloat(
       initialValue = -10f,
       targetValue = 10f,
       animationSpec = infiniteRepeatable(
@@ -172,11 +249,11 @@ fun AmbientBackgroundRenderer(
         repeatMode = RepeatMode.Reverse,
       ),
       label = "ambient_ty",
-    ).value
+    )
   } else {
-    motionScale = 1.0f
-    motionTranslateX = 0f
-    motionTranslateY = 0f
+    motionScaleState = remember { mutableFloatStateOf(1.0f) }
+    motionTranslateXState = remember { mutableFloatStateOf(0f) }
+    motionTranslateYState = remember { mutableFloatStateOf(0f) }
   }
 
   Box(
@@ -193,10 +270,10 @@ fun AmbientBackgroundRenderer(
       val motionModifier = Modifier
         .fillMaxSize()
         .graphicsLayer {
-          scaleX = motionScale
-          scaleY = motionScale
-          translationX = motionTranslateX
-          translationY = motionTranslateY
+          scaleX = motionScaleState.value
+          scaleY = motionScaleState.value
+          translationX = motionTranslateXState.value
+          translationY = motionTranslateYState.value
         }
 
       when (currentItem.kind) {
@@ -208,9 +285,13 @@ fun AmbientBackgroundRenderer(
         }
         AmbientBackgroundKind.BUILT_IN_DRAWABLE -> {
           val resId = resolveBuiltInDrawableRes(currentItem.drawableKey)
-          if (resId != null) {
+          val builtInBitmap = rememberBuiltInAmbientImageBitmap(
+            resId = resId,
+            targetMaxDimPx = fullTargetMaxDimPx,
+          )
+          if (builtInBitmap != null) {
             Image(
-              painter = painterResource(id = resId),
+              bitmap = builtInBitmap,
               contentDescription = null,
               contentScale = ContentScale.Crop,
               modifier = motionModifier,
@@ -557,9 +638,13 @@ private fun AmbientBackgroundThumbnailCard(
         }
         AmbientBackgroundKind.BUILT_IN_DRAWABLE -> {
           val resId = resolveBuiltInDrawableRes(item.drawableKey)
-          if (resId != null) {
+          val thumbBitmap = rememberBuiltInAmbientImageBitmap(
+            resId = resId,
+            targetMaxDimPx = BUILT_IN_THUMBNAIL_MAX_DIM_PX,
+          )
+          if (thumbBitmap != null) {
             Image(
-              painter = painterResource(id = resId),
+              bitmap = thumbBitmap,
               contentDescription = item.titleAr,
               contentScale = ContentScale.Crop,
               modifier = Modifier.fillMaxSize(),

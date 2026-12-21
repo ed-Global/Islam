@@ -1304,16 +1304,11 @@ class MainActivity : ComponentActivity() {
             syncedPrefs = ambientSyncedPrefs,
             backgroundState = ambientBackgroundState,
             onPlayPauseToggle = {
-              when {
-                audioUiState.activeSurahId == null -> {
-                  val first = surahSummaries.firstOrNull()
-                  if (first != null) {
-                    viewModel.playSurahAudioFromPosition(first.id, first.nameAr, 0L)
-                  }
-                }
-                audioUiState.isPlaying -> viewModel.pauseAudioPlayback()
-                else -> viewModel.resumeAudioPlayback()
-              }
+              val first = surahSummaries.firstOrNull()
+              viewModel.toggleAudioPlayPause(
+                fallbackSurahId = first?.id,
+                fallbackSurahNameAr = first?.nameAr.orEmpty(),
+              )
             },
             onPlayPrevSurah = viewModel::playPreviousSurahAudio,
             onPlayNextSurah = viewModel::playNextSurahAudio,

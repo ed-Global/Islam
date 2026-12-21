@@ -10,6 +10,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
+import android.os.SystemClock
 import com.example.data.CatalogLoadResult
 import com.example.data.QuranAudioRepository
 import com.example.model.AudioPlaybackMode
@@ -228,6 +229,7 @@ class QuranAudioPlayerController(
   private var lastNotifiedAyahId: Int? = null
   private var lastNotifiedBasmalah: Boolean = false
   private var lastNotifiedSleepMinute: Int = -1
+  @Volatile private var lastPlayPauseToggleElapsedMs: Long = 0L
 
   private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
     when (focusChange) {
@@ -915,17 +917,12 @@ class QuranAudioPlayerController(
         state.activeSurahId == surahId &&
         state.memorization.phase == MemorizationPhase.IDLE &&
         state.activeReciterName == reciter.reciterName &&
-        mediaPlayer != null &&
-        isPlayerPrepared &&
         !state.isSingleAyahMode &&
-        state.activeAyahRangeEnd == null
+        state.activeAyahRangeEnd == null &&
+        ((mediaPlayer != null && isPlayerPrepared) || state.isBuffering || state.currentPositionMs > 0L)
 
     if (sameSurahAndActive) {
-      if (state.isPlaying) {
-        pausePlayback()
-      } else {
-        resumePlayback()
-      }
+      togglePlayPause(fallbackSurahId = surahId, fallbackSurahNameAr = surahNameAr)
       return
     }
 
@@ -2677,37 +2674,196 @@ class QuranAudioPlayerController(
       }
     }
 
+  fun togglePlayPause(
+    fallbackSurahId: Int? = null,
+    fallbackSurahNameAr: String = "",
+  ): PlayPauseAction = togglePlayPauseAt(
+    fallbackSurahId = fallbackSurahId,
+    fallbackSurahNameAr = fallbackSurahNameAr,
+    nowElapsedMs = SystemClock.elapsedRealtime(),
+  )
+
+  internal fun togglePlayPauseAt(
+    fallbackSurahId: Int? = null,
+    fallbackSurahNameAr: String = "",
+    nowElapsedMs: Long,
+  ): PlayPauseAction {
+    val state = _uiState.value
+    val mp = mediaPlayer
+    val hasPrepared = mp != null && isPlayerPrepared
+    val liveIsPlaying = state.isPlaying || (hasPrepared && runCatching { mp.isPlaying }.getOrDefault(false))
+    val action = PlayPauseDecisionLogic.resolveAction(
+      activeSurahId = state.activeSurahId,
+      isPlaying = liveIsPlaying,
+      isBuffering = state.isBuffering,
+      hasPreparedPlayer = hasPrepared,
+      lastToggleElapsedMs = lastPlayPauseToggleElapsedMs,
+      nowElapsedMs = nowElapsedMs,
+    )
+    if (action == PlayPauseAction.IGNORE_DEBOUNCE) {
+      return action
+    }
+    lastPlayPauseToggleElapsedMs = nowElapsedMs
+    when (action) {
+      PlayPauseAction.PLAY_FIRST_SURAH -> {
+        if (fallbackSurahId != null) {
+          val resolvedName = fallbackSurahNameAr.ifBlank { resolveSurahNameAr(fallbackSurahId) }
+          playSurahFromPosition(fallbackSurahId, resolvedName, 0L)
+        } else {
+          _uiState.value = state.copy(isPlaying = false, isBuffering = false)
+          notifyServiceState()
+        }
+      }
+      PlayPauseAction.PAUSE -> pausePlayback()
+      PlayPauseAction.RESUME -> resumePlayback()
+      PlayPauseAction.REPREPARE_AND_PLAY -> reprepareCurrentSession()
+      PlayPauseAction.IGNORE_DEBOUNCE -> Unit
+    }
+    return action
+  }
+
   fun pausePlayback(keepAudioFocus: Boolean = false) {
-    val mp = mediaPlayer ?: return
-    if (!isPlayerPrepared) return
-    runCatching {
-      if (mp.isPlaying) {
-        mp.pause()
+    val state = _uiState.value
+    val mp = mediaPlayer
+    val wasPrepared = mp != null && isPlayerPrepared
+    val wasBufferingOrLoading = state.isBuffering || state.loadingSurahId != null || state.loadingAyahId != null
+    if (!wasPrepared && wasBufferingOrLoading) {
+      playbackGenerationGate.next()
+    }
+    playbackJob?.cancel()
+    playbackJob = null
+    seekTimeoutJob?.cancel()
+    seekTimeoutJob = null
+    tickerJob?.cancel()
+    tickerJob = null
+    if (wasPrepared) {
+      runCatching {
+        if (mp.isPlaying) {
+          mp.pause()
+        }
       }
     }
-    tickerJob?.cancel()
     if (!keepAudioFocus) {
       pausedByTransientFocusLoss = false
       abandonAudioFocus()
     }
-    _uiState.value = _uiState.value.copy(isPlaying = false, isBuffering = false)
-    maybePersistLastListenSnapshot(force = true)
+    _uiState.value = _uiState.value.copy(
+      isPlaying = false,
+      isBuffering = false,
+      loadingSurahId = null,
+      loadingAyahId = null,
+    )
+    if (_uiState.value.activeSurahId != null) {
+      maybePersistLastListenSnapshot(force = true)
+    }
     notifyServiceState()
   }
 
   fun resumePlayback() {
-    val mp = mediaPlayer ?: return
-    if (!isPlayerPrepared) return
-    if (!requestAudioFocus()) return
-    registerNoisyReceiver()
-    pausedByTransientFocusLoss = false
-    runCatching {
-      applyVolumeToActivePlayer(currentVolumeFactor)
-      mp.start()
-      startTicker()
-      _uiState.value = _uiState.value.copy(isPlaying = true, isBuffering = false)
-      notifyServiceState()
+    val mp = mediaPlayer
+    if (mp != null && isPlayerPrepared) {
+      if (!requestAudioFocus()) {
+        _uiState.value = _uiState.value.copy(
+          isPlaying = false,
+          isBuffering = false,
+          loadingSurahId = null,
+          loadingAyahId = null,
+          errorMessage = "تعذر الحصول على أولوية الصوت من النظام.",
+        )
+        notifyServiceState()
+        return
+      }
+      registerNoisyReceiver()
+      pausedByTransientFocusLoss = false
+      val startResult = runCatching {
+        applyVolumeToActivePlayer(currentVolumeFactor)
+        mp.start()
+        startTicker()
+        _uiState.value = _uiState.value.copy(
+          isPlaying = true,
+          isBuffering = false,
+          errorMessage = null,
+        )
+        notifyServiceState()
+      }
+      if (startResult.isFailure) {
+        reprepareCurrentSession()
+      }
+      return
     }
+    reprepareCurrentSession()
+  }
+
+  private fun reprepareCurrentSession() {
+    val state = _uiState.value
+    val perAyahSession = activePerAyahSession
+    if (perAyahSession != null && state.isPerAyahLocalPlayback) {
+      val reciter = state.reciters.firstOrNull { it.key == perAyahSession.reciterKey }
+        ?: state.selectedReciter()
+      if (reciter != null) {
+        val resolved = PerAyahAudioStore.resolveAyahFromGlobalPositionMs(
+          surahId = perAyahSession.surahId,
+          globalPositionMs = state.currentPositionMs.coerceAtLeast(0L),
+          ayahDurationsMs = perAyahSession.manifest.ayahDurationsMs,
+        )
+        val resumeAyah = resolved?.ayahId ?: perAyahSession.currentAyah
+        val resumeOffsetMs = if (resolved?.ayahId == resumeAyah) resolved.offsetWithinAyahMs else 0L
+        startPerAyahGaplessPlayback(
+          reciter = reciter,
+          manifest = perAyahSession.manifest,
+          surahNameAr = state.activeSurahNameAr.ifBlank { resolveSurahNameAr(perAyahSession.surahId) },
+          startAyah = resumeAyah,
+          endAyah = perAyahSession.rangeEndAyah,
+          initialOffsetWithinAyahMs = resumeOffsetMs,
+          repeatTotal = perAyahSession.repeatTotal,
+          isSingleAyah = perAyahSession.isSingleAyah,
+          autoStart = true,
+        )
+        return
+      }
+    }
+
+    when (val req = lastRetryRequest) {
+      is RetryablePlayRequest.FullSurah -> {
+        val resumePos = if (state.activeSurahId == req.surahId && state.currentPositionMs > 0L) {
+          state.currentPositionMs
+        } else {
+          req.startPositionMs
+        }
+        playSurahFromPosition(req.surahId, req.surahNameAr, resumePos)
+        return
+      }
+      is RetryablePlayRequest.FromAyah -> {
+        playFromAyah(
+          surahId = req.surahId,
+          surahNameAr = req.surahNameAr,
+          startAyah = req.startAyah,
+          endAyah = req.endAyah,
+          singleAyahOnly = req.singleAyahOnly,
+          repeatCount = req.repeatCount,
+        )
+        return
+      }
+      null -> Unit
+    }
+
+    val activeSurahId = state.activeSurahId
+    if (activeSurahId != null) {
+      playSurahFromPosition(
+        surahId = activeSurahId,
+        surahNameAr = state.activeSurahNameAr.ifBlank { resolveSurahNameAr(activeSurahId) },
+        startPositionMs = state.currentPositionMs.coerceAtLeast(0L),
+      )
+      return
+    }
+
+    _uiState.value = state.copy(
+      isPlaying = false,
+      isBuffering = false,
+      loadingSurahId = null,
+      loadingAyahId = null,
+    )
+    notifyServiceState()
   }
 
   fun seekTo(positionMs: Long) {
