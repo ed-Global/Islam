@@ -70,11 +70,29 @@ enum class HapticStrength(val id: String, val labelAr: String, val durationMs: L
 }
 
 @Immutable
+sealed class DhikrSegment {
+  abstract val text: String
+
+  @Immutable
+  data class PlainText(override val text: String) : DhikrSegment()
+
+  @Immutable
+  data class QuranVerse(
+    val surahId: Int,
+    val fromAyah: Int,
+    val toAyah: Int,
+    val fullRange: Boolean,
+    override val text: String,
+  ) : DhikrSegment()
+}
+
+@Immutable
 data class DhikrItem(
   val id: String,
   val text: String,
   val count: Int,
   val note: String? = null,
+  val segments: List<DhikrSegment> = emptyList(),
 )
 
 @Immutable

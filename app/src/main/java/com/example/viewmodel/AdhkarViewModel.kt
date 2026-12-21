@@ -402,6 +402,10 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   val selectedFullDownloadQuality: StateFlow<AudioQualityTier?> =
     audioController.selectedFullDownloadQuality
 
+  private var defaultCategories: List<AdhkarCategory> = emptyList()
+  private val _customAdhkarOrder = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+  val customAdhkarOrder: StateFlow<Map<String, List<String>>> = _customAdhkarOrder.asStateFlow()
+
   private val _categories = MutableStateFlow<List<AdhkarCategory>>(emptyList())
   val categories: StateFlow<List<AdhkarCategory>> = _categories.asStateFlow()
 
@@ -621,7 +625,17 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
     viewModelScope.launch {
       val loadedCategories = repository.loadCategoriesAsync()
-      _categories.value = loadedCategories
+      defaultCategories = loadedCategories
+      applyCustomOrderAndPublish(loadedCategories, _customAdhkarOrder.value)
+
+      launch {
+        repository.customAdhkarOrderFlow.collect { orderMap ->
+          _customAdhkarOrder.value = orderMap
+          if (defaultCategories.isNotEmpty()) {
+            applyCustomOrderAndPublish(defaultCategories, orderMap)
+          }
+        }
+      }
 
       launch(Dispatchers.Default) {
         val indexed = loadedCategories.flatMap { cat ->
@@ -1342,10 +1356,93 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun setAudioQueueMode(mode: com.example.audio.QuranQueueMode) = audioController.setQueueMode(mode)
 
+  fun toggleAudioShuffleMode() = audioController.toggleShuffleMode()
+
   fun reshuffleAudioQueue() = audioController.reshuffleQueue()
+
+  fun moveActiveQueueItem(fromIndex: Int, toIndex: Int) =
+    audioController.moveActiveQueueItem(fromIndex, toIndex)
+
+  fun moveActiveQueueItemToFirst(fromIndex: Int) =
+    audioController.moveActiveQueueItemToFirst(fromIndex)
+
+  fun moveActiveQueueItemToLast(fromIndex: Int) =
+    audioController.moveActiveQueueItemToLast(fromIndex)
+
+  fun removeSurahFromActiveQueue(surahId: Int) =
+    audioController.removeSurahFromActiveQueue(surahId)
+
+  fun resetAudioQueueToOriginal() = audioController.resetQueueToOriginal()
 
   fun moveCustomQueueItem(fromIndex: Int, toIndex: Int) =
     audioController.moveCustomQueueItem(fromIndex, toIndex)
+
+  private fun applyCustomOrderAndPublish(
+    base: List<AdhkarCategory>,
+    orderMap: Map<String, List<String>>,
+  ) {
+    val activeCatId = _activeCategoryId.value
+    val activeItemId = activeCatId?.let { id ->
+      _categories.value.firstOrNull { it.id == id }?.items?.getOrNull(_currentDhikrIndex.value)?.id
+    }
+    val updated = base.map { cat ->
+      val savedIds = orderMap[cat.id]
+      if (savedIds.isNullOrEmpty()) {
+        cat
+      } else {
+        val byId = cat.items.associateBy { it.id }
+        val ordered = buildList {
+          savedIds.forEach { id -> byId[id]?.let { add(it) } }
+          cat.items.forEach { item -> if (item.id !in savedIds) add(item) }
+        }
+        cat.copy(items = ordered)
+      }
+    }
+    _categories.value = updated
+    if (activeCatId != null && activeItemId != null) {
+      val newIdx = updated.firstOrNull { it.id == activeCatId }
+        ?.items?.indexOfFirst { it.id == activeItemId }
+      if (newIdx != null && newIdx >= 0 && newIdx != _currentDhikrIndex.value) {
+        _currentDhikrIndex.value = newIdx
+      }
+    }
+  }
+
+  fun moveDhikrItemInCategory(categoryId: String, fromIndex: Int, toIndex: Int) {
+    val cat = _categories.value.firstOrNull { it.id == categoryId } ?: return
+    val ids = cat.items.map { it.id }.toMutableList()
+    if (fromIndex !in ids.indices || toIndex !in ids.indices || fromIndex == toIndex) return
+    val moved = ids.removeAt(fromIndex)
+    ids.add(toIndex, moved)
+    val newMap = _customAdhkarOrder.value.toMutableMap().apply { put(categoryId, ids) }
+    _customAdhkarOrder.value = newMap
+    applyCustomOrderAndPublish(defaultCategories, newMap)
+    viewModelScope.launch(Dispatchers.IO) {
+      repository.saveCustomOrderForCategory(categoryId, ids)
+    }
+  }
+
+  fun moveDhikrItemToFirst(categoryId: String, fromIndex: Int) {
+    if (fromIndex <= 0) return
+    moveDhikrItemInCategory(categoryId, fromIndex, 0)
+  }
+
+  fun moveDhikrItemToLast(categoryId: String, fromIndex: Int) {
+    val cat = _categories.value.firstOrNull { it.id == categoryId } ?: return
+    if (cat.items.size <= 1 || fromIndex >= cat.items.lastIndex) return
+    moveDhikrItemInCategory(categoryId, fromIndex, cat.items.lastIndex)
+  }
+
+  fun resetDhikrCategoryOrder(categoryId: String) {
+    val newMap = _customAdhkarOrder.value.toMutableMap().apply { remove(categoryId) }
+    _customAdhkarOrder.value = newMap
+    if (defaultCategories.isNotEmpty()) {
+      applyCustomOrderAndPublish(defaultCategories, newMap)
+    }
+    viewModelScope.launch(Dispatchers.IO) {
+      repository.resetCustomOrderForCategory(categoryId)
+    }
+  }
 
   fun toggleCustomSurahExcluded(surahId: Int) = audioController.toggleCustomSurahExcluded(surahId)
 

@@ -3,6 +3,8 @@ package com.example.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.example.audio.QuranDownloadQueueManager
+import com.example.audio.QuranDownloadService
 import com.example.data.AdhkarRepository
 import com.example.model.NotificationType
 import com.example.model.PrayerId
@@ -16,6 +18,20 @@ import kotlinx.coroutines.launch
 class AzkarAlarmReceiver : BroadcastReceiver() {
 
   override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action == QuranDownloadService.ACTION_RESUME_DOWNLOAD_AFTER_TIMEOUT) {
+      val appContext = context.applicationContext
+      val pendingResult = goAsync()
+      CoroutineScope(Dispatchers.IO).launch {
+        try {
+          QuranDownloadQueueManager.resumeAfterTimeout(appContext)
+        } catch (_: Exception) {
+          // Never crash when resuming download in background
+        } finally {
+          pendingResult.finish()
+        }
+      }
+      return
+    }
     if (
       intent.action != null &&
       intent.action != NotificationScheduler.ACTION_TRIGGER_AZKARI_ALARM

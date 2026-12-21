@@ -1,8 +1,12 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -28,19 +32,27 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FormatListNumbered
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -53,12 +65,18 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.VerticalAlignBottom
+import androidx.compose.material.icons.rounded.VerticalAlignTop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,8 +92,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -83,15 +104,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.ui.draw.alpha
 import com.example.audio.QuranAudioPlayerController
 import com.example.audio.QuranDownloadLogic
+import com.example.audio.QuranQueueManager
+import com.example.audio.QuranQueueMode
+import kotlinx.coroutines.delay
 import com.example.model.AudioPlayerUiState
 import com.example.model.AudioRepeatMode
 import com.example.model.DownloadedSurahAudio
@@ -162,8 +192,14 @@ fun QuranListenScreen(
   onDeleteSingleSurah: (reciterKey: String, surahId: Int) -> Unit = { _, _ -> },
   onOpenAmbientMode: () -> Unit = {},
   onOpenRecitersScreen: () -> Unit = {},
-  onSetQueueMode: (com.example.audio.QuranQueueMode) -> Unit = {},
+  onSetQueueMode: (QuranQueueMode) -> Unit = {},
+  onToggleShuffleMode: () -> Unit = {},
   onReshuffleQueue: () -> Unit = {},
+  onMoveActiveQueueItem: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
+  onMoveActiveQueueItemToFirst: (fromIndex: Int) -> Unit = {},
+  onMoveActiveQueueItemToLast: (fromIndex: Int) -> Unit = {},
+  onRemoveSurahFromActiveQueue: (surahId: Int) -> Unit = {},
+  onResetQueueToOriginal: () -> Unit = {},
   onMoveCustomQueueItem: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
   onToggleCustomSurahExcluded: (surahId: Int) -> Unit = {},
   onResetCustomQueueToMushaf: () -> Unit = {},
@@ -176,16 +212,26 @@ fun QuranListenScreen(
   var showSleepTimerSheet by rememberSaveable { mutableStateOf(false) }
   var showSpeedRow by rememberSaveable { mutableStateOf(false) }
   var showQueueEditor by rememberSaveable { mutableStateOf(false) }
+  var isInlineReorderMode by rememberSaveable { mutableStateOf(false) }
+  var showReshuffleConfirm by remember { mutableStateOf(false) }
+  var showResetOrderConfirm by remember { mutableStateOf(false) }
+  var expandedMenuSurahId by remember { mutableStateOf<Int?>(null) }
   var pendingDeleteSurah by remember { mutableStateOf<Pair<Int, String>?>(null) }
 
   if (showQueueEditor) {
     QuranQueueEditorScreen(
       surahs = surahs,
+      queueMode = audioState.queueMode,
+      activeOrder = audioState.queueActiveOrder,
       customOrder = audioState.queueCustomOrder,
       excludedSurahs = audioState.queueExcludedSurahs,
-      onMoveItem = onMoveCustomQueueItem,
-      onToggleExcluded = onToggleCustomSurahExcluded,
-      onResetToMushaf = onResetCustomQueueToMushaf,
+      activeSurahId = audioState.activeSurahId,
+      onMoveActiveItem = onMoveActiveQueueItem,
+      onMoveItemToFirst = onMoveActiveQueueItemToFirst,
+      onMoveItemToLast = onMoveActiveQueueItemToLast,
+      onRemoveFromQueue = onRemoveSurahFromActiveQueue,
+      onReshuffle = onReshuffleQueue,
+      onResetToOriginal = onResetQueueToOriginal,
       onReverseOrder = onReverseCustomQueueOrder,
       onBack = { showQueueEditor = false },
       modifier = modifier,
@@ -198,9 +244,29 @@ fun QuranListenScreen(
     initialFirstVisibleItemScrollOffset = initialScroll.firstVisibleItemScrollOffset,
   )
 
+  val haptic = LocalHapticFeedback.current
+  var draggingSurahId by remember { mutableStateOf<Int?>(null) }
+  var dragOffsetY by remember { mutableFloatStateOf(0f) }
+  var dragVelocityDir by remember { mutableIntStateOf(0) }
+  var estimatedRowHeightPx by remember { mutableIntStateOf(160) }
+
+  LaunchedEffect(draggingSurahId, dragVelocityDir) {
+    if (draggingSurahId == null || dragVelocityDir == 0) return@LaunchedEffect
+    while (draggingSurahId != null && dragVelocityDir != 0) {
+      listState.scrollBy(dragVelocityDir * 24f)
+      delay(16L)
+    }
+  }
+
   BackHandler(
     enabled = !showReciterPicker && !showSleepTimerSheet && !showQueueEditor,
-    onBack = onBack,
+    onBack = {
+      if (isInlineReorderMode) {
+        isInlineReorderMode = false
+      } else {
+        onBack()
+      }
+    },
   )
 
   val extended = LocalAzkarColors.current
@@ -225,18 +291,86 @@ fun QuranListenScreen(
     )
   }
 
-  val filteredSurahs = remember(surahs, searchQuery, downloadedOnlyFilter, downloadedSurahIds) {
-    val q = normalizeArabicForSearch(searchQuery)
-    surahs.filter { s ->
-      val matchesSearch = q.isEmpty() ||
-        normalizeArabicForSearch(s.nameAr).contains(q) ||
-        s.transliteration.lowercase(Locale.ROOT).contains(q) ||
-        s.id.toString() == q ||
-        toArabicIndicDigits(s.id) == q
-      val matchesDownload = !downloadedOnlyFilter || s.id in downloadedSurahIds
-      matchesSearch && matchesDownload
+  if (showReshuffleConfirm) {
+    AlertDialog(
+      onDismissRequest = { showReshuffleConfirm = false },
+      icon = { Icon(Icons.Rounded.Shuffle, contentDescription = null, tint = gold) },
+      title = { Text("إعادة خلط السور") },
+      text = { Text("سيتم إنشاء ترتيب عشوائي جديد يبدأ من السورة الحالية. هل تريد المتابعة؟") },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            showReshuffleConfirm = false
+            onReshuffleQueue()
+          },
+          modifier = Modifier.testTag("listen_confirm_reshuffle"),
+        ) {
+          Text("إعادة خلط", fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showReshuffleConfirm = false }) { Text("إلغاء") }
+      },
+    )
+  }
+
+  if (showResetOrderConfirm) {
+    AlertDialog(
+      onDismissRequest = { showResetOrderConfirm = false },
+      icon = { Icon(Icons.Rounded.FormatListNumbered, contentDescription = null, tint = primary) },
+      title = { Text("إعادة الترتيب الأصلي") },
+      text = { Text("هل تريد إعادة قائمة الاستماع إلى ترتيب المصحف الأصلي واستعادة السور المحذوفة من القائمة؟") },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            showResetOrderConfirm = false
+            isInlineReorderMode = false
+            onResetQueueToOriginal()
+          },
+          modifier = Modifier.testTag("listen_confirm_reset_order"),
+        ) {
+          Text("إعادة", fontWeight = FontWeight.Bold)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showResetOrderConfirm = false }) { Text("إلغاء") }
+      },
+    )
+  }
+
+  val orderedSurahs = remember(surahs, audioState.queueMode, audioState.queueActiveOrder) {
+    val byId = surahs.associateBy { it.id }
+    val activeIds = audioState.queueActiveOrder
+    if (audioState.queueMode == QuranQueueMode.MUSHAF_ORDER || activeIds.isEmpty()) {
+      surahs
+    } else {
+      activeIds.mapNotNull { byId[it] }
     }
   }
+  val activeQueueIndex = remember(orderedSurahs, audioState.activeSurahId) {
+    audioState.activeSurahId?.let { id -> orderedSurahs.indexOfFirst { it.id == id } } ?: -1
+  }
+
+  val filteredSurahs = remember(orderedSurahs, searchQuery, downloadedOnlyFilter, downloadedSurahIds, isInlineReorderMode) {
+    if (isInlineReorderMode) {
+      orderedSurahs
+    } else {
+      val q = normalizeArabicForSearch(searchQuery)
+      orderedSurahs.filter { s ->
+        val matchesSearch = q.isEmpty() ||
+          normalizeArabicForSearch(s.nameAr).contains(q) ||
+          s.transliteration.lowercase(Locale.ROOT).contains(q) ||
+          s.id.toString() == q ||
+          toArabicIndicDigits(s.id) == q
+        val matchesDownload = !downloadedOnlyFilter || s.id in downloadedSurahIds
+        matchesSearch && matchesDownload
+      }
+    }
+  }
+
+  val latestOrderedSurahs by rememberUpdatedState(orderedSurahs)
+  val latestRowHeightPx by rememberUpdatedState(estimatedRowHeightPx)
+  val latestOnMoveActive by rememberUpdatedState(onMoveActiveQueueItem)
 
   if (showReciterPicker) {
     ReciterPickerBottomSheet(
@@ -376,75 +510,141 @@ fun QuranListenScreen(
           )
         }
 
-        // Queue mode selector bar (Mushaf / Shuffle / Custom) + contextual action pill
+        // Queue mode indicator + selector bar (Mushaf / Shuffle / Custom) + contextual action pills
         item(key = "listen_queue_mode_bar") {
-          Row(
+          Column(
             modifier = Modifier
               .fillMaxWidth()
-              .horizontalScroll(rememberScrollState())
               .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            com.example.audio.QuranQueueMode.entries.forEach { mode ->
-              val selected = audioState.queueMode == mode
-              FilterChip(
-                selected = selected,
-                onClick = { onSetQueueMode(mode) },
-                label = {
-                  Text(
-                    text = mode.labelAr,
-                    maxLines = 1,
-                    fontSize = 12.sp,
-                  )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = when (audioState.queueMode) {
+                  QuranQueueMode.SHUFFLE -> gold.copy(alpha = 0.16f)
+                  QuranQueueMode.CUSTOM -> primary.copy(alpha = 0.14f)
+                  QuranQueueMode.MUSHAF_ORDER -> MaterialTheme.colorScheme.surfaceVariant
                 },
-                leadingIcon = if (mode == com.example.audio.QuranQueueMode.SHUFFLE) {
-                  {
-                    Icon(
-                      imageVector = Icons.Rounded.Shuffle,
-                      contentDescription = null,
-                      modifier = Modifier.size(16.dp),
-                    )
-                  }
-                } else {
-                  null
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                  selectedContainerColor = primary.copy(alpha = 0.16f),
-                  selectedLabelColor = primary,
-                  selectedLeadingIconColor = primary,
-                ),
+                modifier = Modifier.testTag("listen_queue_order_indicator"),
+              ) {
+                Text(
+                  text = QuranQueueManager.modeIndicatorLabelAr(audioState.queueMode),
+                  style = MaterialTheme.typography.labelMedium,
+                  fontWeight = FontWeight.SemiBold,
+                  color = when (audioState.queueMode) {
+                    QuranQueueMode.SHUFFLE -> gold
+                    QuranQueueMode.CUSTOM -> primary
+                    QuranQueueMode.MUSHAF_ORDER -> MaterialTheme.colorScheme.onSurfaceVariant
+                  },
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+              }
+
+              // Inline "تعديل الترتيب" toggle button
+              FilledTonalButton(
+                onClick = { isInlineReorderMode = !isInlineReorderMode },
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier
                   .heightIn(min = 48.dp)
-                  .testTag("listen_queue_mode_${mode.id}"),
-              )
+                  .testTag("listen_toggle_reorder_mode"),
+              ) {
+                Icon(
+                  imageVector = if (isInlineReorderMode) Icons.Rounded.Check else Icons.Rounded.Edit,
+                  contentDescription = if (isInlineReorderMode) "إنهاء تعديل الترتيب" else "تعديل الترتيب",
+                  modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                  text = if (isInlineReorderMode) "تم" else "تعديل الترتيب",
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  maxLines = 1,
+                )
+              }
             }
-            if (audioState.queueMode == com.example.audio.QuranQueueMode.SHUFFLE) {
-              OutlinedButton(
-                onClick = onReshuffleQueue,
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier
-                  .heightIn(min = 48.dp)
-                  .testTag("listen_reshuffle_button"),
-              ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("إعادة الترتيب", fontSize = 12.sp, maxLines = 1)
+
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              QuranQueueMode.entries.forEach { mode ->
+                val selected = audioState.queueMode == mode
+                FilterChip(
+                  selected = selected,
+                  onClick = {
+                    if (mode == QuranQueueMode.SHUFFLE) {
+                      onToggleShuffleMode()
+                    } else {
+                      onSetQueueMode(mode)
+                    }
+                  },
+                  label = { Text(text = mode.labelAr, maxLines = 1, fontSize = 12.sp) },
+                  leadingIcon = if (mode == QuranQueueMode.SHUFFLE) {
+                    {
+                      Icon(
+                        imageVector = Icons.Rounded.Shuffle,
+                        contentDescription = if (selected) "الترتيب العشوائي مفعّل" else "تفعيل الترتيب العشوائي",
+                        modifier = Modifier.size(16.dp),
+                      )
+                    }
+                  } else null,
+                  colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = primary.copy(alpha = 0.16f),
+                    selectedLabelColor = primary,
+                    selectedLeadingIconColor = primary,
+                  ),
+                  modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("listen_queue_mode_${mode.id}"),
+                )
               }
-            } else if (audioState.queueMode == com.example.audio.QuranQueueMode.CUSTOM) {
-              OutlinedButton(
-                onClick = { showQueueEditor = true },
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier
-                  .heightIn(min = 48.dp)
-                  .testTag("listen_edit_custom_queue_button"),
-              ) {
-                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("تعديل الترتيب", fontSize = 12.sp, maxLines = 1)
+
+              if (audioState.queueMode == QuranQueueMode.SHUFFLE) {
+                OutlinedButton(
+                  onClick = { showReshuffleConfirm = true },
+                  shape = RoundedCornerShape(12.dp),
+                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                  modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("listen_reshuffle_button"),
+                ) {
+                  Icon(Icons.Rounded.Refresh, contentDescription = "إعادة خلط السور", modifier = Modifier.size(16.dp))
+                  Spacer(modifier = Modifier.width(4.dp))
+                  Text("إعادة خلط", fontSize = 12.sp, maxLines = 1)
+                }
               }
+
+              if (audioState.queueMode != QuranQueueMode.MUSHAF_ORDER) {
+                OutlinedButton(
+                  onClick = { showResetOrderConfirm = true },
+                  shape = RoundedCornerShape(12.dp),
+                  contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                  modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("listen_reset_original_order_button"),
+                ) {
+                  Icon(Icons.Rounded.FormatListNumbered, contentDescription = "إعادة الترتيب الأصلي", modifier = Modifier.size(16.dp))
+                  Spacer(modifier = Modifier.width(4.dp))
+                  Text("إعادة الترتيب الأصلي", fontSize = 12.sp, maxLines = 1)
+                }
+              }
+            }
+
+            if (isInlineReorderMode) {
+              Text(
+                text = "اسحب مطوّلًا من مقبض الخطوط الثلاثة (≡) لتحريك السورة، أو استخدم قائمة الخيارات (⋮).",
+                style = MaterialTheme.typography.labelSmall,
+                color = extended.mutedText,
+              )
             }
           }
         }
@@ -581,35 +781,315 @@ fun QuranListenScreen(
           )
         }
 
-        // 114 Surahs list using shared single-line component
-        items(filteredSurahs, key = { "listen_s_${it.id}" }) { surah ->
+        // Surahs list (in active playback order!) with inline Spotify-style drag-and-drop mode
+        itemsIndexed(filteredSurahs, key = { _, it -> "listen_s_${it.id}" }) { index, surah ->
           val isCurrent = audioState.activeSurahId == surah.id
-          val isDownloaded = surah.id in downloadedSurahIds
-          val progressKey = QuranAudioPlayerController.downloadProgressKey(currentReciterKey, surah.id)
-          val progress = downloadProgressMap[progressKey]
-          val dimmedForOffline = audioState.offlineModeEnabled && !isDownloaded
+          val isShuffleMode = audioState.queueMode == QuranQueueMode.SHUFFLE
+          val isPlayedBefore = isShuffleMode && activeQueueIndex > 0 && index < activeQueueIndex
+          val isDragging = draggingSurahId == surah.id
 
-          SharedSurahRowCard(
-            surah = surah,
-            mode = SurahRowMode.LISTEN,
-            isCurrentPlaying = isCurrent && audioState.isPlaying,
-            isCurrentActive = isCurrent,
-            isDownloaded = isDownloaded,
-            downloadProgress = progress,
-            dimmedForOffline = dimmedForOffline,
-            onRowClick = {
-              if (dimmedForOffline) onTapOfflineNotDownloaded()
-              else onPlaySurah(surah.id, surah.nameAr)
-            },
-            onPlayClick = {
-              if (dimmedForOffline) onTapOfflineNotDownloaded()
-              else onPlaySurah(surah.id, surah.nameAr)
-            },
-            onDownloadClick = { onDownloadSingleSurah(surah.id, surah.nameAr) },
-            onCancelDownloadClick = { onCancelSingleSurah(currentReciterKey, surah.id) },
-            onDeleteDownloadedClick = { pendingDeleteSurah = surah.id to surah.nameAr },
-            modifier = Modifier.padding(horizontal = 16.dp),
-          )
+          if (isInlineReorderMode) {
+            val elevation by animateDpAsState(if (isDragging) 10.dp else 0.dp, label = "listen_drag_elev")
+            val scale by animateFloatAsState(if (isDragging) 1.03f else 1f, label = "listen_drag_scale")
+            val canRemove = filteredSurahs.size > 1
+
+            Card(
+              shape = RoundedCornerShape(14.dp),
+              colors = CardDefaults.cardColors(
+                containerColor = when {
+                  isDragging -> MaterialTheme.colorScheme.primaryContainer
+                  isCurrent -> extended.softPrimaryContainer
+                  isPlayedBefore -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                  else -> MaterialTheme.colorScheme.surface
+                },
+              ),
+              border = BorderStroke(
+                width = if (isDragging || isCurrent) 1.5.dp else 1.dp,
+                color = if (isDragging) primary else if (isCurrent) primary.copy(alpha = 0.65f) else extended.cardBorder,
+              ),
+              elevation = CardDefaults.cardElevation(defaultElevation = elevation),
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .animateItem()
+                .zIndex(if (isDragging) 2f else 0f)
+                .graphicsLayer {
+                  scaleX = scale
+                  scaleY = scale
+                  if (isDragging) translationY = dragOffsetY * 0.25f
+                }
+                .onSizeChanged { if (it.height > 40) estimatedRowHeightPx = it.height }
+                .testTag("listen_reorder_row_${surah.id}"),
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                // Order number at start side
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = if (isCurrent) primary else extended.softPrimaryContainer,
+                  modifier = Modifier.size(34.dp),
+                ) {
+                  Box(contentAlignment = Alignment.Center) {
+                    if (isCurrent) {
+                      Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = "قيد التشغيل الآن",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                      )
+                    } else {
+                      Text(
+                        text = toArabicIndicDigits(index + 1),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isPlayedBefore) extended.mutedText else primary,
+                      )
+                    }
+                  }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = surah.nameAr,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (isPlayedBefore) extended.mutedText else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                  val sub = when {
+                    isCurrent -> "قيد التشغيل الآن"
+                    isPlayedBefore -> "تم تشغيلها"
+                    isShuffleMode && activeQueueIndex >= 0 && index > activeQueueIndex -> "التالية في الترتيب العشوائي"
+                    else -> "سورة ${toArabicIndicDigits(surah.id)} • ${toArabicIndicDigits(surah.totalVerses)} آية"
+                  }
+                  Text(
+                    text = sub,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isCurrent) primary else extended.mutedText,
+                    maxLines = 1,
+                  )
+                }
+
+                Box {
+                  IconButton(
+                    onClick = { expandedMenuSurahId = surah.id },
+                    modifier = Modifier
+                      .size(48.dp)
+                      .testTag("listen_row_menu_${surah.id}"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.MoreVert,
+                      contentDescription = "خيارات ترتيب السورة",
+                      tint = extended.mutedText,
+                      modifier = Modifier.size(20.dp),
+                    )
+                  }
+                  DropdownMenu(
+                    expanded = expandedMenuSurahId == surah.id,
+                    onDismissRequest = { expandedMenuSurahId = null },
+                  ) {
+                    DropdownMenuItem(
+                      text = { Text("نقل لأعلى") },
+                      leadingIcon = { Icon(Icons.Rounded.ArrowUpward, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                      enabled = index > 0,
+                      onClick = {
+                        expandedMenuSurahId = null
+                        onMoveActiveQueueItem(index, index - 1)
+                      },
+                    )
+                    DropdownMenuItem(
+                      text = { Text("نقل لأسفل") },
+                      leadingIcon = { Icon(Icons.Rounded.ArrowDownward, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                      enabled = index < filteredSurahs.lastIndex,
+                      onClick = {
+                        expandedMenuSurahId = null
+                        onMoveActiveQueueItem(index, index + 1)
+                      },
+                    )
+                    DropdownMenuItem(
+                      text = { Text("نقل للأول") },
+                      leadingIcon = { Icon(Icons.Rounded.VerticalAlignTop, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                      enabled = index > 0,
+                      onClick = {
+                        expandedMenuSurahId = null
+                        onMoveActiveQueueItemToFirst(index)
+                      },
+                    )
+                    DropdownMenuItem(
+                      text = { Text("نقل للآخر") },
+                      leadingIcon = { Icon(Icons.Rounded.VerticalAlignBottom, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                      enabled = index < filteredSurahs.lastIndex,
+                      onClick = {
+                        expandedMenuSurahId = null
+                        onMoveActiveQueueItemToLast(index)
+                      },
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                      text = {
+                        Text(
+                          "حذف من القائمة",
+                          color = if (canRemove) MaterialTheme.colorScheme.error else extended.mutedText,
+                        )
+                      },
+                      leadingIcon = {
+                        Icon(
+                          Icons.Rounded.DeleteOutline,
+                          contentDescription = null,
+                          tint = if (canRemove) MaterialTheme.colorScheme.error else extended.mutedText,
+                          modifier = Modifier.size(18.dp),
+                        )
+                      },
+                      enabled = canRemove,
+                      onClick = {
+                        expandedMenuSurahId = null
+                        onRemoveSurahFromActiveQueue(surah.id)
+                      },
+                    )
+                  }
+                }
+
+                Box(
+                  contentAlignment = Alignment.Center,
+                  modifier = Modifier
+                    .size(48.dp)
+                    .pointerInput(surah.id) {
+                      detectDragGesturesAfterLongPress(
+                        onDragStart = {
+                          draggingSurahId = surah.id
+                          dragOffsetY = 0f
+                          dragVelocityDir = 0
+                          haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        },
+                        onDragEnd = {
+                          draggingSurahId = null
+                          dragOffsetY = 0f
+                          dragVelocityDir = 0
+                        },
+                        onDragCancel = {
+                          draggingSurahId = null
+                          dragOffsetY = 0f
+                          dragVelocityDir = 0
+                        },
+                        onDrag = { change, dragAmount ->
+                          change.consume()
+                          val curList = latestOrderedSurahs
+                          val curIdx = curList.indexOfFirst { it.id == surah.id }
+                          if (curIdx < 0) return@detectDragGesturesAfterLongPress
+                          dragOffsetY += dragAmount.y
+                          val threshold = (latestRowHeightPx * 0.65f).coerceAtLeast(52f)
+                          if (dragOffsetY > threshold && curIdx < curList.lastIndex) {
+                            latestOnMoveActive(curIdx, curIdx + 1)
+                            dragOffsetY -= threshold
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                          } else if (dragOffsetY < -threshold && curIdx > 0) {
+                            latestOnMoveActive(curIdx, curIdx - 1)
+                            dragOffsetY += threshold
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                          }
+                          val layoutInfo = listState.layoutInfo
+                          val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == "listen_s_${surah.id}" }
+                          if (itemInfo != null) {
+                            val edgePx = 150
+                            dragVelocityDir = when {
+                              itemInfo.offset < layoutInfo.viewportStartOffset + edgePx && curIdx > 0 -> -1
+                              itemInfo.offset + itemInfo.size > layoutInfo.viewportEndOffset - edgePx && curIdx < curList.lastIndex -> 1
+                              else -> 0
+                            }
+                          } else {
+                            dragVelocityDir = 0
+                          }
+                        },
+                      )
+                    }
+                    .testTag("listen_drag_handle_${surah.id}"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.DragHandle,
+                    contentDescription = "سحب لإعادة ترتيب السورة",
+                    tint = if (isDragging) primary else gold,
+                    modifier = Modifier.size(22.dp),
+                  )
+                }
+              }
+            }
+          } else {
+            val isDownloaded = surah.id in downloadedSurahIds
+            val progressKey = QuranAudioPlayerController.downloadProgressKey(currentReciterKey, surah.id)
+            val progress = downloadProgressMap[progressKey]
+            val dimmedForOffline = audioState.offlineModeEnabled && !isDownloaded
+            val showQueuePos = audioState.queueMode != QuranQueueMode.MUSHAF_ORDER && searchQuery.isBlank() && !downloadedOnlyFilter
+
+            Column(
+              modifier = Modifier
+                .animateItem()
+                .alpha(if (isPlayedBefore && !isCurrent) 0.65f else 1f),
+            ) {
+              if (showQueuePos) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 1.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Text(
+                    text = "رقم ${toArabicIndicDigits(index + 1)} في القائمة",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isCurrent) primary else extended.mutedText,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                  )
+                  if (isCurrent) {
+                    Text(
+                      text = "قيد التشغيل الآن",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = primary,
+                      fontWeight = FontWeight.Bold,
+                    )
+                  } else if (isPlayedBefore) {
+                    Text(
+                      text = "تم تشغيلها",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = extended.mutedText,
+                    )
+                  } else if (isShuffleMode && activeQueueIndex >= 0 && index == activeQueueIndex + 1) {
+                    Text(
+                      text = "التالية",
+                      style = MaterialTheme.typography.labelSmall,
+                      color = gold,
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                  }
+                }
+              }
+              SharedSurahRowCard(
+                surah = surah,
+                mode = SurahRowMode.LISTEN,
+                isCurrentPlaying = isCurrent && audioState.isPlaying,
+                isCurrentActive = isCurrent,
+                isDownloaded = isDownloaded,
+                downloadProgress = progress,
+                dimmedForOffline = dimmedForOffline,
+                onRowClick = {
+                  if (dimmedForOffline) onTapOfflineNotDownloaded()
+                  else onPlaySurah(surah.id, surah.nameAr)
+                },
+                onPlayClick = {
+                  if (dimmedForOffline) onTapOfflineNotDownloaded()
+                  else onPlaySurah(surah.id, surah.nameAr)
+                },
+                onDownloadClick = { onDownloadSingleSurah(surah.id, surah.nameAr) },
+                onCancelDownloadClick = { onCancelSingleSurah(currentReciterKey, surah.id) },
+                onDeleteDownloadedClick = { pendingDeleteSurah = surah.id to surah.nameAr },
+                modifier = Modifier.padding(horizontal = 16.dp),
+              )
+            }
+          }
         }
       }
     }
@@ -732,6 +1212,21 @@ fun QuranListenScreen(
               imageVector = Icons.Rounded.Bedtime,
               contentDescription = "مؤقت النوم",
               tint = if (audioState.isSleepTimerActive) gold else MaterialTheme.colorScheme.onSurface,
+            )
+          }
+
+          // Shuffle mode toggle button (reflects active state clearly)
+          val shuffleActive = audioState.queueMode == QuranQueueMode.SHUFFLE
+          IconButton(
+            onClick = onToggleShuffleMode,
+            modifier = Modifier
+              .size(48.dp)
+              .testTag("listen_player_shuffle_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Shuffle,
+              contentDescription = if (shuffleActive) "إيقاف الترتيب العشوائي" else "تشغيل الترتيب العشوائي",
+              tint = if (shuffleActive) primary else extended.mutedText,
             )
           }
 

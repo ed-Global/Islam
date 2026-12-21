@@ -160,6 +160,7 @@ class MainActivity : ComponentActivity() {
     setContent {
       val viewModel: AdhkarViewModel = viewModel()
       val categories by viewModel.categories.collectAsStateWithLifecycle()
+      val customAdhkarOrder by viewModel.customAdhkarOrder.collectAsStateWithLifecycle()
       val searchIndex by viewModel.searchIndex.collectAsStateWithLifecycle()
       val settings by viewModel.settings.collectAsStateWithLifecycle()
       val dailyProgress by viewModel.dailyProgress.collectAsStateWithLifecycle()
@@ -797,6 +798,11 @@ class MainActivity : ComponentActivity() {
             onResetDhikr = viewModel::resetCurrentDhikr,
             onRestartCategory = viewModel::restartCategoryFromBeginning,
             onBack = viewModel::closeCategory,
+            isCustomOrderActive = !customAdhkarOrder[activeCategory.id].isNullOrEmpty(),
+            onMoveDhikrItem = { from, to -> viewModel.moveDhikrItemInCategory(activeCategory.id, from, to) },
+            onMoveDhikrItemToFirst = { from -> viewModel.moveDhikrItemToFirst(activeCategory.id, from) },
+            onMoveDhikrItemToLast = { from -> viewModel.moveDhikrItemToLast(activeCategory.id, from) },
+            onResetCategoryOrder = { viewModel.resetDhikrCategoryOrder(activeCategory.id) },
           )
         } else if (activeSurahContent != null || isSurahLoading) {
           SurahReaderScreen(
@@ -922,7 +928,13 @@ class MainActivity : ComponentActivity() {
             onOpenAmbientMode = viewModel::openAmbientMode,
             onOpenRecitersScreen = viewModel::openRecitersScreen,
             onSetQueueMode = viewModel::setAudioQueueMode,
+            onToggleShuffleMode = viewModel::toggleAudioShuffleMode,
             onReshuffleQueue = viewModel::reshuffleAudioQueue,
+            onMoveActiveQueueItem = viewModel::moveActiveQueueItem,
+            onMoveActiveQueueItemToFirst = viewModel::moveActiveQueueItemToFirst,
+            onMoveActiveQueueItemToLast = viewModel::moveActiveQueueItemToLast,
+            onRemoveSurahFromActiveQueue = viewModel::removeSurahFromActiveQueue,
+            onResetQueueToOriginal = viewModel::resetAudioQueueToOriginal,
             onMoveCustomQueueItem = viewModel::moveCustomQueueItem,
             onToggleCustomSurahExcluded = viewModel::toggleCustomSurahExcluded,
             onResetCustomQueueToMushaf = viewModel::resetCustomQueueToMushaf,

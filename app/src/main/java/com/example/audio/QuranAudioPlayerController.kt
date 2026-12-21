@@ -344,9 +344,12 @@ class QuranAudioPlayerController(
           val restoredCustom = QuranQueueManager.decodeOrderCsv(prefs.queueCustomOrderCsv)
           val restoredExcluded = QuranQueueManager.decodeIntSetCsv(prefs.queueCustomExcludedCsv)
           val restoredShuffle = if (prefs.queueShuffleOrderCsv.isNotBlank()) {
-            QuranQueueManager.decodeOrderCsv(prefs.queueShuffleOrderCsv)
+            QuranQueueManager.decodeRawOrderCsv(prefs.queueShuffleOrderCsv)
           } else {
             QuranQueueManager.DEFAULT_MUSHAF_ORDER
+          }
+          val restoredPrevMode = QuranQueueMode.fromId(prefs.queuePrevNonShuffleModeId).let {
+            if (it == QuranQueueMode.SHUFFLE) QuranQueueMode.MUSHAF_ORDER else it
           }
           queueState = QuranQueueState(
             mode = restoredMode,
@@ -358,6 +361,7 @@ class QuranAudioPlayerController(
             customOrder = restoredCustom,
             excludedSurahs = restoredExcluded,
             currentIndex = prefs.queueCurrentIndex,
+            previousNonShuffleMode = restoredPrevMode,
           )
         }
         val nextPreviewId = computeNextPreviewSurahId(
@@ -574,33 +578,74 @@ class QuranAudioPlayerController(
 
   fun setQueueMode(mode: QuranQueueMode) {
     val activeSurahId = _uiState.value.activeSurahId
+    if (mode == queueState.mode) return
     val updated = when (mode) {
       QuranQueueMode.MUSHAF_ORDER -> {
         val order = QuranQueueManager.DEFAULT_MUSHAF_ORDER
         val idx = activeSurahId?.let { order.indexOf(it).takeIf { i -> i >= 0 } } ?: 0
-        queueState.copy(mode = mode, activeOrder = order, currentIndex = idx)
+        queueState.copy(
+          mode = mode,
+          activeOrder = order,
+          currentIndex = idx,
+          previousNonShuffleMode = QuranQueueMode.MUSHAF_ORDER,
+        )
       }
       QuranQueueMode.SHUFFLE -> {
+        val prevNonShuffle = if (queueState.mode == QuranQueueMode.SHUFFLE) {
+          queueState.previousNonShuffleMode
+        } else {
+          queueState.mode
+        }
+        val pool = if (prevNonShuffle == QuranQueueMode.CUSTOM) {
+          QuranQueueManager.buildCustomActiveOrder(queueState.customOrder, queueState.excludedSurahs)
+        } else {
+          QuranQueueManager.DEFAULT_MUSHAF_ORDER
+        }
         val fresh = QuranQueueManager.fisherYatesShuffle(
-          pool = QuranQueueManager.DEFAULT_MUSHAF_ORDER,
-          previousOrder = if (queueState.mode == QuranQueueMode.SHUFFLE) queueState.activeOrder else emptyList(),
+          pool = pool,
+          previousOrder = emptyList(),
           anchorFirstSurahId = activeSurahId,
         )
-        queueState.copy(mode = mode, activeOrder = fresh, currentIndex = 0)
+        queueState.copy(
+          mode = mode,
+          activeOrder = fresh,
+          currentIndex = 0,
+          previousNonShuffleMode = prevNonShuffle,
+        )
       }
       QuranQueueMode.CUSTOM -> {
         val order = QuranQueueManager.buildCustomActiveOrder(queueState.customOrder, queueState.excludedSurahs)
         val idx = activeSurahId?.let { order.indexOf(it).takeIf { i -> i >= 0 } } ?: 0
-        queueState.copy(mode = mode, activeOrder = order, currentIndex = idx)
+        queueState.copy(
+          mode = mode,
+          activeOrder = order,
+          currentIndex = idx,
+          previousNonShuffleMode = QuranQueueMode.CUSTOM,
+        )
       }
     }
     commitQueueState(updated)
   }
 
+  fun toggleShuffleMode() {
+    if (queueState.mode == QuranQueueMode.SHUFFLE) {
+      commitQueueState(
+        QuranQueueManager.restorePreviousNonShuffleOrder(queueState, _uiState.value.activeSurahId),
+      )
+    } else {
+      setQueueMode(QuranQueueMode.SHUFFLE)
+    }
+  }
+
   fun reshuffleQueue() {
     val activeSurahId = _uiState.value.activeSurahId
+    val pool = if (queueState.previousNonShuffleMode == QuranQueueMode.CUSTOM) {
+      QuranQueueManager.buildCustomActiveOrder(queueState.customOrder, queueState.excludedSurahs)
+    } else {
+      QuranQueueManager.DEFAULT_MUSHAF_ORDER
+    }
     val fresh = QuranQueueManager.fisherYatesShuffle(
-      pool = QuranQueueManager.DEFAULT_MUSHAF_ORDER,
+      pool = pool,
       previousOrder = queueState.activeOrder,
       anchorFirstSurahId = activeSurahId,
     )
@@ -609,6 +654,87 @@ class QuranAudioPlayerController(
         mode = QuranQueueMode.SHUFFLE,
         activeOrder = fresh,
         currentIndex = 0,
+      ),
+    )
+  }
+
+  /**
+   * Reorders an item directly in the currently active queue:
+   * - In SHUFFLE mode: updates the shuffled active order directly.
+   * - In CUSTOM mode: updates custom order and keeps excluded surahs intact.
+   * - In MUSHAF_ORDER mode: forks into CUSTOM order with the new placement.
+   */
+  fun moveActiveQueueItem(fromIndex: Int, toIndex: Int) {
+    val activeId = _uiState.value.activeSurahId
+    when (queueState.mode) {
+      QuranQueueMode.SHUFFLE -> {
+        val current = queueState.activeOrder.ifEmpty { QuranQueueManager.DEFAULT_MUSHAF_ORDER }
+        val updated = QuranQueueManager.moveItemInOrder(current, fromIndex, toIndex)
+        if (updated == current) return
+        val idx = activeId?.let { updated.indexOf(it).takeIf { i -> i >= 0 } } ?: queueState.currentIndex.coerceIn(0, updated.lastIndex)
+        commitQueueState(queueState.copy(activeOrder = updated, currentIndex = idx))
+      }
+      QuranQueueMode.MUSHAF_ORDER -> {
+        val updated = QuranQueueManager.moveItemInOrder(QuranQueueManager.DEFAULT_MUSHAF_ORDER, fromIndex, toIndex)
+        if (updated == QuranQueueManager.DEFAULT_MUSHAF_ORDER) return
+        val idx = activeId?.let { updated.indexOf(it).takeIf { i -> i >= 0 } } ?: queueState.currentIndex
+        commitQueueState(
+          queueState.copy(
+            mode = QuranQueueMode.CUSTOM,
+            customOrder = updated,
+            excludedSurahs = emptySet(),
+            activeOrder = updated,
+            previousNonShuffleMode = QuranQueueMode.CUSTOM,
+            currentIndex = idx,
+          ),
+        )
+      }
+      QuranQueueMode.CUSTOM -> {
+        val active = QuranQueueManager.buildCustomActiveOrder(queueState.customOrder, queueState.excludedSurahs)
+        if (fromIndex !in active.indices || toIndex !in active.indices || fromIndex == toIndex) return
+        val movedSurahId = active[fromIndex]
+        val targetSurahId = active[toIndex]
+        val fullFrom = queueState.customOrder.indexOf(movedSurahId)
+        val fullTo = queueState.customOrder.indexOf(targetSurahId)
+        if (fullFrom >= 0 && fullTo >= 0) {
+          moveCustomQueueItem(fullFrom, fullTo)
+        }
+      }
+    }
+  }
+
+  fun moveActiveQueueItemToFirst(fromIndex: Int) {
+    if (fromIndex <= 0) return
+    moveActiveQueueItem(fromIndex, 0)
+  }
+
+  fun moveActiveQueueItemToLast(fromIndex: Int) {
+    val activeSize = queueState.effectiveOrder().size
+    if (activeSize <= 1 || fromIndex >= activeSize - 1) return
+    moveActiveQueueItem(fromIndex, activeSize - 1)
+  }
+
+  fun removeSurahFromActiveQueue(surahId: Int) {
+    val updated = QuranQueueManager.removeFromActiveOrder(queueState, surahId)
+    if (updated == queueState) return
+    val activeId = _uiState.value.activeSurahId
+    val effective = updated.effectiveOrder()
+    val idx = activeId?.let { effective.indexOf(it).takeIf { i -> i >= 0 } } ?: updated.currentIndex
+    commitQueueState(updated.copy(currentIndex = idx))
+  }
+
+  fun resetQueueToOriginal() {
+    val order = QuranQueueManager.DEFAULT_MUSHAF_ORDER
+    val activeId = _uiState.value.activeSurahId
+    val idx = activeId?.let { order.indexOf(it).takeIf { i -> i >= 0 } } ?: 0
+    commitQueueState(
+      queueState.copy(
+        mode = QuranQueueMode.MUSHAF_ORDER,
+        activeOrder = order,
+        customOrder = order,
+        excludedSurahs = emptySet(),
+        previousNonShuffleMode = QuranQueueMode.MUSHAF_ORDER,
+        currentIndex = idx,
       ),
     )
   }
@@ -699,6 +825,11 @@ class QuranAudioPlayerController(
     }
     val customCsv = QuranQueueManager.encodeIntListCsv(snapshot.customOrder)
     val excludedCsv = QuranQueueManager.encodeIntListCsv(snapshot.excludedSurahs.toList().sorted())
+    val prevModeId = if (snapshot.previousNonShuffleMode == QuranQueueMode.SHUFFLE) {
+      QuranQueueMode.MUSHAF_ORDER.id
+    } else {
+      snapshot.previousNonShuffleMode.id
+    }
     scope.launch(Dispatchers.IO) {
       repository.saveQueueState(
         modeId = snapshot.mode.id,
@@ -706,6 +837,7 @@ class QuranAudioPlayerController(
         customOrderCsv = customCsv,
         customExcludedCsv = excludedCsv,
         currentIndex = snapshot.currentIndex,
+        previousNonShuffleModeId = prevModeId,
       )
     }
   }

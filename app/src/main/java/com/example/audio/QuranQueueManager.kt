@@ -26,6 +26,7 @@ data class QuranQueueState(
   val customOrder: List<Int> = QuranQueueManager.DEFAULT_MUSHAF_ORDER,
   val excludedSurahs: Set<Int> = emptySet(),
   val currentIndex: Int = 0,
+  val previousNonShuffleMode: QuranQueueMode = QuranQueueMode.MUSHAF_ORDER,
 ) {
   fun effectiveOrder(): List<Int> = when (mode) {
     QuranQueueMode.MUSHAF_ORDER -> QuranQueueManager.DEFAULT_MUSHAF_ORDER
@@ -158,6 +159,94 @@ object QuranQueueManager {
 
   fun reverseCustomOrder(order: List<Int>): List<Int> =
     normalizeCustomOrder(order).reversed()
+
+  fun modeIndicatorLabelAr(mode: QuranQueueMode): String = when (mode) {
+    QuranQueueMode.MUSHAF_ORDER -> "الترتيب: أصلي"
+    QuranQueueMode.CUSTOM -> "الترتيب: مخصص"
+    QuranQueueMode.SHUFFLE -> "الترتيب: عشوائي"
+  }
+
+  /**
+   * Moves an item inside any ordered list (shuffle queue, custom active queue, or full list).
+   */
+  fun moveItemInOrder(order: List<Int>, fromIndex: Int, toIndex: Int): List<Int> {
+    if (order.isEmpty() || fromIndex !in order.indices || toIndex !in order.indices || fromIndex == toIndex) {
+      return order
+    }
+    val mutable = order.toMutableList()
+    val item = mutable.removeAt(fromIndex)
+    mutable.add(toIndex, item)
+    return mutable
+  }
+
+  fun moveItemToFirst(order: List<Int>, fromIndex: Int): List<Int> =
+    if (order.size <= 1 || fromIndex !in order.indices || fromIndex == 0) order
+    else moveItemInOrder(order, fromIndex, 0)
+
+  fun moveItemToLast(order: List<Int>, fromIndex: Int): List<Int> =
+    if (order.size <= 1 || fromIndex !in order.indices || fromIndex == order.lastIndex) order
+    else moveItemInOrder(order, fromIndex, order.lastIndex)
+
+  /**
+   * Removes a surah from the currently active queue without ever emptying it (always keeps >= 1 item).
+   * In SHUFFLE mode it mutates the shuffled active list directly.
+   * In MUSHAF/CUSTOM mode it excludes the surah and switches to CUSTOM preserving order.
+   */
+  fun removeFromActiveOrder(state: QuranQueueState, surahId: Int): QuranQueueState {
+    if (surahId !in 1..SURAH_COUNT) return state
+    return when (state.mode) {
+      QuranQueueMode.SHUFFLE -> {
+        val current = state.activeOrder.ifEmpty { DEFAULT_MUSHAF_ORDER }
+        if (current.size <= 1 || surahId !in current) return state
+        val updated = current.filter { it != surahId }
+        state.copy(
+          activeOrder = updated,
+          currentIndex = state.currentIndex.coerceIn(0, updated.lastIndex),
+        )
+      }
+      QuranQueueMode.MUSHAF_ORDER -> {
+        val baseCustom = DEFAULT_MUSHAF_ORDER
+        val newExcluded = toggleExcluded(baseCustom, emptySet(), surahId)
+        val effective = buildCustomActiveOrder(baseCustom, newExcluded)
+        state.copy(
+          mode = QuranQueueMode.CUSTOM,
+          customOrder = baseCustom,
+          excludedSurahs = newExcluded,
+          activeOrder = effective,
+          previousNonShuffleMode = QuranQueueMode.CUSTOM,
+          currentIndex = state.currentIndex.coerceIn(0, effective.lastIndex),
+        )
+      }
+      QuranQueueMode.CUSTOM -> {
+        val newExcluded = toggleExcluded(state.customOrder, state.excludedSurahs, surahId)
+        if (newExcluded == state.excludedSurahs) return state
+        val effective = buildCustomActiveOrder(state.customOrder, newExcluded)
+        state.copy(
+          excludedSurahs = newExcluded,
+          activeOrder = effective,
+          previousNonShuffleMode = QuranQueueMode.CUSTOM,
+          currentIndex = state.currentIndex.coerceIn(0, effective.lastIndex),
+        )
+      }
+    }
+  }
+
+  /**
+   * Restores the exact mode/order that was active before Shuffle was turned on.
+   */
+  fun restorePreviousNonShuffleOrder(state: QuranQueueState, activeSurahId: Int?): QuranQueueState {
+    val targetMode = if (state.previousNonShuffleMode == QuranQueueMode.CUSTOM) {
+      QuranQueueMode.CUSTOM
+    } else {
+      QuranQueueMode.MUSHAF_ORDER
+    }
+    val order = when (targetMode) {
+      QuranQueueMode.CUSTOM -> buildCustomActiveOrder(state.customOrder, state.excludedSurahs)
+      else -> DEFAULT_MUSHAF_ORDER
+    }
+    val idx = activeSurahId?.let { order.indexOf(it).takeIf { i -> i >= 0 } } ?: 0
+    return state.copy(mode = targetMode, activeOrder = order, currentIndex = idx)
+  }
 
   /**
    * Aligns [currentIndex] to [surahId] inside the active queue order (for manual surah taps).
@@ -307,6 +396,15 @@ object QuranQueueManager {
     if (csv.isNullOrBlank()) return DEFAULT_MUSHAF_ORDER
     val parsed = csv.split(',').mapNotNull { it.trim().toIntOrNull() }
     return if (parsed.isEmpty()) DEFAULT_MUSHAF_ORDER else normalizeCustomOrder(parsed)
+  }
+
+  /**
+   * Decodes a persisted shuffle order preserving any removals made by the user.
+   */
+  fun decodeRawOrderCsv(csv: String?): List<Int> {
+    if (csv.isNullOrBlank()) return DEFAULT_MUSHAF_ORDER
+    val parsed = csv.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..SURAH_COUNT }.distinct()
+    return if (parsed.isEmpty()) DEFAULT_MUSHAF_ORDER else parsed
   }
 
   fun decodeIntSetCsv(csv: String?): Set<Int> {

@@ -70,8 +70,8 @@ class AdhkarDataTest {
       itemsByCat[cat.id] = cat.items
     }
 
-    assertEquals(300, totalItems)
-    assertEquals(300, seenItemIds.size)
+    assertEquals(302, totalItems)
+    assertEquals(302, seenItemIds.size)
 
     val afterPrayerItems = itemsByCat[AFTER_PRAYER_CATEGORY_ID] ?: error("Missing after_prayer")
     assertEquals(18, afterPrayerItems.size)
@@ -93,7 +93,7 @@ class AdhkarDataTest {
     assertEquals(morningItem.count, AfterPrayerCycleHelper.effectiveItemCount("morning", morningItem, PrayerId.DHUHR))
   }
 
-  private class PureJsonParser(private val src: String) {
+  internal class PureJsonParser(private val src: String) {
     private var pos = 0
 
     private fun skipWs() {

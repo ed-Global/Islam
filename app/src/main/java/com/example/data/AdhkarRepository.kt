@@ -23,7 +23,9 @@ import com.example.model.DefaultTasbeehPresets
 import com.example.model.DhikrFontChoice
 import com.example.model.DhikrInfo
 import com.example.model.DhikrItem
+import com.example.model.DhikrSegment
 import com.example.model.HapticStrength
+import com.example.util.QuranTextResolver
 import com.example.model.IqamaIntervals
 import com.example.model.NotificationSettings
 import com.example.model.OnboardingFlags
@@ -113,6 +115,7 @@ class AdhkarRepository(private val context: Context) {
 
     val LAST_SEEN_VERSION_NAME = stringPreferencesKey("last_seen_version_name")
     val HAS_SEEN_DHIKR_INFO_HINT = booleanPreferencesKey("has_seen_dhikr_info_hint")
+    val ADHKAR_CUSTOM_ORDER_JSON_V1 = stringPreferencesKey("adhkar_custom_order_json_v1")
   }
 
   private object InstallKeys {
@@ -168,6 +171,14 @@ class AdhkarRepository(private val context: Context) {
 
   fun loadCategories(): List<AdhkarCategory> {
     return try {
+      val quranMap = try {
+        val quranJson = context.assets.open("data/quran.json").bufferedReader(Charsets.UTF_8).use {
+          it.readText()
+        }
+        QuranTextResolver.parseQuranJson(quranJson)
+      } catch (_: Exception) {
+        emptyMap()
+      }
       val jsonText = context.assets.open("adhkar.json").bufferedReader(Charsets.UTF_8).use {
         it.readText()
       }
@@ -184,12 +195,59 @@ class AdhkarRepository(private val context: Context) {
               } else {
                 null
               }
+              val segmentsArr = itemObj.optJSONArray("segments")
+              val segments = if (segmentsArr != null && segmentsArr.length() > 0) {
+                buildList {
+                  for (s in 0 until segmentsArr.length()) {
+                    val segObj = segmentsArr.optJSONObject(s) ?: continue
+                    val segType = segObj.optString("type", "text")
+                    val fallbackText = segObj.optString("text", "")
+                    if (segType == "quran") {
+                      val surahId = segObj.optInt("surahId", -1)
+                      val fromAyah = segObj.optInt("fromAyah", -1)
+                      val toAyah = segObj.optInt("toAyah", fromAyah)
+                      val fullRange = segObj.optBoolean("fullRange", false)
+                      val resolved = if (surahId in 1..114 && fromAyah > 0 && toAyah >= fromAyah) {
+                        QuranTextResolver.resolveSegmentText(
+                          quranMap = quranMap,
+                          surahId = surahId,
+                          fromAyah = fromAyah,
+                          toAyah = toAyah,
+                          fullRange = fullRange,
+                          fallbackText = fallbackText,
+                        )
+                      } else {
+                        fallbackText
+                      }
+                      add(
+                        DhikrSegment.QuranVerse(
+                          surahId = surahId,
+                          fromAyah = fromAyah,
+                          toAyah = toAyah,
+                          fullRange = fullRange,
+                          text = resolved,
+                        )
+                      )
+                    } else if (fallbackText.isNotEmpty()) {
+                      add(DhikrSegment.PlainText(fallbackText))
+                    }
+                  }
+                }
+              } else {
+                emptyList()
+              }
+              val displayText = if (segments.isNotEmpty()) {
+                segments.joinToString("") { it.text }
+              } else {
+                itemObj.getString("text")
+              }
               add(
                 DhikrItem(
                   id = itemObj.getString("id"),
-                  text = itemObj.getString("text"),
+                  text = displayText,
                   count = itemObj.getInt("count").coerceAtLeast(1),
                   note = note,
+                  segments = segments,
                 )
               )
             }
@@ -207,6 +265,63 @@ class AdhkarRepository(private val context: Context) {
     } catch (_: Exception) {
       emptyList()
     }
+  }
+
+  val customAdhkarOrderFlow: Flow<Map<String, List<String>>> =
+    context.azkarDataStore.data
+      .map { prefs -> prefs[Keys.ADHKAR_CUSTOM_ORDER_JSON_V1] ?: "{}" }
+      .distinctUntilChanged()
+      .map { raw -> parseCustomAdhkarOrderMap(raw) }
+      .distinctUntilChanged()
+
+  suspend fun saveCustomOrderForCategory(categoryId: String, orderedItemIds: List<String>) {
+    if (categoryId.isBlank() || orderedItemIds.isEmpty()) return
+    context.azkarDataStore.edit { prefs ->
+      val current = parseCustomAdhkarOrderMap(prefs[Keys.ADHKAR_CUSTOM_ORDER_JSON_V1] ?: "{}").toMutableMap()
+      current[categoryId] = orderedItemIds.distinct()
+      prefs[Keys.ADHKAR_CUSTOM_ORDER_JSON_V1] = encodeCustomAdhkarOrderMap(current)
+    }
+  }
+
+  suspend fun resetCustomOrderForCategory(categoryId: String) {
+    if (categoryId.isBlank()) return
+    context.azkarDataStore.edit { prefs ->
+      val current = parseCustomAdhkarOrderMap(prefs[Keys.ADHKAR_CUSTOM_ORDER_JSON_V1] ?: "{}").toMutableMap()
+      current.remove(categoryId)
+      prefs[Keys.ADHKAR_CUSTOM_ORDER_JSON_V1] = encodeCustomAdhkarOrderMap(current)
+    }
+  }
+
+  private fun parseCustomAdhkarOrderMap(raw: String): Map<String, List<String>> {
+    return try {
+      val obj = JSONObject(raw)
+      buildMap {
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+          val catId = keys.next()
+          val arr = obj.optJSONArray(catId) ?: continue
+          val ids = buildList {
+            for (i in 0 until arr.length()) {
+              val id = arr.optString(i, "")
+              if (id.isNotBlank()) add(id)
+            }
+          }
+          if (ids.isNotEmpty()) put(catId, ids.distinct())
+        }
+      }
+    } catch (_: Exception) {
+      emptyMap()
+    }
+  }
+
+  private fun encodeCustomAdhkarOrderMap(map: Map<String, List<String>>): String {
+    val obj = JSONObject()
+    map.forEach { (catId, ids) ->
+      val arr = JSONArray()
+      ids.forEach { arr.put(it) }
+      obj.put(catId, arr)
+    }
+    return obj.toString()
   }
 
   suspend fun loadDhikrInfoMapAsync(): Map<String, DhikrInfo> = withContext(Dispatchers.IO) {

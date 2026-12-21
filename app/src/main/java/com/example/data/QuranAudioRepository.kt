@@ -68,6 +68,8 @@ data class AudioPreferences(
   val queueCustomOrderCsv: String = "",
   val queueCustomExcludedCsv: String = "",
   val queueCurrentIndex: Int = 0,
+  // v2.15.0 brand-new key only (restores previous order when shuffle is disabled)
+  val queuePrevNonShuffleModeId: String = "mushaf",
 )
 
 data class CatalogLoadResult(
@@ -136,6 +138,8 @@ class QuranAudioRepository(appContext: Context) {
     val QUEUE_CUSTOM_ORDER = stringPreferencesKey("audio_queue_custom_order_v1")
     val QUEUE_CUSTOM_EXCLUDED = stringPreferencesKey("audio_queue_custom_excluded_v1")
     val QUEUE_CURRENT_INDEX = intPreferencesKey("audio_queue_current_index_v1")
+    // v2.15.0 brand-new key only
+    val QUEUE_PREV_NON_SHUFFLE_MODE = stringPreferencesKey("audio_queue_prev_mode_v2")
   }
 
   private val rootDir = File(context.filesDir, "quran_audio")
@@ -197,6 +201,7 @@ class QuranAudioRepository(appContext: Context) {
       queueCustomOrderCsv = prefs[Keys.QUEUE_CUSTOM_ORDER].orEmpty(),
       queueCustomExcludedCsv = prefs[Keys.QUEUE_CUSTOM_EXCLUDED].orEmpty(),
       queueCurrentIndex = (prefs[Keys.QUEUE_CURRENT_INDEX] ?: 0).coerceAtLeast(0),
+      queuePrevNonShuffleModeId = prefs[Keys.QUEUE_PREV_NON_SHUFFLE_MODE] ?: "mushaf",
     )
   }.distinctUntilChanged()
 
@@ -263,6 +268,7 @@ class QuranAudioRepository(appContext: Context) {
     customOrderCsv: String,
     customExcludedCsv: String,
     currentIndex: Int,
+    previousNonShuffleModeId: String = "mushaf",
   ) {
     context.quranAudioDataStore.edit {
       it[Keys.QUEUE_MODE] = modeId
@@ -270,6 +276,7 @@ class QuranAudioRepository(appContext: Context) {
       it[Keys.QUEUE_CUSTOM_ORDER] = customOrderCsv
       it[Keys.QUEUE_CUSTOM_EXCLUDED] = customExcludedCsv
       it[Keys.QUEUE_CURRENT_INDEX] = currentIndex.coerceAtLeast(0)
+      it[Keys.QUEUE_PREV_NON_SHUFFLE_MODE] = previousNonShuffleModeId
     }
   }
 

@@ -1,10 +1,15 @@
 package com.example.audio
 
 import android.annotation.SuppressLint
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import com.example.data.QuranAudioRepository
+import com.example.notifications.AzkarAlarmReceiver
 import com.example.model.AudioQualityTier
 import com.example.model.DownloadedSurahAudio
 import com.example.model.FullDownloadQueueState
@@ -244,6 +249,107 @@ object QuranDownloadQueueManager {
     _queueState.value = updated
     activeRepository?.let { persistCurrentState(it) }
     activeAppContext?.let { stopServiceSafe(it) }
+  }
+
+  /**
+   * Called from [QuranDownloadService.onTimeout] when Android 15+ enforces the
+   * dataSync foreground-service execution limit. Saves progress cleanly, sets a clear
+   * Arabic status message, and schedules an automatic resume via AlarmManager.
+   */
+  fun pauseForSystemTimeout(context: Context) {
+    val appCtx = context.applicationContext
+    val current = _queueState.value
+    val repo = activeRepository ?: QuranAudioRepository(appCtx)
+    val shouldSchedule = current.status == FullDownloadStatus.RUNNING ||
+      (current.status == FullDownloadStatus.PAUSED && current.targetSurahIds.any { it !in current.completedSurahIds })
+
+    if (current.status == FullDownloadStatus.RUNNING) {
+      isPausedRequested = true
+      activeQueueJob?.cancel()
+      activeQueueJob = null
+      val updated = current.copy(
+        status = FullDownloadStatus.PAUSED,
+        currentSurahProgressMap = emptyMap(),
+        messageAr = "أوقف النظام التنزيل مؤقتًا بعد انتهاء المهلة، وسيُستأنف تلقائيًا من حيث توقف.",
+        updatedAtMillis = System.currentTimeMillis(),
+      )
+      _queueState.value = updated
+      scope.launch {
+        repo.savePersistedQueueJson(encodeQueueJson(updated))
+      }
+    } else if (shouldSchedule) {
+      val updated = current.copy(
+        currentSurahProgressMap = emptyMap(),
+        messageAr = "أوقف النظام التنزيل مؤقتًا بعد انتهاء المهلة، وسيُستأنف تلقائيًا من حيث توقف.",
+        updatedAtMillis = System.currentTimeMillis(),
+      )
+      _queueState.value = updated
+      scope.launch {
+        repo.savePersistedQueueJson(encodeQueueJson(updated))
+      }
+    }
+
+    if (shouldSchedule) {
+      scheduleResumeAfterTimeoutAlarm(appCtx)
+    }
+  }
+
+  /**
+   * Resumes a download queue that was paused due to [QuranDownloadService.onTimeout].
+   * Loads persisted state if the process was restarted, without resetting completed surahs.
+   */
+  suspend fun resumeAfterTimeout(context: Context) {
+    val appCtx = context.applicationContext
+    activeAppContext = appCtx
+    val repo = activeRepository ?: QuranAudioRepository(appCtx).also { activeRepository = it }
+
+    if (_queueState.value.status == FullDownloadStatus.IDLE) {
+      restorePersistedQueueIfAny(repo)
+    }
+    val current = _queueState.value
+    if (current.status != FullDownloadStatus.PAUSED) return
+    val remaining = current.targetSurahIds.filter { it !in current.completedSurahIds }
+    if (remaining.isEmpty()) return
+
+    val resolvedReciter = reciterResolver?.invoke(current.reciterKey)
+      ?: repo.loadRecitersCatalog(forceRefresh = false).reciters.firstOrNull { it.key == current.reciterKey }
+      ?: return
+
+    if (!repo.isNetworkAvailable() || (current.wifiOnly && !repo.isUnmeteredWifiConnected())) {
+      _queueState.update {
+        it.copy(
+          messageAr = "بانتظار توفر الاتصال لاستئناف التنزيل تلقائيًا من حيث توقف.",
+          updatedAtMillis = System.currentTimeMillis(),
+        )
+      }
+      persistCurrentState(repo)
+      return
+    }
+
+    resume(fallbackReciter = resolvedReciter)
+  }
+
+  private fun scheduleResumeAfterTimeoutAlarm(context: Context, delayMillis: Long = 15_000L) {
+    try {
+      val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+      val intent = Intent(context, AzkarAlarmReceiver::class.java).apply {
+        action = QuranDownloadService.ACTION_RESUME_DOWNLOAD_AFTER_TIMEOUT
+      }
+      val pendingIntent = PendingIntent.getBroadcast(
+        context,
+        REQ_RESUME_AFTER_TIMEOUT,
+        intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+      )
+      val triggerAt = SystemClock.elapsedRealtime() + delayMillis.coerceAtLeast(5_000L)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        alarmManager.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pendingIntent)
+      } else {
+        alarmManager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pendingIntent)
+      }
+    } catch (_: Exception) {
+      // Safe fallback: persisted queue remains ready to resume manually
+    }
   }
 
   fun resume(fallbackReciter: QuranReciterMoshaf? = null) {
@@ -684,4 +790,6 @@ object QuranDownloadQueueManager {
       null
     }
   }
+
+  private const val REQ_RESUME_AFTER_TIMEOUT = 4209
 }

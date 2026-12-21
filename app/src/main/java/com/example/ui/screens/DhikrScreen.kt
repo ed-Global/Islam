@@ -45,21 +45,38 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DragHandle
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FormatListNumbered
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.VerticalAlignBottom
+import androidx.compose.material.icons.rounded.VerticalAlignTop
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -73,43 +90,57 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.model.AdhkarCategory
 import com.example.model.AfterPrayerCycleProgress
 import com.example.model.AppSettings
 import com.example.model.DailyAdhkarProgress
 import com.example.model.DhikrFontChoice
 import com.example.model.DhikrInfo
+import com.example.model.DhikrSegment
 import com.example.ui.components.CircularProgressCounterButton
 import com.example.ui.components.DhikrInfoBottomSheet
 import com.example.ui.theme.AmiriFontFamily
+import com.example.ui.theme.AmiriQuranFontFamily
 import com.example.ui.theme.CairoFontFamily
 import com.example.ui.theme.LocalAzkarColors
+import kotlinx.coroutines.delay
 import com.example.util.AFTER_PRAYER_CATEGORY_ID
 import com.example.util.AfterPrayerCycle
 import com.example.util.AfterPrayerCycleHelper
@@ -140,6 +171,11 @@ fun DhikrScreen(
   onResetDhikr: () -> Unit,
   onRestartCategory: () -> Unit,
   onBack: () -> Unit,
+  isCustomOrderActive: Boolean = false,
+  onMoveDhikrItem: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
+  onMoveDhikrItemToFirst: (fromIndex: Int) -> Unit = {},
+  onMoveDhikrItemToLast: (fromIndex: Int) -> Unit = {},
+  onResetCategoryOrder: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   BackHandler(onBack = onBack)
@@ -190,6 +226,51 @@ fun DhikrScreen(
 
   if (showIndexSheet) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var isReorderMode by rememberSaveable(category.id) { mutableStateOf(false) }
+    var showResetOrderDialog by remember { mutableStateOf(false) }
+    var expandedItemMenuId by remember { mutableStateOf<String?>(null) }
+    val indexListState = rememberLazyListState()
+    var draggingItemId by remember { mutableStateOf<String?>(null) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    var dragVelocityDir by remember { mutableIntStateOf(0) }
+    var rowHeightPx by remember { mutableIntStateOf(150) }
+    val haptic = LocalHapticFeedback.current
+    val latestItems by rememberUpdatedState(category.items)
+    val latestRowHeight by rememberUpdatedState(rowHeightPx)
+    val latestOnMove by rememberUpdatedState(onMoveDhikrItem)
+
+    LaunchedEffect(draggingItemId, dragVelocityDir) {
+      if (draggingItemId == null || dragVelocityDir == 0) return@LaunchedEffect
+      while (draggingItemId != null && dragVelocityDir != 0) {
+        indexListState.scrollBy(dragVelocityDir * 22f)
+        delay(16L)
+      }
+    }
+
+    if (showResetOrderDialog) {
+      AlertDialog(
+        onDismissRequest = { showResetOrderDialog = false },
+        icon = { Icon(Icons.Rounded.FormatListNumbered, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+        title = { Text("إعادة الترتيب الأصلي") },
+        text = { Text("هل تريد إعادة ترتيب أذكار «$displayTitle» إلى الترتيب الأصلي؟") },
+        confirmButton = {
+          TextButton(
+            onClick = {
+              showResetOrderDialog = false
+              isReorderMode = false
+              onResetCategoryOrder()
+            },
+            modifier = Modifier.testTag("dhikr_confirm_reset_order"),
+          ) {
+            Text("إعادة", fontWeight = FontWeight.Bold)
+          }
+        },
+        dismissButton = {
+          TextButton(onClick = { showResetOrderDialog = false }) { Text("إلغاء") }
+        },
+      )
+    }
+
     ModalBottomSheet(
       onDismissRequest = { showIndexSheet = false },
       sheetState = sheetState,
@@ -200,17 +281,65 @@ fun DhikrScreen(
           .fillMaxWidth()
           .padding(horizontal = 16.dp),
       ) {
-        Text(
-          text = "فهرس $displayTitle ($completedItems / $totalItems)",
-          style = MaterialTheme.typography.titleMedium,
-          color = MaterialTheme.colorScheme.onSurface,
-          modifier = Modifier.padding(bottom = 12.dp),
-        )
-        HorizontalDivider(color = LocalAzkarColors.current.cardBorder)
-        LazyColumn(
+        Row(
           modifier = Modifier
             .fillMaxWidth()
-            .heightIn(max = 380.dp),
+            .padding(bottom = 8.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "فهرس $displayTitle ($completedItems / $totalItems)",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = if (isCustomOrderActive) "الترتيب: مخصص" else "الترتيب: أصلي",
+              style = MaterialTheme.typography.labelSmall,
+              color = if (isCustomOrderActive) MaterialTheme.colorScheme.primary else LocalAzkarColors.current.mutedText,
+            )
+          }
+          FilledTonalButton(
+            onClick = { isReorderMode = !isReorderMode },
+            shape = RoundedCornerShape(12.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier
+              .heightIn(min = 48.dp)
+              .testTag("dhikr_toggle_reorder_mode"),
+          ) {
+            Icon(
+              imageVector = if (isReorderMode) Icons.Rounded.Check else Icons.Rounded.Edit,
+              contentDescription = if (isReorderMode) "إنهاء تعديل الترتيب" else "تعديل الترتيب",
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(if (isReorderMode) "تم" else "تعديل الترتيب", fontSize = 12.sp, maxLines = 1)
+          }
+        }
+        if (isCustomOrderActive) {
+          OutlinedButton(
+            onClick = { showResetOrderDialog = true },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(bottom = 8.dp)
+              .heightIn(min = 48.dp)
+              .testTag("dhikr_reset_order_button"),
+          ) {
+            Icon(Icons.Rounded.FormatListNumbered, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("إعادة الترتيب الأصلي", fontSize = 13.sp)
+          }
+        }
+        HorizontalDivider(color = LocalAzkarColors.current.cardBorder)
+        LazyColumn(
+          state = indexListState,
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 400.dp),
         ) {
           itemsIndexed(
             items = category.items,
@@ -231,68 +360,205 @@ fun DhikrScreen(
             )
             val isDone = rem <= 0
             val isCurrent = index == currentIndex && !showCompletedView
-            Row(
+            val isDragging = draggingItemId == entry.id
+            val elev by animateDpAsState(if (isDragging) 8.dp else 0.dp, label = "dhikr_drag_elev")
+            val scale by animateFloatAsState(if (isDragging) 1.02f else 1f, label = "dhikr_drag_scale")
+
+            Surface(
+              color = if (isDragging) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+              shadowElevation = elev,
+              shape = RoundedCornerShape(12.dp),
               modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .clickable {
-                  onJumpToDhikr(index)
-                  showIndexSheet = false
+                .animateItem()
+                .zIndex(if (isDragging) 2f else 0f)
+                .graphicsLayer {
+                  scaleX = scale
+                  scaleY = scale
+                  if (isDragging) translationY = dragOffsetY * 0.2f
                 }
-                .padding(horizontal = 10.dp, vertical = 12.dp),
-              verticalAlignment = Alignment.CenterVertically,
+                .onSizeChanged { if (it.height > 40) rowHeightPx = it.height },
             ) {
-              Surface(
-                shape = CircleShape,
-                color = if (isCurrent) {
-                  MaterialTheme.colorScheme.primary
-                } else if (isDone) {
-                  MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                } else {
-                  MaterialTheme.colorScheme.surfaceVariant
-                },
-                modifier = Modifier.size(32.dp),
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clip(RoundedCornerShape(12.dp))
+                  .clickable(enabled = !isReorderMode) {
+                    onJumpToDhikr(index)
+                    showIndexSheet = false
+                  }
+                  .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
               ) {
-                Box(contentAlignment = Alignment.Center) {
-                  if (isDone && !isCurrent) {
-                    Icon(
-                      imageVector = Icons.Rounded.CheckCircle,
-                      contentDescription = "مكتمل",
-                      tint = MaterialTheme.colorScheme.primary,
-                      modifier = Modifier.size(20.dp),
-                    )
+                Surface(
+                  shape = CircleShape,
+                  color = if (isCurrent) {
+                    MaterialTheme.colorScheme.primary
+                  } else if (isDone) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                   } else {
-                    Text(
-                      text = "${index + 1}",
-                      style = MaterialTheme.typography.labelMedium,
-                      color = if (isCurrent) {
-                        MaterialTheme.colorScheme.onPrimary
-                      } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                      },
-                    )
+                    MaterialTheme.colorScheme.surfaceVariant
+                  },
+                  modifier = Modifier.size(32.dp),
+                ) {
+                  Box(contentAlignment = Alignment.Center) {
+                    if (isDone && !isCurrent && !isReorderMode) {
+                      Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "مكتمل",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                      )
+                    } else {
+                      Text(
+                        text = "${index + 1}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (isCurrent) {
+                          MaterialTheme.colorScheme.onPrimary
+                        } else {
+                          MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                      )
+                    }
                   }
                 }
-              }
-              Spacer(modifier = Modifier.width(12.dp))
-              Text(
-                text = entry.text.replace("\n", " "),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-              )
-              Spacer(modifier = Modifier.width(8.dp))
-              Text(
-                text = if (isDone) "تم" else "$rem/$effCount",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (isDone) {
-                  MaterialTheme.colorScheme.primary
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                  text = entry.text.replace("\n", " "),
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                if (isReorderMode) {
+                  Box {
+                    IconButton(
+                      onClick = { expandedItemMenuId = entry.id },
+                      modifier = Modifier.size(48.dp),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "خيارات ترتيب الذكر",
+                        tint = LocalAzkarColors.current.mutedText,
+                        modifier = Modifier.size(20.dp),
+                      )
+                    }
+                    DropdownMenu(
+                      expanded = expandedItemMenuId == entry.id,
+                      onDismissRequest = { expandedItemMenuId = null },
+                    ) {
+                      DropdownMenuItem(
+                        text = { Text("نقل لأعلى") },
+                        leadingIcon = { Icon(Icons.Rounded.ArrowUpward, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        enabled = index > 0,
+                        onClick = {
+                          expandedItemMenuId = null
+                          onMoveDhikrItem(index, index - 1)
+                        },
+                      )
+                      DropdownMenuItem(
+                        text = { Text("نقل لأسفل") },
+                        leadingIcon = { Icon(Icons.Rounded.ArrowDownward, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        enabled = index < category.items.lastIndex,
+                        onClick = {
+                          expandedItemMenuId = null
+                          onMoveDhikrItem(index, index + 1)
+                        },
+                      )
+                      DropdownMenuItem(
+                        text = { Text("نقل للأول") },
+                        leadingIcon = { Icon(Icons.Rounded.VerticalAlignTop, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        enabled = index > 0,
+                        onClick = {
+                          expandedItemMenuId = null
+                          onMoveDhikrItemToFirst(index)
+                        },
+                      )
+                      DropdownMenuItem(
+                        text = { Text("نقل للآخر") },
+                        leadingIcon = { Icon(Icons.Rounded.VerticalAlignBottom, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        enabled = index < category.items.lastIndex,
+                        onClick = {
+                          expandedItemMenuId = null
+                          onMoveDhikrItemToLast(index)
+                        },
+                      )
+                    }
+                  }
+                  Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                      .size(48.dp)
+                      .pointerInput(entry.id) {
+                        detectDragGesturesAfterLongPress(
+                          onDragStart = {
+                            draggingItemId = entry.id
+                            dragOffsetY = 0f
+                            dragVelocityDir = 0
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                          },
+                          onDragEnd = {
+                            draggingItemId = null
+                            dragOffsetY = 0f
+                            dragVelocityDir = 0
+                          },
+                          onDragCancel = {
+                            draggingItemId = null
+                            dragOffsetY = 0f
+                            dragVelocityDir = 0
+                          },
+                          onDrag = { change, dragAmount ->
+                            change.consume()
+                            val curItems = latestItems
+                            val curIdx = curItems.indexOfFirst { it.id == entry.id }
+                            if (curIdx < 0) return@detectDragGesturesAfterLongPress
+                            dragOffsetY += dragAmount.y
+                            val threshold = (latestRowHeight * 0.65f).coerceAtLeast(48f)
+                            if (dragOffsetY > threshold && curIdx < curItems.lastIndex) {
+                              latestOnMove(curIdx, curIdx + 1)
+                              dragOffsetY -= threshold
+                              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            } else if (dragOffsetY < -threshold && curIdx > 0) {
+                              latestOnMove(curIdx, curIdx - 1)
+                              dragOffsetY += threshold
+                              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            val layoutInfo = indexListState.layoutInfo
+                            val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.key == entry.id }
+                            if (itemInfo != null) {
+                              dragVelocityDir = when {
+                                itemInfo.offset < layoutInfo.viewportStartOffset + 100 && curIdx > 0 -> -1
+                                itemInfo.offset + itemInfo.size > layoutInfo.viewportEndOffset - 100 && curIdx < curItems.lastIndex -> 1
+                                else -> 0
+                              }
+                            } else {
+                              dragVelocityDir = 0
+                            }
+                          },
+                        )
+                      },
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.DragHandle,
+                      contentDescription = "سحب لإعادة ترتيب الذكر",
+                      tint = if (isDragging) MaterialTheme.colorScheme.primary else LocalAzkarColors.current.gold,
+                      modifier = Modifier.size(22.dp),
+                    )
+                  }
                 } else {
-                  LocalAzkarColors.current.mutedText
-                },
-              )
+                  Text(
+                    text = if (isDone) "تم" else "$rem/$effCount",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isDone) {
+                      MaterialTheme.colorScheme.primary
+                    } else {
+                      LocalAzkarColors.current.mutedText
+                    },
+                  )
+                }
+              }
             }
             HorizontalDivider(color = LocalAzkarColors.current.cardBorder.copy(alpha = 0.5f))
           }
@@ -446,7 +712,7 @@ fun DhikrScreen(
               verticalAlignment = Alignment.CenterVertically,
             ) {
               Icon(
-                imageVector = Icons.Outlined.Info,
+                imageVector = Icons.Rounded.Info,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(18.dp),
@@ -640,15 +906,49 @@ fun DhikrScreen(
 
                   Spacer(modifier = Modifier.height(20.dp))
 
-                  Text(
-                    text = animatedItem.text,
-                    fontFamily = dhikrFontFamily,
-                    fontSize = settings.dhikrFontSizeSp.sp,
-                    lineHeight = (settings.dhikrFontSizeSp * 1.65f).sp,
-                    fontWeight = FontWeight.Normal,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textAlign = TextAlign.Center,
-                  )
+                  if (animatedItem.segments.isNotEmpty()) {
+                    val styledText = remember(animatedItem, dhikrFontFamily, settings.dhikrFontSizeSp) {
+                      buildAnnotatedString {
+                        animatedItem.segments.forEach { seg ->
+                          when (seg) {
+                            is DhikrSegment.QuranVerse -> withStyle(
+                              SpanStyle(
+                                fontFamily = AmiriQuranFontFamily,
+                                fontSize = (settings.dhikrFontSizeSp + 1f).sp,
+                              ),
+                            ) {
+                              append(seg.text)
+                            }
+                            is DhikrSegment.PlainText -> withStyle(
+                              SpanStyle(
+                                fontFamily = dhikrFontFamily,
+                                fontSize = settings.dhikrFontSizeSp.sp,
+                              ),
+                            ) {
+                              append(seg.text)
+                            }
+                          }
+                        }
+                      }
+                    }
+                    Text(
+                      text = styledText,
+                      lineHeight = (settings.dhikrFontSizeSp * 1.75f).sp,
+                      fontWeight = FontWeight.Normal,
+                      color = MaterialTheme.colorScheme.onSurface,
+                      textAlign = TextAlign.Center,
+                    )
+                  } else {
+                    Text(
+                      text = animatedItem.text,
+                      fontFamily = dhikrFontFamily,
+                      fontSize = settings.dhikrFontSizeSp.sp,
+                      lineHeight = (settings.dhikrFontSizeSp * 1.65f).sp,
+                      fontWeight = FontWeight.Normal,
+                      color = MaterialTheme.colorScheme.onSurface,
+                      textAlign = TextAlign.Center,
+                    )
+                  }
 
                   if (settings.showNote && !animatedItem.note.isNullOrBlank()) {
                     Spacer(modifier = Modifier.height(20.dp))

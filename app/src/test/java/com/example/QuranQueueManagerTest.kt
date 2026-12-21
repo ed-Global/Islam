@@ -165,4 +165,35 @@ class QuranQueueManagerTest {
     assertEquals(QuranQueueManager.DEFAULT_MUSHAF_ORDER, QuranQueueManager.decodeOrderCsv(""))
     assertTrue(QuranQueueManager.decodeIntSetCsv("").isEmpty())
   }
+
+  @Test
+  fun v215_moveFirstLastRemoveAndRestorePreviousMode() {
+    val sample = listOf(10, 20, 30, 40)
+    assertEquals(listOf(30, 10, 20, 40), QuranQueueManager.moveItemToFirst(sample, 2))
+    assertEquals(listOf(10, 30, 40, 20), QuranQueueManager.moveItemToLast(sample, 1))
+    assertEquals("الترتيب: أصلي", QuranQueueManager.modeIndicatorLabelAr(QuranQueueMode.MUSHAF_ORDER))
+    assertEquals("الترتيب: مخصص", QuranQueueManager.modeIndicatorLabelAr(QuranQueueMode.CUSTOM))
+    assertEquals("الترتيب: عشوائي", QuranQueueManager.modeIndicatorLabelAr(QuranQueueMode.SHUFFLE))
+
+    // Removing from shuffle preserves remaining order and refuses to drop the last item
+    val shuffleState = QuranQueueState(
+      mode = QuranQueueMode.SHUFFLE,
+      activeOrder = listOf(5, 18, 36),
+      customOrder = listOf(36, 18, 5) + (1..114).filterNot { it in listOf(36, 18, 5) },
+      previousNonShuffleMode = QuranQueueMode.CUSTOM,
+      currentIndex = 0,
+    )
+    val afterRemove = QuranQueueManager.removeFromActiveOrder(shuffleState, 18)
+    assertEquals(listOf(5, 36), afterRemove.activeOrder)
+    assertEquals(listOf(5, 36), QuranQueueManager.decodeRawOrderCsv(QuranQueueManager.encodeIntListCsv(afterRemove.activeOrder)))
+
+    val singleItemShuffle = shuffleState.copy(activeOrder = listOf(5))
+    assertEquals(listOf(5), QuranQueueManager.removeFromActiveOrder(singleItemShuffle, 5).activeOrder)
+
+    // Restoring previous non-shuffle mode brings back CUSTOM order intact
+    val restored = QuranQueueManager.restorePreviousNonShuffleOrder(shuffleState, activeSurahId = 18)
+    assertEquals(QuranQueueMode.CUSTOM, restored.mode)
+    assertEquals(listOf(36, 18, 5), restored.effectiveOrder().take(3))
+    assertEquals(1, restored.currentIndex)
+  }
 }

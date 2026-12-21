@@ -74,6 +74,15 @@ class QuranDownloadService : Service() {
 
   override fun onBind(intent: Intent?): IBinder? = null
 
+  override fun onTimeout(startId: Int, fgsType: Int) {
+    try {
+      QuranDownloadQueueManager.pauseForSystemTimeout(applicationContext)
+    } catch (_: Exception) {
+      // Never crash during system timeout callback
+    }
+    stopGracefully()
+  }
+
   override fun onDestroy() {
     isForegroundStarted = false
     super.onDestroy()
@@ -178,6 +187,7 @@ class QuranDownloadService : Service() {
     const val ACTION_PAUSE = "com.example.audio.action.DL_PAUSE"
     const val ACTION_RESUME = "com.example.audio.action.DL_RESUME"
     const val ACTION_CANCEL = "com.example.audio.action.DL_CANCEL"
+    const val ACTION_RESUME_DOWNLOAD_AFTER_TIMEOUT = "com.example.audio.action.DL_RESUME_AFTER_TIMEOUT"
 
     private const val REQ_OPEN = 4201
     private const val REQ_PAUSE = 4202
