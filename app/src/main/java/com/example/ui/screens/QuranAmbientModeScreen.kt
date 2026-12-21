@@ -17,6 +17,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +49,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
@@ -77,7 +81,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -108,6 +116,7 @@ import com.example.model.SurahContent
 import com.example.model.SyncedAyahDisplayMode
 import com.example.model.toArabicIndicDigits
 import com.example.ui.components.AmbientBackgroundQuickSheet
+import com.example.ui.util.AyahScrollCentering
 import com.example.ui.components.AmbientBackgroundRenderer
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.AmiriQuranFontFamily
@@ -1209,89 +1218,183 @@ private fun SyncedAyahScrollingList(
   modifier: Modifier = Modifier,
 ) {
   val listState = rememberLazyListState()
+  val coroutineScope = rememberCoroutineScope()
   val hasBasmalahHeader = surahContent.basmalahText != null
+  var autoFollowState by remember(surahContent.summary.id) {
+    mutableStateOf(AyahScrollCentering.AutoFollowState())
+  }
 
-  LaunchedEffect(activeAyahId, isRecitingBasmalah, surahContent.summary.id) {
-    val targetIdx = when {
-      isRecitingBasmalah && hasBasmalahHeader -> 0
-      activeAyahId != null -> {
-        val vIdx = surahContent.verses.indexOfFirst { it.id == activeAyahId }
-        if (vIdx >= 0) vIdx + if (hasBasmalahHeader) 1 else 0 else -1
-      }
-      else -> -1
-    }
-    if (targetIdx >= 0) {
-      if (reducedMotion) {
-        listState.scrollToItem(targetIdx)
-      } else {
-        listState.animateScrollToItem(targetIdx)
+  LaunchedEffect(listState) {
+    listState.interactionSource.interactions.collect { interaction ->
+      if (interaction is DragInteraction.Start) {
+        autoFollowState = autoFollowState.onManualScrollStarted()
       }
     }
   }
 
-  LazyColumn(
-    state = listState,
-    contentPadding = PaddingValues(vertical = 24.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
-    modifier = modifier.testTag("ambient_scrolling_ayah_list"),
-  ) {
-    val basmalah = surahContent.basmalahText
-    if (basmalah != null) {
-      item(key = "basmalah") {
-        val alpha = if (isRecitingBasmalah) 1f else 0.45f
-        Text(
-          text = basmalah,
-          fontFamily = AmiriQuranFontFamily,
-          fontSize = if (isRecitingBasmalah) (baseFontSizeSp.coerceIn(22f, 36f)).sp else 20.sp,
-          lineHeight = 42.sp,
-          color = if (isRecitingBasmalah) gold else Color.White.copy(alpha = alpha),
-          textAlign = TextAlign.Center,
+  suspend fun centerItem(targetIdx: Int, animate: Boolean) {
+    if (targetIdx < 0) return
+    val viewportHeight = listState.layoutInfo.viewportSize.height
+    if (viewportHeight <= 0) {
+      listState.scrollToItem(targetIdx, 0)
+      return
+    }
+    var visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
+    if (visible == null) {
+      listState.scrollToItem(targetIdx, 0)
+      withFrameNanos {}
+      visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIdx }
+    }
+    if (visible != null) {
+      val delta = AyahScrollCentering.computeCenterDeltaPx(
+        viewportHeightPx = viewportHeight,
+        targetTopInViewportPx = visible.offset.toFloat(),
+        targetBottomInViewportPx = (visible.offset + visible.size).toFloat(),
+      )
+      if (abs(delta) > 4f) {
+        if (animate && !reducedMotion) {
+          listState.animateScrollBy(
+            value = delta,
+            animationSpec = tween(durationMillis = AyahScrollCentering.SMOOTH_SCROLL_DURATION_MS),
+          )
+        } else {
+          listState.scrollBy(delta)
+        }
+      }
+    }
+  }
+
+  val targetIdx = when {
+    isRecitingBasmalah && hasBasmalahHeader -> 0
+    activeAyahId != null -> {
+      val vIdx = surahContent.verses.indexOfFirst { it.id == activeAyahId }
+      if (vIdx >= 0) vIdx + if (hasBasmalahHeader) 1 else 0 else -1
+    }
+    else -> -1
+  }
+
+  LaunchedEffect(activeAyahId, isRecitingBasmalah, surahContent.summary.id, autoFollowState.isEnabled) {
+    val logicalAyah = if (isRecitingBasmalah) 0 else activeAyahId
+    if (targetIdx < 0 || !autoFollowState.shouldCenterOnAyahChange(surahContent.summary.id, logicalAyah)) {
+      return@LaunchedEffect
+    }
+    autoFollowState = autoFollowState.markCentered(surahContent.summary.id, logicalAyah ?: 0)
+    centerItem(targetIdx = targetIdx, animate = !reducedMotion)
+  }
+
+  Box(modifier = modifier) {
+    LazyColumn(
+      state = listState,
+      contentPadding = PaddingValues(vertical = 24.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+      modifier = Modifier
+        .fillMaxSize()
+        .testTag("ambient_scrolling_ayah_list"),
+    ) {
+      val basmalah = surahContent.basmalahText
+      if (basmalah != null) {
+        item(key = "basmalah") {
+          val alpha = if (isRecitingBasmalah) 1f else 0.45f
+          Text(
+            text = basmalah,
+            fontFamily = AmiriQuranFontFamily,
+            fontSize = if (isRecitingBasmalah) (baseFontSizeSp.coerceIn(22f, 36f)).sp else 20.sp,
+            lineHeight = 42.sp,
+            color = if (isRecitingBasmalah) gold else Color.White.copy(alpha = alpha),
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(vertical = 6.dp),
+          )
+        }
+      }
+
+      items(surahContent.verses, key = { it.id }) { verse ->
+        val isActive = !isRecitingBasmalah && verse.id == activeAyahId
+        val effectiveSize = if (isActive) {
+          QuranAudioLogic.computeSyncedAyahFontSizeSp(baseFontSizeSp, verse.text.length)
+        } else {
+          (baseFontSizeSp * 0.72f).coerceIn(16f, 24f)
+        }
+        Surface(
+          shape = RoundedCornerShape(18.dp),
+          color = if (isActive) Color(0x7806150F) else Color.Transparent,
+          border = if (isActive) BorderStroke(1.dp, gold.copy(alpha = 0.42f)) else null,
           modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 6.dp),
-        )
+            .clip(RoundedCornerShape(18.dp))
+            .clickable {
+              autoFollowState = AyahScrollCentering.AutoFollowState(isEnabled = true)
+              onTapAyah(verse.id)
+            },
+        ) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp, vertical = if (isActive) 14.dp else 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+          ) {
+            Text(
+              text = buildHighlightedAyahAnnotatedString(
+                rawText = verse.text,
+                activeWordIndex = if (isActive) activeWordIndex else null,
+                highlightColor = gold,
+              ),
+              fontFamily = AmiriQuranFontFamily,
+              fontSize = effectiveSize.sp,
+              lineHeight = (effectiveSize * 1.78f).sp,
+              color = if (isActive) Color.White else Color.White.copy(alpha = 0.42f),
+              textAlign = TextAlign.Center,
+            )
+            Text(
+              text = "آية ${toArabicIndicDigits(verse.id)}",
+              style = MaterialTheme.typography.labelSmall,
+              color = if (isActive) gold else Color.White.copy(alpha = 0.35f),
+            )
+          }
+        }
       }
     }
 
-    items(surahContent.verses, key = { it.id }) { verse ->
-      val isActive = !isRecitingBasmalah && verse.id == activeAyahId
-      val effectiveSize = if (isActive) {
-        QuranAudioLogic.computeSyncedAyahFontSizeSp(baseFontSizeSp, verse.text.length)
-      } else {
-        (baseFontSizeSp * 0.72f).coerceIn(16f, 24f)
-      }
+    AnimatedVisibility(
+      visible = !autoFollowState.isEnabled && targetIdx >= 0,
+      enter = fadeIn(tween(180)),
+      exit = fadeOut(tween(180)),
+      modifier = Modifier
+        .align(Alignment.BottomCenter)
+        .padding(bottom = 12.dp),
+    ) {
       Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = if (isActive) Color(0x7806150F) else Color.Transparent,
-        border = if (isActive) BorderStroke(1.dp, gold.copy(alpha = 0.42f)) else null,
+        onClick = {
+          autoFollowState = autoFollowState.onResumeClicked()
+          coroutineScope.launch {
+            centerItem(targetIdx = targetIdx, animate = !reducedMotion)
+          }
+        },
+        shape = RoundedCornerShape(999.dp),
+        color = Color(0xCC0A221A),
+        contentColor = Color.White,
+        border = BorderStroke(1.dp, gold.copy(alpha = 0.55f)),
         modifier = Modifier
-          .fillMaxWidth()
-          .clip(RoundedCornerShape(18.dp))
-          .clickable { onTapAyah(verse.id) },
+          .heightIn(min = 48.dp)
+          .testTag("ambient_return_to_active_ayah_button"),
       ) {
-        Column(
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = if (isActive) 14.dp else 8.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(4.dp),
+        Row(
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          Text(
-            text = buildHighlightedAyahAnnotatedString(
-              rawText = verse.text,
-              activeWordIndex = if (isActive) activeWordIndex else null,
-              highlightColor = gold,
-            ),
-            fontFamily = AmiriQuranFontFamily,
-            fontSize = effectiveSize.sp,
-            lineHeight = (effectiveSize * 1.78f).sp,
-            color = if (isActive) Color.White else Color.White.copy(alpha = 0.42f),
-            textAlign = TextAlign.Center,
+          Icon(
+            imageVector = Icons.Rounded.CenterFocusStrong,
+            contentDescription = "العودة إلى الآية الحالية",
+            tint = gold,
+            modifier = Modifier.size(18.dp),
           )
           Text(
-            text = "آية ${toArabicIndicDigits(verse.id)}",
-            style = MaterialTheme.typography.labelSmall,
-            color = if (isActive) gold else Color.White.copy(alpha = 0.35f),
+            text = "العودة إلى الآية الحالية",
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White,
           )
         }
       }

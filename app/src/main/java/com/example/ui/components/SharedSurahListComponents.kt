@@ -98,55 +98,57 @@ fun SharedSurahRowCard(
     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     modifier = modifier
       .fillMaxWidth()
-      .heightIn(min = 64.dp)
+      .heightIn(min = 60.dp)
       .alpha(if (dimmedForOffline) 0.55f else 1f)
       .testTag("${testPrefix}_surah_${surah.id}"),
   ) {
     Row(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        .padding(start = 10.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      // Number badge
+      // Compact 36dp number badge
       Surface(
         shape = CircleShape,
         color = if (isCurrentActive) gold.copy(alpha = 0.22f) else extended.softPrimaryContainer,
-        modifier = Modifier.size(38.dp),
+        modifier = Modifier.size(36.dp),
       ) {
         Box(contentAlignment = Alignment.Center) {
           Text(
             text = toArabicIndicDigits(surah.id),
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Bold,
             color = if (isCurrentActive) gold else primary,
           )
         }
       }
 
-      Spacer(modifier = Modifier.width(12.dp))
+      Spacer(modifier = Modifier.width(10.dp))
 
-      // Name + single clean subtitle
+      // Name + compact metadata (type • verses • page)
       Column(modifier = Modifier.weight(1f)) {
         Text(
           text = "سورة ${surah.nameAr}",
           fontFamily = AmiriFontFamily,
-          fontSize = 19.sp,
+          fontSize = 17.sp,
+          lineHeight = 22.sp,
           fontWeight = FontWeight.Bold,
           color = MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
+        val pagePart = if (surah.startPage > 0) " • ص ${toArabicIndicDigits(surah.startPage)}" else ""
         Text(
-          text = "${surah.type.labelAr} • ${toArabicIndicDigits(surah.totalVerses)} آية",
-          style = MaterialTheme.typography.bodySmall,
+          text = "${surah.type.labelAr} • ${toArabicIndicDigits(surah.totalVerses)} آية$pagePart",
+          style = MaterialTheme.typography.labelSmall,
           color = extended.mutedText,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
       }
 
-      // Single Play button
+      // Single Play button (22dp icon inside 48dp accessible touch target)
       IconButton(
         onClick = onPlayClick,
         modifier = Modifier
@@ -157,6 +159,7 @@ fun SharedSurahRowCard(
           imageVector = if (isCurrentPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,
           contentDescription = if (isCurrentPlaying) "يعمل الآن" else "تشغيل سورة ${surah.nameAr}",
           tint = if (isCurrentActive) gold else primary,
+          modifier = Modifier.size(22.dp),
         )
       }
 
@@ -207,6 +210,7 @@ fun SharedSurahRowCard(
               imageVector = Icons.Rounded.DownloadDone,
               contentDescription = "محمّلة لهذا القارئ — اضغط للحذف",
               tint = primary,
+              modifier = Modifier.size(22.dp),
             )
           }
         }
@@ -221,6 +225,7 @@ fun SharedSurahRowCard(
               imageVector = Icons.Rounded.Download,
               contentDescription = "تنزيل سورة ${surah.nameAr}",
               tint = extended.mutedText,
+              modifier = Modifier.size(22.dp),
             )
           }
         }

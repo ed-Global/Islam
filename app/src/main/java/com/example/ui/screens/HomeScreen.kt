@@ -1027,30 +1027,30 @@ private fun QuickAccessTile(
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     border = BorderStroke(AzkarDimens.BorderWidth, LocalAzkarColors.current.cardBorder),
     elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-    modifier = modifier.heightIn(min = 96.dp),
+    modifier = modifier.heightIn(min = 78.dp),
   ) {
     Column(
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = 10.dp, vertical = 12.dp),
+        .padding(horizontal = 8.dp, vertical = 8.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.Center,
     ) {
       Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         color = accentColor.copy(alpha = 0.14f),
-        modifier = Modifier.size(40.dp),
+        modifier = Modifier.size(36.dp),
       ) {
         Box(contentAlignment = Alignment.Center) {
           Icon(
             imageVector = icon,
             contentDescription = title,
             tint = accentColor,
-            modifier = Modifier.size(21.dp),
+            modifier = Modifier.size(20.dp),
           )
         }
       }
-      Spacer(modifier = Modifier.height(8.dp))
+      Spacer(modifier = Modifier.height(6.dp))
       Text(
         text = title,
         style = MaterialTheme.typography.labelLarge,

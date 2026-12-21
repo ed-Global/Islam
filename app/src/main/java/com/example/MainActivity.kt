@@ -921,6 +921,12 @@ class MainActivity : ComponentActivity() {
             onDeleteSingleSurah = viewModel::deleteDownloadedSurahForReciter,
             onOpenAmbientMode = viewModel::openAmbientMode,
             onOpenRecitersScreen = viewModel::openRecitersScreen,
+            onSetQueueMode = viewModel::setAudioQueueMode,
+            onReshuffleQueue = viewModel::reshuffleAudioQueue,
+            onMoveCustomQueueItem = viewModel::moveCustomQueueItem,
+            onToggleCustomSurahExcluded = viewModel::toggleCustomSurahExcluded,
+            onResetCustomQueueToMushaf = viewModel::resetCustomQueueToMushaf,
+            onReverseCustomQueueOrder = viewModel::reverseCustomQueueOrder,
           )
         } else if (currentTab == AppTab.HOME && homeSubScreen == HomeSubScreen.PRAYER_TIMES) {
           PrayerTimesScreen(
@@ -1128,6 +1134,7 @@ class MainActivity : ComponentActivity() {
                   onDeleteSingleSurah = viewModel::deleteDownloadedSurahForReciter,
                   onOpenAmbientMode = viewModel::openAmbientMode,
                   onOpenRecitersScreen = viewModel::openRecitersScreen,
+                  onOpenKhatmah = viewModel::openKhatmah,
                   onToggleOfflineMode = viewModel::setAudioOfflineModeEnabled,
                   onPlaySurahAudio = viewModel::playOrToggleNormalSurahAudio,
                   onTapOfflineNotDownloaded = viewModel::showOfflineNotDownloadedMessage,

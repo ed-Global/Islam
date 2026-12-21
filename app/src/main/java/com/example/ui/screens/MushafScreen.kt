@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -31,24 +33,32 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -95,7 +105,6 @@ import com.example.ui.components.ConfirmDeleteSingleSurahDialog
 import com.example.ui.components.DownloadedSurahCard
 import com.example.ui.components.FullQuranDownloadCard
 import com.example.ui.components.SecurityIntegrityBanner
-import com.example.ui.components.SharedSurahListControlsBar
 import com.example.ui.components.SharedSurahRowCard
 import com.example.ui.components.SurahRowMode
 import com.example.ui.theme.AmiriFontFamily
@@ -152,6 +161,7 @@ fun MushafScreen(
   onDeleteSingleSurah: (reciterKey: String, surahId: Int) -> Unit = { _, _ -> },
   onOpenAmbientMode: () -> Unit = {},
   onOpenRecitersScreen: () -> Unit = {},
+  onOpenKhatmah: () -> Unit = {},
   onToggleOfflineMode: (Boolean) -> Unit = {},
   onPlaySurahAudio: (surahId: Int, surahNameAr: String) -> Unit = { _, _ -> },
   onTapOfflineNotDownloaded: () -> Unit = {},
@@ -160,6 +170,9 @@ fun MushafScreen(
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   var selectedSubTab by rememberSaveable { mutableIntStateOf(initialSelectedSubTab) } // 0 = Surahs, 1 = Bookmarks, 2 = Downloads
   var searchQuery by rememberSaveable { mutableStateOf(initialSearchQuery) }
+  var isSearchExpanded by rememberSaveable { mutableStateOf(initialSearchQuery.isNotBlank()) }
+  var revelationFilter by rememberSaveable { mutableIntStateOf(0) } // 0=الكل, 1=مكية, 2=مدنية, 3=المحمّل
+  var showOverflowMenu by remember { mutableStateOf(false) }
   var downloadedOnlyFilter by rememberSaveable { mutableStateOf(false) }
   var showJumpPageDialog by rememberSaveable { mutableStateOf(false) }
   var showGoToAyahDialog by rememberSaveable { mutableStateOf(false) }
@@ -243,7 +256,7 @@ fun MushafScreen(
     )
   }
 
-  val filteredSurahs = remember(surahs, searchQuery, downloadedOnlyFilter, downloadedSurahIdsForReciter) {
+  val filteredSurahs = remember(surahs, searchQuery, downloadedOnlyFilter, revelationFilter, downloadedSurahIdsForReciter) {
     val q = normalizeArabicForSearch(searchQuery)
     surahs.filter { surah ->
       val matchesSearch = q.isEmpty() ||
@@ -251,8 +264,14 @@ fun MushafScreen(
         surah.transliteration.lowercase(Locale.ROOT).contains(q) ||
         surah.id.toString() == q ||
         toArabicIndicDigits(surah.id) == q
+      val matchesChip = when (revelationFilter) {
+        1 -> surah.type == com.example.model.SurahRevelationType.MECCAN
+        2 -> surah.type == com.example.model.SurahRevelationType.MEDINAN
+        3 -> surah.id in downloadedSurahIdsForReciter
+        else -> true
+      }
       val matchesDownload = !downloadedOnlyFilter || surah.id in downloadedSurahIdsForReciter
-      matchesSearch && matchesDownload
+      matchesSearch && matchesChip && matchesDownload
     }
   }
 
@@ -286,106 +305,208 @@ fun MushafScreen(
       .collect { (index, offset) -> onSaveDownloadsScroll(index, offset) }
   }
 
-  // Exception: when returning from SurahReader after changing surah via Prev/Next,
-  // scroll the surah list to the surah the reader ended on.
-  LaunchedEffect(pendingScrollToSurahId, surahs, filteredSurahs, selectedSubTab) {
-    val targetId = pendingScrollToSurahId ?: return@LaunchedEffect
-    if (surahs.isEmpty()) return@LaunchedEffect
-    if (selectedSubTab != 0) {
-      selectedSubTab = 0
-      onSaveSubTab(0)
-      return@LaunchedEffect
-    }
-    val idxInFiltered = filteredSurahs.indexOfFirst { it.id == targetId }
-    if (idxInFiltered < 0) {
-      val existsInAll = surahs.any { it.id == targetId }
-      if (existsInAll && searchQuery.isNotEmpty()) {
-        searchQuery = ""
-        onSaveSearchQuery("")
-        return@LaunchedEffect
-      }
-      onConsumePendingScrollToSurah()
-      return@LaunchedEffect
-    }
-    val prefixItems = 1 +
-      (if (!integrityWarning.isNullOrBlank()) 1 else 0) +
-      1 +
-      (if (hasActiveAudioBar) 1 else 0) +
-      (if (readingPosition != null) 1 else 0) +
-      1
-    val targetListIndex = prefixItems + idxInFiltered
-    surahsListState.scrollToItem(targetListIndex, 0)
-    onSaveSurahsScroll(targetListIndex, 0)
-    onConsumePendingScrollToSurah()
-  }
-
   BoxWithConstraints(
     modifier = modifier.fillMaxSize(),
     contentAlignment = Alignment.TopCenter,
   ) {
+    val isWideScreen = maxWidth >= 600.dp
+    val effectiveMaxWidth = if (isWideScreen) 1040.dp else 760.dp
+    val pairedSurahs = remember(filteredSurahs, isWideScreen) {
+      if (isWideScreen) filteredSurahs.chunked(2) else emptyList()
+    }
+
+    // Exception: when returning from SurahReader after changing surah via Prev/Next,
+    // scroll the surah list to the surah the reader ended on.
+    LaunchedEffect(
+      pendingScrollToSurahId,
+      surahs,
+      filteredSurahs,
+      selectedSubTab,
+      isSearchExpanded,
+      hasActiveAudioBar,
+      readingPosition,
+      downloadQueueState.status,
+      isWideScreen,
+    ) {
+      val targetId = pendingScrollToSurahId ?: return@LaunchedEffect
+      if (surahs.isEmpty()) return@LaunchedEffect
+      if (selectedSubTab != 0) {
+        selectedSubTab = 0
+        onSaveSubTab(0)
+        return@LaunchedEffect
+      }
+      val idxInFiltered = filteredSurahs.indexOfFirst { it.id == targetId }
+      if (idxInFiltered < 0) {
+        val existsInAll = surahs.any { it.id == targetId }
+        if (existsInAll && (searchQuery.isNotEmpty() || revelationFilter != 0 || downloadedOnlyFilter)) {
+          searchQuery = ""
+          revelationFilter = 0
+          downloadedOnlyFilter = false
+          onSaveSearchQuery("")
+          return@LaunchedEffect
+        }
+        onConsumePendingScrollToSurah()
+        return@LaunchedEffect
+      }
+      val prefixItems = 1 +
+        (if (!integrityWarning.isNullOrBlank()) 1 else 0) +
+        (if (isSearchExpanded) 1 else 0) +
+        1 +
+        (if (hasActiveAudioBar) 1 else 0) +
+        (if (readingPosition != null) 1 else 0) +
+        1 +
+        (if (downloadQueueState.status != com.example.model.FullDownloadStatus.IDLE) 1 else 0)
+      val rowOffset = if (isWideScreen) idxInFiltered / 2 else idxInFiltered
+      val targetListIndex = prefixItems + rowOffset
+      surahsListState.scrollToItem(targetListIndex, 0)
+      onSaveSurahsScroll(targetListIndex, 0)
+      onConsumePendingScrollToSurah()
+    }
+
     LazyColumn(
       state = activeListState,
       modifier = Modifier
         .fillMaxSize()
-        .widthIn(max = 760.dp),
+        .widthIn(max = effectiveMaxWidth),
       contentPadding = PaddingValues(bottom = 24.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+      // 1) Compact Top Bar (~56dp content height): title "القرآن", search icon, overflow menu ⋮
       item(key = "mushaf_header") {
         Box(
           modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)),
+            .clip(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)),
         ) {
           ArabesqueHeaderBackground(modifier = Modifier.matchParentSize())
-          Column(
+          Row(
             modifier = Modifier
               .fillMaxWidth()
               .padding(
-                top = statusBarTop + 18.dp,
-                bottom = 20.dp,
-                start = 20.dp,
-                end = 20.dp,
+                top = statusBarTop + 6.dp,
+                bottom = 8.dp,
+                start = 16.dp,
+                end = 4.dp,
               ),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.SpaceBetween,
+            Text(
+              text = "القرآن",
+              style = MaterialTheme.typography.titleLarge,
+              fontWeight = FontWeight.Bold,
+              color = Color.White,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f),
+            )
+            IconButton(
+              onClick = {
+                isSearchExpanded = !isSearchExpanded
+                if (!isSearchExpanded && searchQuery.isNotEmpty()) {
+                  searchQuery = ""
+                  onSaveSearchQuery("")
+                }
+              },
+              modifier = Modifier
+                .size(48.dp)
+                .testTag("mushaf_toggle_search_button"),
             ) {
-              Text(
-                text = "المصحف الشريف",
-                style = MaterialTheme.typography.headlineMedium,
-                color = Color.White,
-                modifier = Modifier.weight(1f),
+              Icon(
+                imageVector = if (isSearchExpanded) Icons.Rounded.Close else Icons.Rounded.Search,
+                contentDescription = if (isSearchExpanded) "إغلاق البحث" else "بحث عن سورة",
+                tint = Color.White,
+                modifier = Modifier.size(24.dp),
               )
-              FilledTonalButton(
-                onClick = onOpenListenScreen,
-                shape = RoundedCornerShape(16.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+            }
+            Box {
+              IconButton(
+                onClick = { showOverflowMenu = true },
                 modifier = Modifier
-                  .heightIn(min = 48.dp)
-                  .testTag("mushaf_open_listen_button"),
+                  .size(48.dp)
+                  .testTag("mushaf_overflow_menu_button"),
               ) {
                 Icon(
-                  imageVector = Icons.Rounded.Headphones,
-                  contentDescription = null,
-                  modifier = Modifier.size(18.dp),
+                  imageVector = Icons.Rounded.MoreVert,
+                  contentDescription = "خيارات إضافية",
+                  tint = Color.White,
+                  modifier = Modifier.size(24.dp),
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                  text = "استماع",
-                  fontWeight = FontWeight.Bold,
-                  maxLines = 1,
+              }
+              DropdownMenu(
+                expanded = showOverflowMenu,
+                onDismissRequest = { showOverflowMenu = false },
+              ) {
+                DropdownMenuItem(
+                  text = { Text("تنزيل القرآن كاملاً") },
+                  leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                  onClick = {
+                    showOverflowMenu = false
+                    onStartFullQuranDownload()
+                  },
+                )
+                DropdownMenuItem(
+                  text = { Text("وضع عدم الاتصال") },
+                  leadingIcon = {
+                    Icon(
+                      imageVector = if (audioUiState.offlineModeEnabled) Icons.Rounded.Check else Icons.Rounded.CloudOff,
+                      contentDescription = null,
+                      modifier = Modifier.size(20.dp),
+                    )
+                  },
+                  onClick = {
+                    showOverflowMenu = false
+                    onToggleOfflineMode(!audioUiState.offlineModeEnabled)
+                  },
+                )
+                DropdownMenuItem(
+                  text = { Text("المحمّل فقط") },
+                  leadingIcon = {
+                    Icon(
+                      imageVector = if (downloadedOnlyFilter || revelationFilter == 3) Icons.Rounded.Check else Icons.Rounded.DownloadDone,
+                      contentDescription = null,
+                      modifier = Modifier.size(20.dp),
+                    )
+                  },
+                  onClick = {
+                    showOverflowMenu = false
+                    val next = !(downloadedOnlyFilter || revelationFilter == 3)
+                    downloadedOnlyFilter = next
+                    revelationFilter = if (next) 3 else 0
+                  },
+                )
+                HorizontalDivider()
+                DropdownMenuItem(
+                  text = {
+                    Text(
+                      if (downloadedAudios.isEmpty()) "إدارة التنزيلات"
+                      else "إدارة التنزيلات (${toArabicIndicDigits(downloadedAudios.size)})",
+                    )
+                  },
+                  leadingIcon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                  onClick = {
+                    showOverflowMenu = false
+                    selectedSubTab = 2
+                    onSaveSubTab(2)
+                  },
+                )
+                DropdownMenuItem(
+                  text = { Text("إدارة القرّاء") },
+                  leadingIcon = { Icon(Icons.Rounded.PersonSearch, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                  onClick = {
+                    showOverflowMenu = false
+                    onOpenRecitersScreen()
+                  },
+                )
+                DropdownMenuItem(
+                  text = { Text("اذهب إلى صفحة") },
+                  leadingIcon = { Icon(Icons.AutoMirrored.Rounded.MenuBook, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                  onClick = {
+                    showOverflowMenu = false
+                    showJumpPageDialog = true
+                  },
                 )
               }
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-              text = "قراءة وتفسير بدون إنترنت • اضغط مطولًا على أي آية للاستماع أو التكرار",
-              style = MaterialTheme.typography.bodySmall,
-              color = Color.White.copy(alpha = 0.88f),
-            )
           }
         }
       }
@@ -399,90 +520,189 @@ fun MushafScreen(
         }
       }
 
-      item(key = "mushaf_sub_tabs") {
-        Row(
-          modifier = Modifier
+      // Expandable compact search field (shown when search icon is tapped or query non-empty)
+      if (isSearchExpanded && selectedSubTab == 0) {
+        item(key = "mushaf_inline_search") {
+          OutlinedTextField(
+            value = searchQuery,
+            onValueChange = {
+              searchQuery = it
+              onSaveSearchQuery(it)
+            },
+            placeholder = { Text("ابحث عن اسم السورة أو رقمها...", fontSize = 14.sp) },
+            leadingIcon = {
+              Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(20.dp))
+            },
+            trailingIcon = {
+              if (searchQuery.isNotEmpty()) {
+                IconButton(
+                  onClick = {
+                    searchQuery = ""
+                    onSaveSearchQuery("")
+                  },
+                  modifier = Modifier.size(48.dp),
+                ) {
+                  Icon(Icons.Rounded.Close, contentDescription = "مسح البحث", modifier = Modifier.size(20.dp))
+                }
+              }
+            },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+              focusedContainerColor = MaterialTheme.colorScheme.surface,
+              unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+              focusedBorderColor = MaterialTheme.colorScheme.primary,
+              unfocusedBorderColor = LocalAzkarColors.current.cardBorder,
+            ),
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp)
+              .testTag("mushaf_search_input"),
+          )
+        }
+      }
+
+      // 2) Single horizontal quick actions row (~72dp height, items 64-72dp wide; spread evenly on wide screens)
+      item(key = "mushaf_quick_actions_row") {
+        val actions = listOf(
+          Triple("استماع", Icons.Rounded.Headphones, onOpenListenScreen),
+          Triple("ختمتي", Icons.Rounded.TrackChanges, onOpenKhatmah),
+          Triple("اذهب إلى", Icons.Rounded.MyLocation) { showGoToAyahDialog = true },
+          Triple(
+            "العلامات",
+            Icons.Rounded.Bookmark,
+          ) {
+            selectedSubTab = if (selectedSubTab == 1) 0 else 1
+            onSaveSubTab(selectedSubTab)
+          },
+          Triple("القارئ", Icons.Rounded.PersonSearch, onOpenRecitersScreen),
+        )
+        val extended = LocalAzkarColors.current
+        val primary = MaterialTheme.colorScheme.primary
+        val gold = extended.gold
+        val rowModifier = if (isWideScreen) {
+          Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 16.dp)
+        } else {
+          Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+        }
+        Row(
+          modifier = rowModifier,
+          horizontalArrangement = if (isWideScreen) Arrangement.SpaceEvenly else Arrangement.spacedBy(8.dp),
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          FilterChip(
-            selected = selectedSubTab == 0,
-            onClick = {
-              selectedSubTab = 0
-              onSaveSubTab(0)
-            },
-            label = {
-              Text(
-                text = if (surahs.isNotEmpty()) {
-                  "السور (${toArabicIndicDigits(surahs.size)})"
-                } else {
-                  "السور"
-                },
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-              )
-            },
-            colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-              selectedLabelColor = MaterialTheme.colorScheme.primary,
-            ),
-            modifier = Modifier
-              .weight(1f)
-              .heightIn(min = 48.dp)
-              .testTag("mushaf_tab_surahs"),
-          )
+          actions.forEachIndexed { idx, (label, icon, onClick) ->
+            val isHighlighted = (idx == 3 && selectedSubTab == 1)
+            val tint = when {
+              isHighlighted -> gold
+              idx == 0 -> primary
+              idx == 1 -> gold
+              else -> primary
+            }
+            val itemTag = when (idx) {
+              0 -> "mushaf_open_listen_button"
+              1 -> "mushaf_quick_khatmah"
+              2 -> "mushaf_go_to_ayah_button"
+              3 -> "mushaf_tab_bookmarks"
+              else -> "mushaf_quick_reciter"
+            }
+            Surface(
+              onClick = onClick,
+              shape = RoundedCornerShape(14.dp),
+              color = if (isHighlighted) extended.goldContainer else MaterialTheme.colorScheme.surface,
+              border = BorderStroke(
+                1.dp,
+                if (isHighlighted) gold.copy(alpha = 0.6f) else extended.cardBorder,
+              ),
+              modifier = Modifier
+                .widthIn(min = 64.dp, max = 80.dp)
+                .heightIn(min = 68.dp)
+                .testTag(itemTag),
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxSize()
+                  .padding(horizontal = 4.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+              ) {
+                Surface(
+                  shape = CircleShape,
+                  color = tint.copy(alpha = 0.14f),
+                  modifier = Modifier.size(34.dp),
+                ) {
+                  Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                      imageVector = icon,
+                      contentDescription = label,
+                      tint = tint,
+                      modifier = Modifier.size(20.dp),
+                    )
+                  }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                  text = label,
+                  style = MaterialTheme.typography.labelSmall,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Medium,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+          }
+        }
+      }
 
-          FilterChip(
-            selected = selectedSubTab == 1,
-            onClick = {
-              selectedSubTab = 1
-              onSaveSubTab(1)
-            },
-            label = {
-              Text(
-                text = if (bookmarks.isEmpty()) "العلامات"
-                else "العلامات (${toArabicIndicDigits(bookmarks.size)})",
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-              )
-            },
-            colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-              selectedLabelColor = MaterialTheme.colorScheme.primary,
-            ),
+      // Return pill when inside Bookmarks (1) or Downloads (2) sub-tabs
+      if (selectedSubTab != 0) {
+        item(key = "mushaf_subtab_header") {
+          Row(
             modifier = Modifier
-              .weight(1f)
-              .heightIn(min = 48.dp)
-              .testTag("mushaf_tab_bookmarks"),
-          )
-
-          FilterChip(
-            selected = selectedSubTab == 2,
-            onClick = {
-              selectedSubTab = 2
-              onSaveSubTab(2)
-            },
-            label = {
-              Text(
-                text = if (downloadedAudios.isEmpty()) "التنزيلات"
-                else "التنزيلات (${toArabicIndicDigits(downloadedAudios.size)})",
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-              )
-            },
-            colors = FilterChipDefaults.filterChipColors(
-              selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-              selectedLabelColor = MaterialTheme.colorScheme.primary,
-            ),
-            modifier = Modifier
-              .weight(1f)
-              .heightIn(min = 48.dp)
-              .testTag("mushaf_tab_downloads"),
-          )
+              .fillMaxWidth()
+              .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            FilterChip(
+              selected = false,
+              onClick = {
+                selectedSubTab = 0
+                onSaveSubTab(0)
+              },
+              label = { Text("السور (${toArabicIndicDigits(surahs.size)})", fontSize = 12.sp) },
+              modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("mushaf_tab_surahs"),
+            )
+            FilterChip(
+              selected = selectedSubTab == 1,
+              onClick = {
+                selectedSubTab = 1
+                onSaveSubTab(1)
+              },
+              label = { Text("العلامات (${toArabicIndicDigits(bookmarks.size)})", fontSize = 12.sp) },
+              modifier = Modifier.heightIn(min = 48.dp),
+            )
+            FilterChip(
+              selected = selectedSubTab == 2,
+              onClick = {
+                selectedSubTab = 2
+                onSaveSubTab(2)
+              },
+              label = { Text("التنزيلات (${toArabicIndicDigits(downloadedAudios.size)})", fontSize = 12.sp) },
+              modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("mushaf_tab_downloads"),
+            )
+          }
         }
       }
 
@@ -570,13 +790,14 @@ fun MushafScreen(
       }
 
       if (selectedSubTab == 0) {
+        // 3) Compact "متابعة القراءة" card (single row, <= 64dp height)
         if (readingPosition != null) {
           item(key = "mushaf_continue_reading") {
             Card(
               onClick = {
                 onOpenSurah(readingPosition.surahId, readingPosition.ayahId)
               },
-              shape = MaterialTheme.shapes.large,
+              shape = RoundedCornerShape(16.dp),
               colors = CardDefaults.cardColors(
                 containerColor = LocalAzkarColors.current.softPrimaryContainer,
               ),
@@ -587,181 +808,119 @@ fun MushafScreen(
               elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
               modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 54.dp)
                 .padding(horizontal = 16.dp)
                 .testTag("mushaf_continue_card"),
             ) {
               Row(
                 modifier = Modifier
                   .fillMaxWidth()
-                  .padding(horizontal = 16.dp, vertical = 14.dp),
+                  .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
               ) {
                 Surface(
                   shape = CircleShape,
                   color = MaterialTheme.colorScheme.primary,
-                  modifier = Modifier.size(42.dp),
+                  modifier = Modifier.size(34.dp),
                 ) {
                   Box(contentAlignment = Alignment.Center) {
                     Icon(
                       imageVector = Icons.Rounded.PlayArrow,
                       contentDescription = null,
                       tint = MaterialTheme.colorScheme.onPrimary,
+                      modifier = Modifier.size(18.dp),
                     )
                   }
                 }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(
-                    text = "متابعة القراءة",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                  )
-                  Spacer(modifier = Modifier.height(2.dp))
-                  val continuePageSuffix = if (readingPosition.pageNumber > 0) {
-                    " • صفحة ${toArabicIndicDigits(readingPosition.pageNumber)}"
-                  } else {
-                    ""
-                  }
-                  Text(
-                    text = "سورة ${readingPosition.surahNameAr} • الآية ${toArabicIndicDigits(readingPosition.ayahId)}$continuePageSuffix",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                  )
+                Spacer(modifier = Modifier.width(10.dp))
+                val continuePageSuffix = if (readingPosition.pageNumber > 0) {
+                  " • ص ${toArabicIndicDigits(readingPosition.pageNumber)}"
+                } else {
+                  ""
                 }
+                Text(
+                  text = "متابعة: سورة ${readingPosition.surahNameAr} • آية ${toArabicIndicDigits(readingPosition.ayahId)}$continuePageSuffix",
+                  style = MaterialTheme.typography.titleSmall,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
                 Icon(
                   imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                   contentDescription = "متابعة القراءة",
                   tint = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.size(20.dp),
                 )
               }
             }
           }
         }
 
-        item(key = "mushaf_search") {
-          Column(
+        // 4) Compact filter chips in a single horizontal scrollable row ("الكل / مكية / مدنية / المحمّل")
+        item(key = "mushaf_filter_chips") {
+          val chips = listOf(
+            0 to "الكل",
+            1 to "مكية",
+            2 to "مدنية",
+            3 to "المحمّل",
+          )
+          Row(
             modifier = Modifier
               .fillMaxWidth()
+              .horizontalScroll(rememberScrollState())
               .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            OutlinedTextField(
-              value = searchQuery,
-              onValueChange = {
-                searchQuery = it
-                onSaveSearchQuery(it)
-              },
-              placeholder = { Text("ابحث عن اسم السورة أو رقمها...") },
-              leadingIcon = {
-                Icon(Icons.Rounded.Search, contentDescription = null)
-              },
-              trailingIcon = {
-                if (searchQuery.isNotEmpty()) {
-                  IconButton(
-                    onClick = {
-                      searchQuery = ""
-                      onSaveSearchQuery("")
-                    },
-                    modifier = Modifier.size(48.dp),
-                  ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "مسح البحث")
-                  }
-                }
-              },
-              singleLine = true,
-              keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-              shape = RoundedCornerShape(16.dp),
-              colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = LocalAzkarColors.current.cardBorder,
-              ),
-              modifier = Modifier
-                .fillMaxWidth()
-                .testTag("mushaf_search_input"),
-            )
-
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              FilledTonalButton(
-                onClick = { showJumpPageDialog = true },
-                shape = RoundedCornerShape(16.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier
-                  .weight(1f)
-                  .height(48.dp)
-                  .testTag("mushaf_jump_page_button"),
-              ) {
-                Icon(
-                  imageVector = Icons.AutoMirrored.Rounded.MenuBook,
-                  contentDescription = null,
-                  modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                  text = "اذهب لصفحة",
-                  fontWeight = FontWeight.SemiBold,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-
-              FilledTonalButton(
-                onClick = { showGoToAyahDialog = true },
-                shape = RoundedCornerShape(16.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp),
-                modifier = Modifier
-                  .weight(1f)
-                  .height(48.dp)
-                  .testTag("mushaf_go_to_ayah_button"),
-              ) {
-                Icon(
-                  imageVector = Icons.Rounded.Search,
-                  contentDescription = null,
-                  modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                  text = "اذهب إلى آية",
-                  fontWeight = FontWeight.SemiBold,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
-
-            SharedSurahListControlsBar(
-              reciterName = audioUiState.selectedReciter()?.reciterName.orEmpty(),
-              downloadedCountForReciter = downloadedSurahIdsForReciter.size,
-              offlineModeEnabled = audioUiState.offlineModeEnabled,
-              downloadedOnlyFilter = downloadedOnlyFilter,
-              autoAdvanceEnabled = null,
-              showFullDownloadAction = true,
-              testTagPrefix = "mushaf",
-              onOpenReciters = onOpenRecitersScreen,
-              onToggleOfflineMode = onToggleOfflineMode,
-              onToggleDownloadedOnlyFilter = { downloadedOnlyFilter = it },
-              onStartFullQuranDownload = onStartFullQuranDownload,
-            )
-
-            if (downloadQueueState.status != com.example.model.FullDownloadStatus.IDLE) {
-              FullQuranDownloadCard(
-                reciterName = downloadQueueState.reciterName.ifBlank {
-                  audioUiState.selectedReciter()?.reciterName.orEmpty()
+            chips.forEach { (id, label) ->
+              val selected = revelationFilter == id
+              FilterChip(
+                selected = selected,
+                onClick = {
+                  revelationFilter = id
+                  downloadedOnlyFilter = (id == 3)
                 },
-                downloadedCountForReciter = downloadedSurahIdsForReciter.size,
-                queueState = downloadQueueState,
-                onStartClick = onStartFullQuranDownload,
-                onPauseClick = onPauseFullQuranDownload,
-                onResumeClick = onResumeFullQuranDownload,
-                onCancelClick = onCancelFullQuranDownload,
-                onRetryFailedClick = onRetryFailedFullQuranDownloads,
-                onDismissSummaryClick = onDismissFullQuranDownloadSummary,
+                label = {
+                  Text(
+                    text = if (id == 3 && downloadedSurahIdsForReciter.isNotEmpty()) {
+                      "$label (${toArabicIndicDigits(downloadedSurahIdsForReciter.size)})"
+                    } else {
+                      label
+                    },
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                  )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                  selectedLabelColor = MaterialTheme.colorScheme.primary,
+                ),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("mushaf_filter_$id"),
               )
             }
+          }
+        }
+
+        if (downloadQueueState.status != com.example.model.FullDownloadStatus.IDLE) {
+          item(key = "mushaf_full_download_card") {
+            FullQuranDownloadCard(
+              reciterName = downloadQueueState.reciterName.ifBlank {
+                audioUiState.selectedReciter()?.reciterName.orEmpty()
+              },
+              downloadedCountForReciter = downloadedSurahIdsForReciter.size,
+              queueState = downloadQueueState,
+              onStartClick = onStartFullQuranDownload,
+              onPauseClick = onPauseFullQuranDownload,
+              onResumeClick = onResumeFullQuranDownload,
+              onCancelClick = onCancelFullQuranDownload,
+              onRetryFailedClick = onRetryFailedFullQuranDownloads,
+              onDismissSummaryClick = onDismissFullQuranDownloadSummary,
+              modifier = Modifier.padding(horizontal = 16.dp),
+            )
           }
         }
 
@@ -804,6 +963,47 @@ fun MushafScreen(
                   style = MaterialTheme.typography.bodySmall,
                   color = LocalAzkarColors.current.mutedText,
                 )
+              }
+            }
+          }
+        } else if (isWideScreen) {
+          // 2-column grid on tablets/wide/landscape screens
+          items(
+            items = pairedSurahs,
+            key = { pair -> "surah_pair_${pair.first().id}" },
+          ) { pair ->
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              pair.forEach { surah ->
+                val progressKey = QuranAudioPlayerController.downloadProgressKey(currentReciterKey, surah.id)
+                val isDownloaded = surah.id in downloadedSurahIdsForReciter
+                val isCurrent = audioUiState.activeSurahId == surah.id
+                val dimmedForOffline = audioUiState.offlineModeEnabled && !isDownloaded
+                SharedSurahRowCard(
+                  surah = surah,
+                  mode = SurahRowMode.READ,
+                  isCurrentPlaying = isCurrent && audioUiState.isPlaying,
+                  isCurrentActive = isCurrent,
+                  isDownloaded = isDownloaded,
+                  downloadProgress = downloadProgressMap[progressKey],
+                  dimmedForOffline = false,
+                  onRowClick = { onOpenSurahFromList(surah.id) },
+                  onPlayClick = {
+                    if (dimmedForOffline) onTapOfflineNotDownloaded()
+                    else onPlaySurahAudio(surah.id, surah.nameAr)
+                  },
+                  onDownloadClick = { onDownloadSingleSurah(surah.id, surah.nameAr) },
+                  onCancelDownloadClick = { onCancelSingleSurah(currentReciterKey, surah.id) },
+                  onDeleteDownloadedClick = { pendingDeleteSurah = surah.id to surah.nameAr },
+                  modifier = Modifier.weight(1f),
+                )
+              }
+              if (pair.size == 1) {
+                Spacer(modifier = Modifier.weight(1f))
               }
             }
           }

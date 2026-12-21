@@ -2,11 +2,18 @@ package com.example.ui.screens
 
 import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,6 +50,7 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -77,12 +85,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.layout.onSizeChanged
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -122,6 +136,7 @@ import com.example.model.SurahSummary
 import com.example.model.TafsirSources
 import com.example.model.toArabicIndicDigits
 import com.example.audio.QuranAudioLogic
+import com.example.ui.util.AyahScrollCentering
 import com.example.ui.components.ArabesqueHeaderBackground
 import com.example.ui.components.AyahActionsBottomSheet
 import com.example.ui.components.AyahRangeRepeatBottomSheet
@@ -234,6 +249,26 @@ fun SurahReaderScreen(
   @Suppress("DEPRECATION")
   val clipboardManager = LocalClipboardManager.current
   val listState = rememberLazyListState()
+  val coroutineScope = rememberCoroutineScope()
+  val density = LocalDensity.current
+  val chunkCardTopPaddingPx = remember(density) { with(density) { 14.dp.roundToPx() } }
+  val chunkAyahBounds = remember(surahContent?.summary?.id) {
+    mutableStateMapOf<Int, Pair<Float, Float>>()
+  }
+  val chunkHeaderHeightPx = remember(surahContent?.summary?.id) {
+    mutableStateMapOf<Int, Int>()
+  }
+  var autoFollowState by remember(surahContent?.summary?.id) {
+    mutableStateOf(AyahScrollCentering.AutoFollowState())
+  }
+
+  LaunchedEffect(listState) {
+    listState.interactionSource.interactions.collect { interaction ->
+      if (interaction is DragInteraction.Start) {
+        autoFollowState = autoFollowState.onManualScrollStarted()
+      }
+    }
+  }
 
   val totalVerses = surahContent?.verses?.size ?: 0
   var loadedVerseCount by remember(surahContent?.summary?.id) {
@@ -333,6 +368,77 @@ fun SurahReaderScreen(
     )
   }
 
+  suspend fun centerAyahInReader(targetAyah: Int, animate: Boolean) {
+    val content = surahContent ?: return
+    val chunkIndex = pageChunks.indexOfFirst { chunk -> chunk.verses.any { it.id == targetAyah } }
+    if (chunkIndex < 0) return
+    val headerItemCount = 1 + if (content.basmalahText != null) 1 else 0
+    val itemIndex = chunkIndex + headerItemCount
+    val viewportHeight = listState.layoutInfo.viewportSize.height
+    if (viewportHeight <= 0) {
+      listState.scrollToItem(itemIndex, 0)
+      return
+    }
+
+    val alreadyVisible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == itemIndex }
+    val knownBounds = chunkAyahBounds[targetAyah]
+    if (alreadyVisible == null && knownBounds != null) {
+      val headerPx = (chunkHeaderHeightPx[chunkIndex] ?: 0) + chunkCardTopPaddingPx
+      val offset = AyahScrollCentering.computeParagraphAyahScrollOffset(
+        viewportHeightPx = viewportHeight,
+        chunkHeaderOffsetPx = headerPx,
+        ayahTopPx = knownBounds.first,
+        ayahBottomPx = knownBounds.second,
+      )
+      listState.scrollToItem(itemIndex, offset)
+      return
+    }
+
+    if (alreadyVisible == null) {
+      listState.scrollToItem(itemIndex, 0)
+      withFrameNanos {}
+    }
+
+    var attempts = 0
+    while (chunkAyahBounds[targetAyah] == null && attempts < 2) {
+      withFrameNanos {}
+      attempts++
+    }
+
+    val visibleInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == itemIndex }
+    val bounds = chunkAyahBounds[targetAyah]
+    val headerPx = (chunkHeaderHeightPx[chunkIndex] ?: 0) + chunkCardTopPaddingPx
+    if (visibleInfo != null && bounds != null) {
+      val targetTopInViewport = visibleInfo.offset + headerPx + bounds.first
+      val targetBottomInViewport = visibleInfo.offset + headerPx + bounds.second
+      val delta = AyahScrollCentering.computeCenterDeltaPx(
+        viewportHeightPx = viewportHeight,
+        targetTopInViewportPx = targetTopInViewport,
+        targetBottomInViewportPx = targetBottomInViewport,
+      )
+      if (abs(delta) > 4f) {
+        if (animate) {
+          listState.animateScrollBy(
+            value = delta,
+            animationSpec = tween(durationMillis = AyahScrollCentering.SMOOTH_SCROLL_DURATION_MS),
+          )
+        } else {
+          listState.scrollBy(delta)
+        }
+      }
+    } else if (visibleInfo != null) {
+      val offset = AyahScrollCentering.computeStandaloneItemScrollOffset(
+        viewportHeightPx = viewportHeight,
+        itemHeightPx = visibleInfo.size,
+      )
+      if (animate) {
+        listState.animateScrollToItem(itemIndex, offset)
+      } else {
+        listState.scrollToItem(itemIndex, offset)
+      }
+    }
+  }
+
   // Scroll to top when opening a new Surah without a specific target Ayah
   LaunchedEffect(surahContent?.summary?.id) {
     if (surahContent != null && pendingScrollToAyahId == null) {
@@ -340,14 +446,15 @@ fun SurahReaderScreen(
     }
   }
 
-  // Scroll to bookmarked/resumed ayah once loaded
+  // Scroll to bookmarked/resumed ayah once loaded (vertically centered in viewport)
   LaunchedEffect(surahContent?.summary?.id, pendingScrollToAyahId, pageChunks.size) {
     val targetAyah = pendingScrollToAyahId ?: return@LaunchedEffect
-    if (surahContent == null || pageChunks.isEmpty()) return@LaunchedEffect
+    val content = surahContent ?: return@LaunchedEffect
+    if (pageChunks.isEmpty()) return@LaunchedEffect
     val chunkIndex = pageChunks.indexOfFirst { chunk -> chunk.verses.any { it.id == targetAyah } }
     if (chunkIndex >= 0) {
-      val headerItemCount = 1 + if (surahContent.basmalahText != null) 1 else 0
-      listState.scrollToItem(chunkIndex + headerItemCount)
+      autoFollowState = autoFollowState.onExplicitPlayAyah(content.summary.id, targetAyah)
+      centerAyahInReader(targetAyah = targetAyah, animate = false)
       val targetPage = pageChunks[chunkIndex].page
       if (targetPage > 0) currentVisiblePage = targetPage
       onClearPendingScroll()
@@ -377,16 +484,31 @@ fun SurahReaderScreen(
     }
   }
 
-  LaunchedEffect(activeMemorizedAyahId, totalVerses, pageChunks.size) {
+  val loadingAyahIdForSurah = remember(
+    audioUiState.loadingSurahId,
+    audioUiState.loadingAyahId,
+    surahContent?.summary?.id,
+  ) {
+    val activeSurah = surahContent?.summary?.id
+    if (activeSurah != null && audioUiState.loadingSurahId == activeSurah) {
+      audioUiState.loadingAyahId
+    } else {
+      null
+    }
+  }
+
+  LaunchedEffect(activeMemorizedAyahId, totalVerses, pageChunks.size, autoFollowState.isEnabled) {
     val memAyah = activeMemorizedAyahId ?: return@LaunchedEffect
-    if (surahContent == null) return@LaunchedEffect
+    val content = surahContent ?: return@LaunchedEffect
+    if (!autoFollowState.shouldCenterOnAyahChange(content.summary.id, memAyah)) return@LaunchedEffect
     if (memAyah > loadedVerseCount && totalVerses > 0) {
       loadedVerseCount = (memAyah + VERSES_PER_CHUNK).coerceAtMost(totalVerses)
+      return@LaunchedEffect
     }
     val chunkIndex = pageChunks.indexOfFirst { chunk -> chunk.verses.any { it.id == memAyah } }
     if (chunkIndex >= 0) {
-      val headerItemCount = 1 + if (surahContent.basmalahText != null) 1 else 0
-      listState.animateScrollToItem(chunkIndex + headerItemCount)
+      autoFollowState = autoFollowState.markCentered(content.summary.id, memAyah)
+      centerAyahInReader(targetAyah = memAyah, animate = true)
     }
   }
 
@@ -569,127 +691,186 @@ fun SurahReaderScreen(
             CircularProgressIndicator()
           }
         } else if (surahContent != null) {
-          LazyColumn(
-            state = listState,
+          Box(
             modifier = Modifier
               .fillMaxWidth()
               .weight(1f),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            item(key = "surah_info_header") {
-              SurahInfoHeaderCard(summary = surahContent.summary)
-            }
+            LazyColumn(
+              state = listState,
+              modifier = Modifier.fillMaxSize(),
+              contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              item(key = "surah_info_header") {
+                SurahInfoHeaderCard(summary = surahContent.summary)
+              }
 
-            val basmalah = surahContent.basmalahText
-            if (basmalah != null) {
-              item(key = "basmalah_header") {
-                Card(
-                  shape = MaterialTheme.shapes.large,
-                  colors = CardDefaults.cardColors(
-                    containerColor = LocalAzkarColors.current.softPrimaryContainer,
-                  ),
-                  border = BorderStroke(
-                    1.dp,
-                    LocalAzkarColors.current.gold.copy(alpha = 0.35f),
-                  ),
-                  elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 4.dp),
-                ) {
-                  Text(
-                    text = basmalah,
-                    fontFamily = AmiriQuranFontFamily,
-                    fontSize = (settings.dhikrFontSizeSp + 2f).coerceIn(22f, 44f).sp,
-                    lineHeight = ((settings.dhikrFontSizeSp + 2f) * 1.9f).sp,
-                    color = LocalAzkarColors.current.gold,
-                    textAlign = TextAlign.Center,
+              val basmalah = surahContent.basmalahText
+              if (basmalah != null) {
+                item(key = "basmalah_header") {
+                  Card(
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(
+                      containerColor = LocalAzkarColors.current.softPrimaryContainer,
+                    ),
+                    border = BorderStroke(
+                      1.dp,
+                      LocalAzkarColors.current.gold.copy(alpha = 0.35f),
+                    ),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                     modifier = Modifier
                       .fillMaxWidth()
-                      .padding(horizontal = 16.dp, vertical = 14.dp)
-                      .testTag("surah_basmalah_text"),
+                      .padding(bottom = 4.dp),
+                  ) {
+                    Text(
+                      text = basmalah,
+                      fontFamily = AmiriQuranFontFamily,
+                      fontSize = (settings.dhikrFontSizeSp + 2f).coerceIn(22f, 44f).sp,
+                      lineHeight = ((settings.dhikrFontSizeSp + 2f) * 1.9f).sp,
+                      color = LocalAzkarColors.current.gold,
+                      textAlign = TextAlign.Center,
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .testTag("surah_basmalah_text"),
+                    )
+                  }
+                }
+              }
+
+              itemsIndexed(
+                items = pageChunks,
+                key = { idx, chunk ->
+                  "chunk_${surahContent.summary.id}_p${chunk.page}_${chunk.verses.firstOrNull()?.id ?: idx}"
+                },
+              ) { chunkIdx, chunk ->
+                Column(modifier = Modifier.fillMaxWidth()) {
+                  if (chunk.isPageStart) {
+                    Row(
+                      modifier = Modifier
+                        .fillMaxWidth()
+                        .onSizeChanged { chunkHeaderHeightPx[chunkIdx] = it.height }
+                        .padding(top = 6.dp, bottom = 6.dp),
+                      verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                      HorizontalDivider(
+                        modifier = Modifier.weight(1f),
+                        color = LocalAzkarColors.current.cardBorder,
+                      )
+                      Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = LocalAzkarColors.current.goldContainer,
+                        border = BorderStroke(
+                          1.dp,
+                          LocalAzkarColors.current.gold.copy(alpha = 0.4f),
+                        ),
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                      ) {
+                        Text(
+                          text = "صفحة ${toArabicIndicDigits(chunk.page)}",
+                          style = MaterialTheme.typography.labelMedium,
+                          color = LocalAzkarColors.current.gold,
+                          fontWeight = FontWeight.SemiBold,
+                          modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                            .testTag("mushaf_page_marker_${chunk.page}"),
+                        )
+                      }
+                      HorizontalDivider(
+                        modifier = Modifier.weight(1f),
+                        color = LocalAzkarColors.current.cardBorder,
+                      )
+                    }
+                  }
+                  QuranChunkParagraph(
+                    verses = chunk.verses,
+                    selectedAyahId = selectedAyahId,
+                    memorizedAyahId = activeMemorizedAyahId,
+                    loadingAyahId = loadingAyahIdForSurah,
+                    bookmarkedAyahIds = bookmarkedAyahIds,
+                    fontSizeSp = settings.dhikrFontSizeSp,
+                    onTapAyah = onSelectAyah,
+                    onLongPressAyah = { ayahId ->
+                      onAyahLongPressHaptic()
+                      longPressedAyahId = ayahId
+                    },
+                    onAyahBoundsChanged = { reported ->
+                      reported.forEach { (ayahId, bounds) ->
+                        chunkAyahBounds[ayahId] = bounds
+                      }
+                    },
                   )
                 }
               }
-            }
 
-            itemsIndexed(
-              items = pageChunks,
-              key = { idx, chunk ->
-                "chunk_${surahContent.summary.id}_p${chunk.page}_${chunk.verses.firstOrNull()?.id ?: idx}"
-              },
-            ) { _, chunk ->
-              Column(modifier = Modifier.fillMaxWidth()) {
-                if (chunk.isPageStart) {
-                  Row(
+              if (loadedVerseCount < totalVerses) {
+                item(key = "loading_more_verses") {
+                  Box(
                     modifier = Modifier
                       .fillMaxWidth()
-                      .padding(top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                      .padding(vertical = 16.dp),
+                    contentAlignment = Alignment.Center,
                   ) {
-                    HorizontalDivider(
-                      modifier = Modifier.weight(1f),
-                      color = LocalAzkarColors.current.cardBorder,
-                    )
-                    Surface(
-                      shape = RoundedCornerShape(12.dp),
-                      color = LocalAzkarColors.current.goldContainer,
-                      border = BorderStroke(
-                        1.dp,
-                        LocalAzkarColors.current.gold.copy(alpha = 0.4f),
-                      ),
-                      modifier = Modifier.padding(horizontal = 10.dp),
+                    OutlinedButton(
+                      onClick = {
+                        loadedVerseCount = (loadedVerseCount + PROGRESSIVE_BATCH_SIZE).coerceAtMost(totalVerses)
+                      },
+                      modifier = Modifier.height(48.dp),
                     ) {
                       Text(
-                        text = "صفحة ${toArabicIndicDigits(chunk.page)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = LocalAzkarColors.current.gold,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                          .padding(horizontal = 10.dp, vertical = 3.dp)
-                          .testTag("mushaf_page_marker_${chunk.page}"),
+                        "تحميل المزيد (${toArabicIndicDigits(loadedVerseCount)} من ${toArabicIndicDigits(totalVerses)})",
                       )
                     }
-                    HorizontalDivider(
-                      modifier = Modifier.weight(1f),
-                      color = LocalAzkarColors.current.cardBorder,
-                    )
                   }
                 }
-                QuranChunkParagraph(
-                  verses = chunk.verses,
-                  selectedAyahId = selectedAyahId,
-                  memorizedAyahId = activeMemorizedAyahId,
-                  bookmarkedAyahIds = bookmarkedAyahIds,
-                  fontSizeSp = settings.dhikrFontSizeSp,
-                  onTapAyah = onSelectAyah,
-                  onLongPressAyah = { ayahId ->
-                    onAyahLongPressHaptic()
-                    longPressedAyahId = ayahId
-                  },
-                )
               }
             }
 
-            if (loadedVerseCount < totalVerses) {
-              item(key = "loading_more_verses") {
-                Box(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 16.dp),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  OutlinedButton(
-                    onClick = {
-                      loadedVerseCount = (loadedVerseCount + PROGRESSIVE_BATCH_SIZE).coerceAtMost(totalVerses)
-                    },
-                    modifier = Modifier.height(48.dp),
-                  ) {
-                    Text(
-                      "تحميل المزيد (${toArabicIndicDigits(loadedVerseCount)} من ${toArabicIndicDigits(totalVerses)})",
-                    )
+            androidx.compose.animation.AnimatedVisibility(
+              visible = !autoFollowState.isEnabled && activeMemorizedAyahId != null,
+              enter = fadeIn(tween(180)),
+              exit = fadeOut(tween(180)),
+              modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 14.dp),
+            ) {
+              Surface(
+                onClick = {
+                  val target = activeMemorizedAyahId ?: return@Surface
+                  autoFollowState = autoFollowState.onResumeClicked()
+                  coroutineScope.launch {
+                    if (target > loadedVerseCount && totalVerses > 0) {
+                      loadedVerseCount = (target + VERSES_PER_CHUNK).coerceAtMost(totalVerses)
+                      withFrameNanos {}
+                    }
+                    centerAyahInReader(targetAyah = target, animate = true)
                   }
+                },
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                shadowElevation = 4.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("reader_return_to_active_ayah_button"),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.CenterFocusStrong,
+                    contentDescription = "العودة إلى الآية الحالية",
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Text(
+                    text = "العودة إلى الآية الحالية",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                  )
                 }
               }
             }
@@ -785,6 +966,7 @@ fun SurahReaderScreen(
                 )
               ) {
                 is QuranAudioLogic.ReaderPlayAction.PlayFromAyah -> {
+                  autoFollowState = AyahScrollCentering.AutoFollowState(isEnabled = true)
                   onPlayFromAyah(currentSurahId, currentSurahName, action.ayahId, null, false, 1)
                 }
                 else -> onPlayOrToggleNormalSurah(currentSurahId, currentSurahName)
@@ -853,6 +1035,7 @@ fun SurahReaderScreen(
               )
             ) {
               is QuranAudioLogic.ReaderPlayAction.PlayFromAyah -> {
+                autoFollowState = AyahScrollCentering.AutoFollowState(isEnabled = true)
                 onPlayFromAyah(currentSurahId, currentSurahName, action.ayahId, null, false, 1)
               }
               else -> onPlayOrToggleNormalSurah(currentSurahId, currentSurahName)
@@ -918,10 +1101,12 @@ fun SurahReaderScreen(
           onDismiss = { longPressedAyahId = null },
           onPlayFromHere = {
             longPressedAyahId = null
+            autoFollowState = AyahScrollCentering.AutoFollowState(isEnabled = true)
             onPlayFromAyah(lpSurahId, lpSurahName, longPressedVerse.id, null, false, 1)
           },
           onPlayThisAyahOnly = {
             longPressedAyahId = null
+            autoFollowState = AyahScrollCentering.AutoFollowState(isEnabled = true)
             onPlayFromAyah(lpSurahId, lpSurahName, longPressedVerse.id, longPressedVerse.id, true, 1)
           },
           onOpenRangeRepeat = {
@@ -961,6 +1146,7 @@ fun SurahReaderScreen(
           initialStartAyah = rrStart,
           onDismiss = { rangeRepeatInitialAyahId = null },
           onStartRangeRepeat = { startAyah, endAyah, repeatCount ->
+            autoFollowState = AyahScrollCentering.AutoFollowState(isEnabled = true)
             onPlayFromAyah(rrSurahId, rrSurahName, startAyah, endAyah, false, repeatCount)
           },
         )
@@ -1851,10 +2037,12 @@ private fun QuranChunkParagraph(
   verses: List<QuranVerse>,
   selectedAyahId: Int?,
   memorizedAyahId: Int?,
+  loadingAyahId: Int? = null,
   bookmarkedAyahIds: Set<Int>,
   fontSizeSp: Float,
   onTapAyah: (Int) -> Unit,
   onLongPressAyah: (Int) -> Unit = {},
+  onAyahBoundsChanged: (Map<Int, Pair<Float, Float>>) -> Unit = {},
 ) {
   val primary = MaterialTheme.colorScheme.primary
   val gold = LocalAzkarColors.current.gold
@@ -1894,12 +2082,13 @@ private fun QuranChunkParagraph(
     }
   }
 
-  val inlineContent = remember(verses, selectedAyahId, memorizedAyahId, fontSizeSp, primary, gold) {
+  val inlineContent = remember(verses, selectedAyahId, memorizedAyahId, loadingAyahId, fontSizeSp, primary, gold) {
     val badgeSizeSp = (fontSizeSp * 1.18f).coerceIn(22f, 44f)
     verses.associate { verse ->
       val isSelected = verse.id == selectedAyahId
       val isMemorizedActive = verse.id == memorizedAyahId
-      val ringColor = if (isSelected) primary else gold
+      val isLoadingThisAyah = verse.id == loadingAyahId
+      val ringColor = if (isSelected || isLoadingThisAyah) primary else gold
       val labelScale = when {
         verse.id >= 100 -> 0.42f
         verse.id >= 10 -> 0.48f
@@ -1937,16 +2126,27 @@ private fun QuranChunkParagraph(
               style = innerStroke,
             )
           }
-          Text(
-            text = toArabicIndicDigits(verse.id),
-            fontFamily = CairoFontFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = numberTextSize,
-            lineHeight = numberTextSize,
-            color = ringColor,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-          )
+          if (isLoadingThisAyah) {
+            CircularProgressIndicator(
+              color = primary,
+              strokeWidth = 2.dp,
+              modifier = Modifier
+                .fillMaxSize()
+                .padding(2.dp)
+                .testTag("ayah_loading_spinner_${verse.id}"),
+            )
+          } else {
+            Text(
+              text = toArabicIndicDigits(verse.id),
+              fontFamily = CairoFontFamily,
+              fontWeight = FontWeight.Bold,
+              fontSize = numberTextSize,
+              lineHeight = numberTextSize,
+              color = ringColor,
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+            )
+          }
         }
       }
     }
@@ -1970,7 +2170,25 @@ private fun QuranChunkParagraph(
         lineHeight = (fontSizeSp * 2.15f).sp,
         textAlign = TextAlign.Start,
       ),
-      onTextLayout = { layoutResult = it },
+      onTextLayout = { result ->
+        layoutResult = result
+        if (annotated.isNotEmpty() && verses.isNotEmpty()) {
+          val maxIdx = (annotated.length - 1).coerceAtLeast(0)
+          val annotationsByAyah = annotated
+            .getStringAnnotations(tag = AYAH_TAG, start = 0, end = annotated.length)
+            .associateBy { it.item }
+          val bounds = HashMap<Int, Pair<Float, Float>>(verses.size)
+          for (verse in verses) {
+            val range = annotationsByAyah[verse.id.toString()] ?: continue
+            val startIdx = range.start.coerceIn(0, maxIdx)
+            val endIdx = (range.end - 1).coerceIn(startIdx, maxIdx)
+            val startLine = result.getLineForOffset(startIdx)
+            val endLine = result.getLineForOffset(endIdx)
+            bounds[verse.id] = result.getLineTop(startLine) to result.getLineBottom(endLine)
+          }
+          onAyahBoundsChanged(bounds)
+        }
+      },
       modifier = Modifier
         .fillMaxWidth()
         .padding(horizontal = 16.dp, vertical = 14.dp)

@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -41,10 +44,12 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
@@ -84,8 +89,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.ui.draw.alpha
 import com.example.audio.QuranAudioPlayerController
 import com.example.audio.QuranDownloadLogic
@@ -159,6 +162,12 @@ fun QuranListenScreen(
   onDeleteSingleSurah: (reciterKey: String, surahId: Int) -> Unit = { _, _ -> },
   onOpenAmbientMode: () -> Unit = {},
   onOpenRecitersScreen: () -> Unit = {},
+  onSetQueueMode: (com.example.audio.QuranQueueMode) -> Unit = {},
+  onReshuffleQueue: () -> Unit = {},
+  onMoveCustomQueueItem: (fromIndex: Int, toIndex: Int) -> Unit = { _, _ -> },
+  onToggleCustomSurahExcluded: (surahId: Int) -> Unit = {},
+  onResetCustomQueueToMushaf: () -> Unit = {},
+  onReverseCustomQueueOrder: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var searchQuery by rememberSaveable { mutableStateOf(initialSearchQuery) }
@@ -166,7 +175,23 @@ fun QuranListenScreen(
   var showReciterPicker by rememberSaveable { mutableStateOf(false) }
   var showSleepTimerSheet by rememberSaveable { mutableStateOf(false) }
   var showSpeedRow by rememberSaveable { mutableStateOf(false) }
+  var showQueueEditor by rememberSaveable { mutableStateOf(false) }
   var pendingDeleteSurah by remember { mutableStateOf<Pair<Int, String>?>(null) }
+
+  if (showQueueEditor) {
+    QuranQueueEditorScreen(
+      surahs = surahs,
+      customOrder = audioState.queueCustomOrder,
+      excludedSurahs = audioState.queueExcludedSurahs,
+      onMoveItem = onMoveCustomQueueItem,
+      onToggleExcluded = onToggleCustomSurahExcluded,
+      onResetToMushaf = onResetCustomQueueToMushaf,
+      onReverseOrder = onReverseCustomQueueOrder,
+      onBack = { showQueueEditor = false },
+      modifier = modifier,
+    )
+    return
+  }
 
   val listState = rememberLazyListState(
     initialFirstVisibleItemIndex = initialScroll.firstVisibleItemIndex,
@@ -174,7 +199,7 @@ fun QuranListenScreen(
   )
 
   BackHandler(
-    enabled = !showReciterPicker && !showSleepTimerSheet,
+    enabled = !showReciterPicker && !showSleepTimerSheet && !showQueueEditor,
     onBack = onBack,
   )
 
@@ -264,17 +289,17 @@ fun QuranListenScreen(
           Box(
             modifier = Modifier
               .fillMaxWidth()
-              .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)),
+              .clip(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)),
           ) {
             ArabesqueHeaderBackground(modifier = Modifier.matchParentSize())
             Column(
               modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                  top = statusBarTop + 12.dp,
-                  bottom = 18.dp,
-                  start = 12.dp,
-                  end = 16.dp,
+                  top = statusBarTop + 6.dp,
+                  bottom = 10.dp,
+                  start = 8.dp,
+                  end = 12.dp,
                 ),
             ) {
               Row(
@@ -291,21 +316,24 @@ fun QuranListenScreen(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "رجوع",
                     tint = Color.White,
+                    modifier = Modifier.size(22.dp),
                   )
                 }
                 Spacer(modifier = Modifier.width(4.dp))
                 Column(modifier = Modifier.weight(1f)) {
                   Text(
                     text = "استماع للقرآن",
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                   )
                   val reciterName = audioState.selectedReciter()?.reciterName
                     ?: if (audioState.isCatalogLoading) "جاري تحميل القراء..." else "اختر القارئ"
                   Text(
                     text = reciterName,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.88f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -321,6 +349,7 @@ fun QuranListenScreen(
                     imageVector = Icons.Rounded.PersonSearch,
                     contentDescription = "القرّاء وتغيير القارئ",
                     tint = Color.White,
+                    modifier = Modifier.size(22.dp),
                   )
                 }
               }
@@ -345,6 +374,79 @@ fun QuranListenScreen(
             onToggleAutoAdvance = onToggleAutoAdvance,
             modifier = Modifier.padding(horizontal = 16.dp),
           )
+        }
+
+        // Queue mode selector bar (Mushaf / Shuffle / Custom) + contextual action pill
+        item(key = "listen_queue_mode_bar") {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState())
+              .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            com.example.audio.QuranQueueMode.entries.forEach { mode ->
+              val selected = audioState.queueMode == mode
+              FilterChip(
+                selected = selected,
+                onClick = { onSetQueueMode(mode) },
+                label = {
+                  Text(
+                    text = mode.labelAr,
+                    maxLines = 1,
+                    fontSize = 12.sp,
+                  )
+                },
+                leadingIcon = if (mode == com.example.audio.QuranQueueMode.SHUFFLE) {
+                  {
+                    Icon(
+                      imageVector = Icons.Rounded.Shuffle,
+                      contentDescription = null,
+                      modifier = Modifier.size(16.dp),
+                    )
+                  }
+                } else {
+                  null
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                  selectedContainerColor = primary.copy(alpha = 0.16f),
+                  selectedLabelColor = primary,
+                  selectedLeadingIconColor = primary,
+                ),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("listen_queue_mode_${mode.id}"),
+              )
+            }
+            if (audioState.queueMode == com.example.audio.QuranQueueMode.SHUFFLE) {
+              OutlinedButton(
+                onClick = onReshuffleQueue,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("listen_reshuffle_button"),
+              ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("إعادة الترتيب", fontSize = 12.sp, maxLines = 1)
+              }
+            } else if (audioState.queueMode == com.example.audio.QuranQueueMode.CUSTOM) {
+              OutlinedButton(
+                onClick = { showQueueEditor = true },
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("listen_edit_custom_queue_button"),
+              ) {
+                Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("تعديل الترتيب", fontSize = 12.sp, maxLines = 1)
+              }
+            }
+          }
         }
 
         // Show full download progress card only when an active/paused/completed/failed download exists
@@ -607,6 +709,16 @@ fun QuranListenScreen(
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
+            if (audioState.nextSurahNameAr.isNotBlank()) {
+              Text(
+                text = "التالي: سورة ${audioState.nextSurahNameAr}",
+                style = MaterialTheme.typography.labelSmall,
+                color = gold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("listen_next_surah_preview"),
+              )
+            }
           }
 
           // Sleep timer button

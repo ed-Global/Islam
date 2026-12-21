@@ -1340,6 +1340,19 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun cycleAudioRepeatMode() = audioController.cycleRepeatMode()
 
+  fun setAudioQueueMode(mode: com.example.audio.QuranQueueMode) = audioController.setQueueMode(mode)
+
+  fun reshuffleAudioQueue() = audioController.reshuffleQueue()
+
+  fun moveCustomQueueItem(fromIndex: Int, toIndex: Int) =
+    audioController.moveCustomQueueItem(fromIndex, toIndex)
+
+  fun toggleCustomSurahExcluded(surahId: Int) = audioController.toggleCustomSurahExcluded(surahId)
+
+  fun resetCustomQueueToMushaf() = audioController.resetCustomQueueToMushaf()
+
+  fun reverseCustomQueueOrder() = audioController.reverseCustomQueueOrder()
+
   fun retryLastAudioPlayback() = audioController.retryLastPlayback()
 
   fun startSleepTimerMinutes(minutes: Int) = audioController.startSleepTimerMinutes(minutes)

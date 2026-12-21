@@ -345,6 +345,17 @@ data class AudioPlayerUiState(
   // v2.13.0: exact-sync status (null = available or idle; non-null = show exact message)
   val syncUnavailableReason: String? = null,
   val isPerAyahLocalPlayback: Boolean = false,
+  // v2.14.0 (Phase 2): tracks the ayah currently preparing/seeking during cold-start play-from-ayah
+  val loadingSurahId: Int? = null,
+  val loadingAyahId: Int? = null,
+  // v2.14.0 (Phase 3): listening queue state (Mushaf / Shuffle / Custom)
+  val queueMode: com.example.audio.QuranQueueMode = com.example.audio.QuranQueueMode.MUSHAF_ORDER,
+  val queueActiveOrder: List<Int> = emptyList(),
+  val queueCustomOrder: List<Int> = emptyList(),
+  val queueExcludedSurahs: Set<Int> = emptySet(),
+  val queueCurrentIndex: Int = 0,
+  val nextSurahId: Int? = null,
+  val nextSurahNameAr: String = "",
 ) {
   fun selectedReciter(): QuranReciterMoshaf? =
     reciters.firstOrNull { it.key == selectedReciterKey } ?: reciters.firstOrNull()

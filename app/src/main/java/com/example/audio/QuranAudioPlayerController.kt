@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -204,10 +205,14 @@ class QuranAudioPlayerController(
   private var preloadedNextSource: String? = null
   private var isPreloadedNextReady = false
   private var isPlayerPrepared = false
+  private val playbackGenerationGate = ColdStartPlayFromAyahSequencer.GenerationGate()
   private var playbackJob: Job? = null
   private var timingsFetchJob: Job? = null
+  private var seekTimeoutJob: Job? = null
   private var tickerJob: Job? = null
   private var sleepTimerJob: Job? = null
+  private var queueState = QuranQueueState()
+  @Volatile private var queueInitializedFromPrefs = false
   private var readSkipSignal: CompletableDeferred<Unit>? = null
   private var lastRetryRequest: RetryablePlayRequest? = null
   private var lastPositionSavedAtMs: Long = 0L
@@ -333,6 +338,34 @@ class QuranAudioPlayerController(
           current.selectedReciterKey.isNotBlank() -> current.selectedReciterKey
           else -> pickDefaultReciterKey(current.reciters)
         }
+        if (!queueInitializedFromPrefs) {
+          queueInitializedFromPrefs = true
+          val restoredMode = QuranQueueMode.fromId(prefs.queueModeId)
+          val restoredCustom = QuranQueueManager.decodeOrderCsv(prefs.queueCustomOrderCsv)
+          val restoredExcluded = QuranQueueManager.decodeIntSetCsv(prefs.queueCustomExcludedCsv)
+          val restoredShuffle = if (prefs.queueShuffleOrderCsv.isNotBlank()) {
+            QuranQueueManager.decodeOrderCsv(prefs.queueShuffleOrderCsv)
+          } else {
+            QuranQueueManager.DEFAULT_MUSHAF_ORDER
+          }
+          queueState = QuranQueueState(
+            mode = restoredMode,
+            activeOrder = when (restoredMode) {
+              QuranQueueMode.MUSHAF_ORDER -> QuranQueueManager.DEFAULT_MUSHAF_ORDER
+              QuranQueueMode.SHUFFLE -> restoredShuffle
+              QuranQueueMode.CUSTOM -> QuranQueueManager.buildCustomActiveOrder(restoredCustom, restoredExcluded)
+            },
+            customOrder = restoredCustom,
+            excludedSurahs = restoredExcluded,
+            currentIndex = prefs.queueCurrentIndex,
+          )
+        }
+        val nextPreviewId = computeNextPreviewSurahId(
+          activeSurahId = current.activeSurahId,
+          repeatMode = prefs.repeatMode,
+          offlineModeEnabled = prefs.offlineModeEnabled,
+          reciterKey = resolvedKey,
+        )
         _uiState.value = current.copy(
           selectedReciterKey = resolvedKey,
           selectedQualityTier = prefs.qualityTier,
@@ -345,6 +378,13 @@ class QuranAudioPlayerController(
           lastListenSnapshot = prefs.lastListenSnapshot ?: current.lastListenSnapshot,
           offlineModeEnabled = prefs.offlineModeEnabled,
           fullDownloadWifiOnly = prefs.fullDownloadWifiOnly,
+          queueMode = queueState.mode,
+          queueActiveOrder = queueState.effectiveOrder(),
+          queueCustomOrder = queueState.customOrder,
+          queueExcludedSurahs = queueState.excludedSurahs,
+          queueCurrentIndex = queueState.currentIndex,
+          nextSurahId = nextPreviewId,
+          nextSurahNameAr = nextPreviewId?.let { resolveSurahNameAr(it) }.orEmpty(),
         )
       }
     }
@@ -422,8 +462,10 @@ class QuranAudioPlayerController(
     val current = _uiState.value
     if (current.selectedReciterKey == reciterKey) return
     val fallbackAlert = evaluateQualityCompatibilityNotice(target, current.selectedQualityTier)
+    activeTimingsReciterKey = ""
     _uiState.value = current.copy(
       selectedReciterKey = reciterKey,
+      activeAyahTimings = emptyList(),
       statusNotice = fallbackAlert,
       errorMessage = null,
     )
@@ -509,7 +551,18 @@ class QuranAudioPlayerController(
   }
 
   fun setRepeatMode(mode: AudioRepeatMode) {
-    _uiState.value = _uiState.value.copy(repeatMode = mode)
+    val cur = _uiState.value
+    val nextId = computeNextPreviewSurahId(
+      activeSurahId = cur.activeSurahId,
+      repeatMode = mode,
+      offlineModeEnabled = cur.offlineModeEnabled,
+      reciterKey = cur.selectedReciter()?.key ?: cur.selectedReciterKey,
+    )
+    _uiState.value = cur.copy(
+      repeatMode = mode,
+      nextSurahId = nextId,
+      nextSurahNameAr = nextId?.let { resolveSurahNameAr(it) }.orEmpty(),
+    )
     scope.launch(Dispatchers.IO) {
       repository.saveRepeatMode(mode)
     }
@@ -517,6 +570,163 @@ class QuranAudioPlayerController(
 
   fun cycleRepeatMode() {
     setRepeatMode(_uiState.value.repeatMode.next())
+  }
+
+  fun setQueueMode(mode: QuranQueueMode) {
+    val activeSurahId = _uiState.value.activeSurahId
+    val updated = when (mode) {
+      QuranQueueMode.MUSHAF_ORDER -> {
+        val order = QuranQueueManager.DEFAULT_MUSHAF_ORDER
+        val idx = activeSurahId?.let { order.indexOf(it).takeIf { i -> i >= 0 } } ?: 0
+        queueState.copy(mode = mode, activeOrder = order, currentIndex = idx)
+      }
+      QuranQueueMode.SHUFFLE -> {
+        val fresh = QuranQueueManager.fisherYatesShuffle(
+          pool = QuranQueueManager.DEFAULT_MUSHAF_ORDER,
+          previousOrder = if (queueState.mode == QuranQueueMode.SHUFFLE) queueState.activeOrder else emptyList(),
+          anchorFirstSurahId = activeSurahId,
+        )
+        queueState.copy(mode = mode, activeOrder = fresh, currentIndex = 0)
+      }
+      QuranQueueMode.CUSTOM -> {
+        val order = QuranQueueManager.buildCustomActiveOrder(queueState.customOrder, queueState.excludedSurahs)
+        val idx = activeSurahId?.let { order.indexOf(it).takeIf { i -> i >= 0 } } ?: 0
+        queueState.copy(mode = mode, activeOrder = order, currentIndex = idx)
+      }
+    }
+    commitQueueState(updated)
+  }
+
+  fun reshuffleQueue() {
+    val activeSurahId = _uiState.value.activeSurahId
+    val fresh = QuranQueueManager.fisherYatesShuffle(
+      pool = QuranQueueManager.DEFAULT_MUSHAF_ORDER,
+      previousOrder = queueState.activeOrder,
+      anchorFirstSurahId = activeSurahId,
+    )
+    commitQueueState(
+      queueState.copy(
+        mode = QuranQueueMode.SHUFFLE,
+        activeOrder = fresh,
+        currentIndex = 0,
+      ),
+    )
+  }
+
+  fun moveCustomQueueItem(fromIndex: Int, toIndex: Int) {
+    val newCustom = QuranQueueManager.moveCustomItem(queueState.customOrder, fromIndex, toIndex)
+    val effective = QuranQueueManager.buildCustomActiveOrder(newCustom, queueState.excludedSurahs)
+    val activeId = _uiState.value.activeSurahId
+    val idx = activeId?.let { effective.indexOf(it).takeIf { i -> i >= 0 } } ?: queueState.currentIndex.coerceIn(0, (effective.size - 1).coerceAtLeast(0))
+    commitQueueState(
+      queueState.copy(
+        customOrder = newCustom,
+        activeOrder = if (queueState.mode == QuranQueueMode.CUSTOM) effective else queueState.activeOrder,
+        currentIndex = idx,
+      ),
+    )
+  }
+
+  fun toggleCustomSurahExcluded(surahId: Int) {
+    val newExcluded = QuranQueueManager.toggleExcluded(queueState.customOrder, queueState.excludedSurahs, surahId)
+    if (newExcluded == queueState.excludedSurahs) return
+    val effective = QuranQueueManager.buildCustomActiveOrder(queueState.customOrder, newExcluded)
+    val activeId = _uiState.value.activeSurahId
+    val idx = activeId?.let { effective.indexOf(it).takeIf { i -> i >= 0 } } ?: 0
+    commitQueueState(
+      queueState.copy(
+        excludedSurahs = newExcluded,
+        activeOrder = if (queueState.mode == QuranQueueMode.CUSTOM) effective else queueState.activeOrder,
+        currentIndex = idx,
+      ),
+    )
+  }
+
+  fun resetCustomQueueToMushaf() {
+    val order = QuranQueueManager.DEFAULT_MUSHAF_ORDER
+    val activeId = _uiState.value.activeSurahId
+    val idx = activeId?.let { order.indexOf(it).takeIf { i -> i >= 0 } } ?: 0
+    commitQueueState(
+      queueState.copy(
+        customOrder = order,
+        excludedSurahs = emptySet(),
+        activeOrder = if (queueState.mode == QuranQueueMode.CUSTOM) order else queueState.activeOrder,
+        currentIndex = idx,
+      ),
+    )
+  }
+
+  fun reverseCustomQueueOrder() {
+    val reversed = QuranQueueManager.reverseCustomOrder(queueState.customOrder)
+    val effective = QuranQueueManager.buildCustomActiveOrder(reversed, queueState.excludedSurahs)
+    val activeId = _uiState.value.activeSurahId
+    val idx = activeId?.let { effective.indexOf(it).takeIf { i -> i >= 0 } } ?: 0
+    commitQueueState(
+      queueState.copy(
+        customOrder = reversed,
+        activeOrder = if (queueState.mode == QuranQueueMode.CUSTOM) effective else queueState.activeOrder,
+        currentIndex = idx,
+      ),
+    )
+  }
+
+  private fun commitQueueState(newQueue: QuranQueueState) {
+    queueState = newQueue
+    val cur = _uiState.value
+    val nextId = computeNextPreviewSurahId(
+      activeSurahId = cur.activeSurahId,
+      repeatMode = cur.repeatMode,
+      offlineModeEnabled = cur.offlineModeEnabled,
+      reciterKey = cur.selectedReciter()?.key ?: cur.selectedReciterKey,
+    )
+    _uiState.value = cur.copy(
+      queueMode = newQueue.mode,
+      queueActiveOrder = newQueue.effectiveOrder(),
+      queueCustomOrder = newQueue.customOrder,
+      queueExcludedSurahs = newQueue.excludedSurahs,
+      queueCurrentIndex = newQueue.currentIndex,
+      nextSurahId = nextId,
+      nextSurahNameAr = nextId?.let { resolveSurahNameAr(it) }.orEmpty(),
+    )
+    persistQueueStateAsync(newQueue)
+  }
+
+  private fun persistQueueStateAsync(snapshot: QuranQueueState) {
+    val shuffleCsv = if (snapshot.mode == QuranQueueMode.SHUFFLE) {
+      QuranQueueManager.encodeIntListCsv(snapshot.activeOrder)
+    } else {
+      ""
+    }
+    val customCsv = QuranQueueManager.encodeIntListCsv(snapshot.customOrder)
+    val excludedCsv = QuranQueueManager.encodeIntListCsv(snapshot.excludedSurahs.toList().sorted())
+    scope.launch(Dispatchers.IO) {
+      repository.saveQueueState(
+        modeId = snapshot.mode.id,
+        shuffleOrderCsv = shuffleCsv,
+        customOrderCsv = customCsv,
+        customExcludedCsv = excludedCsv,
+        currentIndex = snapshot.currentIndex,
+      )
+    }
+  }
+
+  private fun computeNextPreviewSurahId(
+    activeSurahId: Int?,
+    repeatMode: AudioRepeatMode,
+    offlineModeEnabled: Boolean,
+    reciterKey: String,
+  ): Int? {
+    val allowedOffline = if (offlineModeEnabled) {
+      QuranDownloadLogic.downloadedSurahIdsForReciter(_downloadedAudios.value, reciterKey)
+    } else {
+      null
+    }
+    return QuranQueueManager.peekNextSurahId(
+      state = queueState,
+      currentSurahId = activeSurahId,
+      repeatAll = repeatMode == AudioRepeatMode.REPEAT_ALL,
+      allowedOfflineSurahs = allowedOffline,
+    )
   }
 
   fun clearErrorAndNotice() {
@@ -624,6 +834,23 @@ class QuranAudioPlayerController(
       return
     }
 
+    // Sync queue cursor to the selected surah (in SHUFFLE, keeps remaining order without repeats)
+    val aligned = QuranQueueManager.selectSurahInQueue(queueState, surahId)
+    if (aligned != queueState) {
+      commitQueueState(aligned)
+    } else {
+      val nextId = computeNextPreviewSurahId(
+        activeSurahId = surahId,
+        repeatMode = state.repeatMode,
+        offlineModeEnabled = state.offlineModeEnabled,
+        reciterKey = reciter.key,
+      )
+      _uiState.value = _uiState.value.copy(
+        nextSurahId = nextId,
+        nextSurahNameAr = nextId?.let { resolveSurahNameAr(it) }.orEmpty(),
+      )
+    }
+
     lastRetryRequest = RetryablePlayRequest.FullSurah(surahId, surahNameAr, startPositionMs)
     startNormalSurahPlayback(
       reciter = reciter,
@@ -649,35 +876,25 @@ class QuranAudioPlayerController(
   fun playNextSurah(manual: Boolean = true) {
     val state = _uiState.value
     val currentId = state.activeSurahId ?: return
-    val nextId = if (state.offlineModeEnabled) {
-      val downloadedIds = QuranDownloadLogic.downloadedSurahIdsForReciter(
+    val allowedOffline = if (state.offlineModeEnabled) {
+      QuranDownloadLogic.downloadedSurahIdsForReciter(
         _downloadedAudios.value,
-        state.selectedReciterKey,
+        state.selectedReciter()?.key ?: state.selectedReciterKey,
       )
-      val allowWrap = manual || state.repeatMode == AudioRepeatMode.REPEAT_ALL
-      if (!manual && state.sleepTimerUntilSurahEnd) {
-        null
-      } else if (!manual && state.repeatMode == AudioRepeatMode.REPEAT_SURAH) {
-        currentId
-      } else if (!manual && !state.autoAdvanceEnabled) {
-        null
-      } else {
-        QuranDownloadLogic.resolveNextOfflineSurahId(
-          currentSurahId = currentId,
-          downloadedSurahIds = downloadedIds,
-          allowWrapAround = allowWrap,
-        )
-      }
-    } else if (manual) {
-      QuranAudioLogic.resolveManualNextSurahId(currentId, state.repeatMode)
     } else {
-      QuranAudioLogic.resolveNextSurahOnCompletion(
-        currentSurahId = currentId,
-        autoAdvanceEnabled = state.autoAdvanceEnabled,
-        repeatMode = state.repeatMode,
-        sleepTimerUntilSurahEnd = state.sleepTimerUntilSurahEnd,
-      )
+      null
     }
+    val advance = QuranQueueManager.resolveNext(
+      state = queueState,
+      currentSurahId = currentId,
+      manual = manual,
+      autoAdvanceEnabled = state.autoAdvanceEnabled,
+      repeatAll = state.repeatMode == AudioRepeatMode.REPEAT_ALL,
+      repeatSingleSurah = state.repeatMode == AudioRepeatMode.REPEAT_SURAH,
+      sleepTimerUntilSurahEnd = state.sleepTimerUntilSurahEnd,
+      allowedOfflineSurahs = allowedOffline,
+    )
+    val nextId = advance.nextSurahId
     if (nextId == null) {
       currentSessionPlaylistFinished = true
       stopPlayback(keepNotice = true, preserveSleepTimer = false)
@@ -688,6 +905,12 @@ class QuranAudioPlayerController(
       }
       return
     }
+    val updatedQueue = if (advance.updatedShuffleOrder != null) {
+      queueState.copy(activeOrder = advance.updatedShuffleOrder, currentIndex = advance.newIndex)
+    } else {
+      queueState.copy(currentIndex = advance.newIndex)
+    }
+    commitQueueState(updatedQueue)
     val nextName = resolveSurahNameAr(nextId)
     playSurahFromPosition(nextId, nextName, startPositionMs = 0L)
   }
@@ -695,19 +918,20 @@ class QuranAudioPlayerController(
   fun playPreviousSurah() {
     val state = _uiState.value
     val currentId = state.activeSurahId ?: return
-    val prevId = if (state.offlineModeEnabled) {
-      val downloadedIds = QuranDownloadLogic.downloadedSurahIdsForReciter(
+    val allowedOffline = if (state.offlineModeEnabled) {
+      QuranDownloadLogic.downloadedSurahIdsForReciter(
         _downloadedAudios.value,
-        state.selectedReciterKey,
-      )
-      QuranDownloadLogic.resolvePrevOfflineSurahId(
-        currentSurahId = currentId,
-        downloadedSurahIds = downloadedIds,
-        allowWrapAround = state.repeatMode == AudioRepeatMode.REPEAT_ALL,
+        state.selectedReciter()?.key ?: state.selectedReciterKey,
       )
     } else {
-      QuranAudioLogic.resolveManualPrevSurahId(currentId, state.repeatMode)
-    } ?: run {
+      null
+    }
+    val prevId = QuranQueueManager.resolvePrevious(
+      state = queueState,
+      currentSurahId = currentId,
+      repeatAll = state.repeatMode == AudioRepeatMode.REPEAT_ALL,
+      allowedOfflineSurahs = allowedOffline,
+    ) ?: run {
       seekTo(0L)
       return
     }
@@ -872,6 +1096,7 @@ class QuranAudioPlayerController(
   }
 
   private fun launchTimingsPrefetch(reciter: QuranReciterMoshaf, surahId: Int) {
+    val requestToken = playbackGenerationGate.current()
     timingsFetchJob?.cancel()
     timingsFetchJob = scope.launch {
       // Strictly read local persistent store first (zero network call when already stored).
@@ -886,6 +1111,7 @@ class QuranAudioPlayerController(
           refreshTimingsReadiness()
         }
       }
+      if (!playbackGenerationGate.isCurrent(requestToken)) return@launch
       val stateNow = _uiState.value
       val currentReciterKey = stateNow.selectedReciter()?.key ?: stateNow.selectedReciterKey
       if (stateNow.activeSurahId == surahId && currentReciterKey == reciter.key && !stateNow.isPerAyahLocalPlayback) {
@@ -973,7 +1199,26 @@ class QuranAudioPlayerController(
       repeatCount = normalizedRepeat,
     )
 
+    // Capture previous surah/reciter timings BEFORE stopping or mutating UI state
+    // (prevents reusing the previous surah's timestamps when switching surahs).
+    val previousSurahId = state.activeSurahId
+    val previousReciterKey = activeTimingsReciterKey
+    val previousTimings = state.activeAyahTimings
+    val reusableTimings = if (
+      ColdStartPlayFromAyahSequencer.canReuseTimings(
+        previousSurahId = previousSurahId,
+        previousReciterKey = previousReciterKey,
+        targetSurahId = surahId,
+        targetReciterKey = reciter.key,
+      ) && QuranAudioLogic.findStartPositionForAyah(previousTimings, safeStart) != null
+    ) {
+      previousTimings
+    } else {
+      emptyList()
+    }
+
     stopPlayback(keepNotice = false, preserveSleepTimer = true, fromInternalTransition = true)
+    val requestToken = playbackGenerationGate.current()
     isFullSurahSession = false
     currentSessionStopByUser = false
     currentSessionSleepExpired = false
@@ -987,7 +1232,11 @@ class QuranAudioPlayerController(
         activeReciterName = reciter.reciterName,
         activeRiwayahName = reciter.riwayahName,
         activeQualityLabel = _uiState.value.selectedQualityTier.shortLabelAr,
-        activeAyahId = safeStart,
+        // Keep activeAyahId uncommitted until player is prepared, sought, and started!
+        activeAyahId = null,
+        activeAyahTimings = reusableTimings,
+        loadingSurahId = surahId,
+        loadingAyahId = safeStart,
         activeAyahRangeStart = safeStart,
         activeAyahRangeEnd = safeEnd,
         activeAyahRepeatTotal = normalizedRepeat,
@@ -1006,6 +1255,7 @@ class QuranAudioPlayerController(
 
       // Option C: ZERO-DRIFT local per-ayah audio — exact ayah starts at 0 ms error offline!
       val perAyahManifest = repository.getPerAyahManifest(reciter.key, surahId)
+      if (!playbackGenerationGate.isCurrent(requestToken)) return@launch
       if (perAyahManifest != null) {
         startPerAyahGaplessPlayback(
           reciter = reciter,
@@ -1016,24 +1266,9 @@ class QuranAudioPlayerController(
           initialOffsetWithinAyahMs = 0L,
           repeatTotal = normalizedRepeat,
           isSingleAyah = singleAyahOnly,
+          expectedGeneration = requestToken,
         )
         return@launch
-      }
-
-      val currentActiveState = _uiState.value
-      val reusableTimings = if (
-        QuranAudioLogic.shouldReuseActiveTimings(
-          activeSurahId = currentActiveState.activeSurahId,
-          targetSurahId = surahId,
-          activeReciterKey = activeTimingsReciterKey,
-          targetReciterKey = reciter.key,
-          activeTimings = currentActiveState.activeAyahTimings,
-          targetAyahId = safeStart,
-        )
-      ) {
-        currentActiveState.activeAyahTimings
-      } else {
-        emptyList()
       }
 
       val isOfflineMode = _uiState.value.offlineModeEnabled
@@ -1043,6 +1278,7 @@ class QuranAudioPlayerController(
         requestedTier = _uiState.value.selectedQualityTier,
         offlineModeEnabled = isOfflineMode,
       )
+      if (!playbackGenerationGate.isCurrent(requestToken)) return@launch
 
       // 1) Read timings strictly from local persistent store first (zero network call on playback path).
       var timings = reusableTimings.ifEmpty {
@@ -1051,6 +1287,7 @@ class QuranAudioPlayerController(
           else -> emptyList()
         }
       }
+      if (!playbackGenerationGate.isCurrent(requestToken)) return@launch
       var hasTargetStartTiming = QuranAudioLogic.findStartPositionForAyah(timings, safeStart) != null
 
       // If we have a local audio file or online track with ready local timings, play immediately!
@@ -1070,6 +1307,7 @@ class QuranAudioPlayerController(
           endAyah = safeEnd,
           singleAyahOnly = singleAyahOnly,
           repeatTotal = normalizedRepeat,
+          expectedGeneration = requestToken,
         )
         return@launch
       }
@@ -1079,6 +1317,8 @@ class QuranAudioPlayerController(
         _uiState.value = _uiState.value.copy(
           isBuffering = false,
           isPlaying = false,
+          loadingSurahId = null,
+          loadingAyahId = null,
           errorMessage = if (isOfflineMode) {
             OFFLINE_NOT_DOWNLOADED_MSG
           } else {
@@ -1096,6 +1336,7 @@ class QuranAudioPlayerController(
         val fetched = kotlinx.coroutines.withTimeoutOrNull(3_000L) {
           repository.fetchAndStoreTimingsForReciter(reciter, surahId, readTimeoutMs = 3_000)
         }
+        if (!playbackGenerationGate.isCurrent(requestToken)) return@launch
         when (fetched) {
           is com.example.data.TimingFetchResult.Success -> {
             timings = fetched.stored.entries
@@ -1128,6 +1369,7 @@ class QuranAudioPlayerController(
           endAyah = safeEnd,
           singleAyahOnly = singleAyahOnly,
           repeatTotal = normalizedRepeat,
+          expectedGeneration = requestToken,
         )
         return@launch
       }
@@ -1144,7 +1386,7 @@ class QuranAudioPlayerController(
           repeatTotal = normalizedRepeat,
           isSingleAyah = singleAyahOnly,
         )
-        if (playedViaPerAyah || !isActive) return@launch
+        if (playedViaPerAyah || !isActive || !playbackGenerationGate.isCurrent(requestToken)) return@launch
       }
 
       val reason = AyahTimingsStore.resolveMissingTimingReason(
@@ -1158,6 +1400,8 @@ class QuranAudioPlayerController(
       _uiState.value = _uiState.value.copy(
         isBuffering = false,
         isPlaying = false,
+        loadingSurahId = null,
+        loadingAyahId = null,
         activeAyahTimings = timings,
         missingAyahTimingPrompt = MissingAyahTimingPrompt(
           surahId = surahId,
@@ -1189,7 +1433,9 @@ class QuranAudioPlayerController(
     endAyah: Int?,
     singleAyahOnly: Boolean,
     repeatTotal: Int,
+    expectedGeneration: Long = playbackGenerationGate.current(),
   ) {
+    if (!playbackGenerationGate.isCurrent(expectedGeneration)) return
     val startTiming = QuranAudioLogic.findTimingForAyah(timings, startAyah) ?: return
     val endTiming = endAyah?.let { QuranAudioLogic.findTimingForAyah(timings, it) }
 
@@ -1202,6 +1448,7 @@ class QuranAudioPlayerController(
         speed = _uiState.value.playbackSpeed,
         startPositionMs = startTiming.startMs,
         initialAyahId = startAyah,
+        expectedGeneration = expectedGeneration,
       )
       return
     }
@@ -1212,6 +1459,8 @@ class QuranAudioPlayerController(
       _uiState.value = _uiState.value.copy(
         isBuffering = false,
         isPlaying = false,
+        loadingSurahId = null,
+        loadingAyahId = null,
         errorMessage = "تعذر الحصول على أولوية الصوت من النظام.",
       )
       notifyServiceState()
@@ -1220,10 +1469,16 @@ class QuranAudioPlayerController(
     registerNoisyReceiver()
 
     val prepared = preparePlayerSuspended(source, isLocal)
+    if (!playbackGenerationGate.isCurrent(expectedGeneration)) {
+      releaseMediaPlayerOnly()
+      return
+    }
     if (!prepared) {
       _uiState.value = _uiState.value.copy(
         isBuffering = false,
         isPlaying = false,
+        loadingSurahId = null,
+        loadingAyahId = null,
         errorMessage = "تعذر تجهيز ملف الصوت.",
         canRetryLastPlayback = true,
       )
@@ -1232,10 +1487,12 @@ class QuranAudioPlayerController(
     }
 
     var rep = 1
-    while (scope.isActive && (repeatTotal == QuranAudioLogic.REPEAT_INFINITE || rep <= repeatTotal)) {
+    while (scope.isActive && playbackGenerationGate.isCurrent(expectedGeneration) && (repeatTotal == QuranAudioLogic.REPEAT_INFINITE || rep <= repeatTotal)) {
       _uiState.value = _uiState.value.copy(
         isBuffering = false,
         isPlaying = true,
+        loadingSurahId = null,
+        loadingAyahId = null,
         activeAyahId = startAyah,
         activeAyahRepeatIndex = rep,
         activeAyahRepeatTotal = repeatTotal,
@@ -1503,13 +1760,19 @@ class QuranAudioPlayerController(
     speed: Float,
     startPositionMs: Long = 0L,
     initialAyahId: Int? = null,
+    expectedGeneration: Long = playbackGenerationGate.current(),
   ) {
+    if (!playbackGenerationGate.isCurrent(expectedGeneration)) return
+    seekTimeoutJob?.cancel()
+    seekTimeoutJob = null
     releaseMediaPlayerOnly()
     releasePreloadedPlayer()
     try {
       if (!isLocal && !QuranAudioJsonParser.isAllowedAudioUrl(source)) {
         _uiState.value = _uiState.value.copy(
           isBuffering = false,
+          loadingSurahId = null,
+          loadingAyahId = null,
           errorMessage = "مصدر الصوت غير موثوق.",
           canRetryLastPlayback = false,
         )
@@ -1520,6 +1783,8 @@ class QuranAudioPlayerController(
         _uiState.value = _uiState.value.copy(
           isBuffering = false,
           isPlaying = false,
+          loadingSurahId = null,
+          loadingAyahId = null,
           errorMessage = "تعذر الحصول على أولوية الصوت من النظام.",
         )
         notifyServiceState()
@@ -1536,24 +1801,35 @@ class QuranAudioPlayerController(
         )
         setDataSource(source)
         setOnPreparedListener { player ->
+          if (!playbackGenerationGate.isCurrent(expectedGeneration) || mediaPlayer !== player) {
+            runCatching { player.release() }
+            return@setOnPreparedListener
+          }
           isPlayerPrepared = true
           applySpeed(player, speed)
           applyVolumeToActivePlayer(currentVolumeFactor)
           val dur = runCatching { player.duration.toLong().coerceAtLeast(0L) }.getOrDefault(0L)
           val safeStart = if (dur > 0L) startPositionMs.coerceIn(0L, (dur - 500L).coerceAtLeast(0L)) else startPositionMs.coerceAtLeast(0L)
           fun beginPlaybackAfterSeek() {
+            if (!playbackGenerationGate.isCurrent(expectedGeneration) || mediaPlayer !== player) return
+            seekTimeoutJob?.cancel()
+            seekTimeoutJob = null
             runCatching { player.start() }
+            val actualPos = runCatching { player.currentPosition.toLong().coerceAtLeast(0L) }.getOrDefault(safeStart)
+            val commitPos = if (safeStart > 0L && actualPos <= 0L) safeStart else actualPos
             val synced = QuranAudioLogic.resolveSyncedAyahPosition(
               surahId = _uiState.value.activeSurahId,
               timings = _uiState.value.activeAyahTimings,
-              positionMs = safeStart,
+              positionMs = commitPos,
             )
             val activeAyah = initialAyahId ?: synced?.ayahId
             _uiState.value = _uiState.value.copy(
               isBuffering = false,
               isPlaying = true,
+              loadingSurahId = null,
+              loadingAyahId = null,
               durationMs = dur,
-              currentPositionMs = safeStart,
+              currentPositionMs = commitPos,
               activeAyahId = activeAyah,
               activeWordIndex = synced?.activeWordIndex,
               isRecitingBasmalah = synced?.isRecitingBasmalah ?: false,
@@ -1571,7 +1847,7 @@ class QuranAudioPlayerController(
             var started = false
             player.setOnSeekCompleteListener { soughtPlayer ->
               soughtPlayer.setOnSeekCompleteListener(null)
-              if (!started && mediaPlayer === soughtPlayer) {
+              if (!started && mediaPlayer === soughtPlayer && playbackGenerationGate.isCurrent(expectedGeneration)) {
                 started = true
                 beginPlaybackAfterSeek()
               }
@@ -1588,10 +1864,13 @@ class QuranAudioPlayerController(
               started = true
               beginPlaybackAfterSeek()
             } else {
-              // Safety fallback in case a device codec never emits onSeekComplete
-              scope.launch {
-                delay(1_800L)
-                if (!started && mediaPlayer === player && isPlayerPrepared) {
+              // Cancellable safety net only if a device codec never emits onSeekComplete
+              seekTimeoutJob?.cancel()
+              seekTimeoutJob = scope.launch {
+                kotlinx.coroutines.withTimeoutOrNull(2_000L) {
+                  awaitCancellation()
+                }
+                if (!started && mediaPlayer === player && isPlayerPrepared && playbackGenerationGate.isCurrent(expectedGeneration)) {
                   player.setOnSeekCompleteListener(null)
                   started = true
                   beginPlaybackAfterSeek()
@@ -1602,11 +1881,13 @@ class QuranAudioPlayerController(
             beginPlaybackAfterSeek()
           }
         }
-        setOnCompletionListener {
+        setOnCompletionListener { finishedPlayer ->
+          if (!playbackGenerationGate.isCurrent(expectedGeneration) || mediaPlayer !== finishedPlayer) return@setOnCompletionListener
           tickerJob?.cancel()
           handleFullSurahCompleted()
         }
-        setOnInfoListener { _, what, _ ->
+        setOnInfoListener { infoPlayer, what, _ ->
+          if (!playbackGenerationGate.isCurrent(expectedGeneration) || mediaPlayer !== infoPlayer) return@setOnInfoListener false
           when (what) {
             MediaPlayer.MEDIA_INFO_BUFFERING_START -> {
               _uiState.value = _uiState.value.copy(isBuffering = true)
@@ -1619,7 +1900,10 @@ class QuranAudioPlayerController(
           }
           false
         }
-        setOnErrorListener { _, _, _ ->
+        setOnErrorListener { errPlayer, _, _ ->
+          if (!playbackGenerationGate.isCurrent(expectedGeneration) || mediaPlayer !== errPlayer) return@setOnErrorListener true
+          seekTimeoutJob?.cancel()
+          seekTimeoutJob = null
           tickerJob?.cancel()
           isPlayerPrepared = false
           abandonAudioFocus()
@@ -1627,6 +1911,8 @@ class QuranAudioPlayerController(
           _uiState.value = _uiState.value.copy(
             isBuffering = false,
             isPlaying = false,
+            loadingSurahId = null,
+            loadingAyahId = null,
             errorMessage = "تعذر تشغيل التلاوة. تحقق من الاتصال بالإنترنت أو اختر جودة أو قارئًا آخر.",
             canRetryLastPlayback = lastRetryRequest != null,
           )
@@ -1660,27 +1946,33 @@ class QuranAudioPlayerController(
       return
     }
     val completedSurahId = state.activeSurahId ?: return
-    val nextSurahId = if (state.offlineModeEnabled) {
+    val allowedOffline = if (state.offlineModeEnabled) {
       val reciterKey = state.selectedReciter()?.key ?: state.selectedReciterKey
-      val downloadedIdsForReciter = QuranDownloadLogic.downloadedSurahIdsForReciter(
+      QuranDownloadLogic.downloadedSurahIdsForReciter(
         downloads = _downloadedAudios.value,
         reciterKey = reciterKey,
       )
-      QuranDownloadLogic.resolveNextOfflineSurahOnCompletion(
-        currentSurahId = completedSurahId,
-        downloadedSurahIdsForReciter = downloadedIdsForReciter,
-        autoAdvanceEnabled = state.autoAdvanceEnabled,
-        repeatMode = state.repeatMode,
-      )
     } else {
-      QuranAudioLogic.resolveNextSurahOnCompletion(
-        currentSurahId = completedSurahId,
-        autoAdvanceEnabled = state.autoAdvanceEnabled,
-        repeatMode = state.repeatMode,
-        sleepTimerUntilSurahEnd = false,
-      )
+      null
     }
+    val advance = QuranQueueManager.resolveNext(
+      state = queueState,
+      currentSurahId = completedSurahId,
+      manual = false,
+      autoAdvanceEnabled = state.autoAdvanceEnabled,
+      repeatAll = state.repeatMode == AudioRepeatMode.REPEAT_ALL,
+      repeatSingleSurah = state.repeatMode == AudioRepeatMode.REPEAT_SURAH,
+      sleepTimerUntilSurahEnd = false,
+      allowedOfflineSurahs = allowedOffline,
+    )
+    val nextSurahId = advance.nextSurahId
     if (nextSurahId != null) {
+      val updatedQueue = if (advance.updatedShuffleOrder != null) {
+        queueState.copy(activeOrder = advance.updatedShuffleOrder, currentIndex = advance.newIndex)
+      } else {
+        queueState.copy(currentIndex = advance.newIndex)
+      }
+      commitQueueState(updatedQueue)
       val nextName = resolveSurahNameAr(nextSurahId)
       playSurahFromPosition(nextSurahId, nextName, startPositionMs = 0L)
     } else {
@@ -2451,10 +2743,13 @@ class QuranAudioPlayerController(
       currentSessionStopByUser = true
       maybePersistLastListenSnapshot(force = true)
     }
+    playbackGenerationGate.next()
     playbackJob?.cancel()
     playbackJob = null
     timingsFetchJob?.cancel()
     timingsFetchJob = null
+    seekTimeoutJob?.cancel()
+    seekTimeoutJob = null
     readSkipSignal?.cancel()
     readSkipSignal = null
     tickerJob?.cancel()
@@ -2466,6 +2761,7 @@ class QuranAudioPlayerController(
     }
     pausedByTransientFocusLoss = false
     activePerAyahSession = null
+    activeTimingsReciterKey = ""
     releaseNextGaplessPlayer()
     releaseMediaPlayerOnly()
     releasePreloadedPlayer()
@@ -2475,9 +2771,12 @@ class QuranAudioPlayerController(
       isPlaying = false,
       isBuffering = false,
       isPlayingOffline = false,
+      loadingSurahId = null,
+      loadingAyahId = null,
       currentPositionMs = 0L,
       durationMs = 0L,
       activeAyahId = null,
+      activeAyahTimings = emptyList(),
       activeWordIndex = null,
       isRecitingBasmalah = false,
       activeAyahRangeStart = null,
@@ -2854,7 +3153,9 @@ class QuranAudioPlayerController(
     repeatTotal: Int,
     isSingleAyah: Boolean,
     autoStart: Boolean = true,
+    expectedGeneration: Long = playbackGenerationGate.current(),
   ) {
+    if (!playbackGenerationGate.isCurrent(expectedGeneration)) return
     releaseNextGaplessPlayer()
     releaseMediaPlayerOnly()
     releasePreloadedPlayer()
@@ -2879,6 +3180,8 @@ class QuranAudioPlayerController(
       _uiState.value = _uiState.value.copy(
         isBuffering = false,
         isPlaying = false,
+        loadingSurahId = null,
+        loadingAyahId = null,
         errorMessage = "تعذر الحصول على أولوية الصوت من النظام.",
       )
       notifyServiceState()
@@ -2893,6 +3196,10 @@ class QuranAudioPlayerController(
         speed = _uiState.value.playbackSpeed,
         volume = currentVolumeFactor,
       )
+      if (!playbackGenerationGate.isCurrent(expectedGeneration)) {
+        runCatching { currentMp.release() }
+        return
+      }
       if (initialOffsetWithinAyahMs > 0L) {
         PerAyahGaplessHelper.seekClosestSafe(currentMp, initialOffsetWithinAyahMs)
       }
@@ -2917,6 +3224,8 @@ class QuranAudioPlayerController(
         syncUnavailableReason = null,
         isBuffering = false,
         isPlaying = autoStart,
+        loadingSurahId = null,
+        loadingAyahId = null,
         durationMs = manifest.totalDurationMs,
         currentPositionMs = globalPos,
         activeAyahId = safeStart,
@@ -2944,6 +3253,8 @@ class QuranAudioPlayerController(
       _uiState.value = _uiState.value.copy(
         isBuffering = false,
         isPlaying = false,
+        loadingSurahId = null,
+        loadingAyahId = null,
         errorMessage = "تعذر تشغيل ملفات الآيات المحلية.",
       )
       notifyServiceState()

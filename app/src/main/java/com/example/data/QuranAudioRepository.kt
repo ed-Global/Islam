@@ -62,6 +62,12 @@ data class AudioPreferences(
   // Phase 2 (v2.7.0) brand-new keys only
   val offlineModeEnabled: Boolean = false,
   val fullDownloadWifiOnly: Boolean = true,
+  // Phase 3 (v2.14.0) brand-new keys only (listening queue)
+  val queueModeId: String = "mushaf",
+  val queueShuffleOrderCsv: String = "",
+  val queueCustomOrderCsv: String = "",
+  val queueCustomExcludedCsv: String = "",
+  val queueCurrentIndex: Int = 0,
 )
 
 data class CatalogLoadResult(
@@ -124,6 +130,12 @@ class QuranAudioRepository(appContext: Context) {
     // Phase 2 (v2.7.0) brand-new keys only (all existing keys strictly untouched)
     val OFFLINE_MODE_ENABLED = booleanPreferencesKey("audio_offline_mode_enabled")
     val FULL_DL_WIFI_ONLY = booleanPreferencesKey("audio_full_dl_wifi_only")
+    // Phase 3 (v2.14.0) brand-new keys only (listening queue — existing keys strictly untouched)
+    val QUEUE_MODE = stringPreferencesKey("audio_queue_mode_v1")
+    val QUEUE_SHUFFLE_ORDER = stringPreferencesKey("audio_queue_shuffle_order_v1")
+    val QUEUE_CUSTOM_ORDER = stringPreferencesKey("audio_queue_custom_order_v1")
+    val QUEUE_CUSTOM_EXCLUDED = stringPreferencesKey("audio_queue_custom_excluded_v1")
+    val QUEUE_CURRENT_INDEX = intPreferencesKey("audio_queue_current_index_v1")
   }
 
   private val rootDir = File(context.filesDir, "quran_audio")
@@ -180,6 +192,11 @@ class QuranAudioRepository(appContext: Context) {
       lastListenSnapshot = snapshot,
       offlineModeEnabled = prefs[Keys.OFFLINE_MODE_ENABLED] ?: false,
       fullDownloadWifiOnly = prefs[Keys.FULL_DL_WIFI_ONLY] ?: true,
+      queueModeId = prefs[Keys.QUEUE_MODE] ?: "mushaf",
+      queueShuffleOrderCsv = prefs[Keys.QUEUE_SHUFFLE_ORDER].orEmpty(),
+      queueCustomOrderCsv = prefs[Keys.QUEUE_CUSTOM_ORDER].orEmpty(),
+      queueCustomExcludedCsv = prefs[Keys.QUEUE_CUSTOM_EXCLUDED].orEmpty(),
+      queueCurrentIndex = (prefs[Keys.QUEUE_CURRENT_INDEX] ?: 0).coerceAtLeast(0),
     )
   }.distinctUntilChanged()
 
@@ -238,6 +255,22 @@ class QuranAudioRepository(appContext: Context) {
 
   suspend fun saveFullDownloadWifiOnly(wifiOnly: Boolean) {
     context.quranAudioDataStore.edit { it[Keys.FULL_DL_WIFI_ONLY] = wifiOnly }
+  }
+
+  suspend fun saveQueueState(
+    modeId: String,
+    shuffleOrderCsv: String,
+    customOrderCsv: String,
+    customExcludedCsv: String,
+    currentIndex: Int,
+  ) {
+    context.quranAudioDataStore.edit {
+      it[Keys.QUEUE_MODE] = modeId
+      it[Keys.QUEUE_SHUFFLE_ORDER] = shuffleOrderCsv
+      it[Keys.QUEUE_CUSTOM_ORDER] = customOrderCsv
+      it[Keys.QUEUE_CUSTOM_EXCLUDED] = customExcludedCsv
+      it[Keys.QUEUE_CURRENT_INDEX] = currentIndex.coerceAtLeast(0)
+    }
   }
 
   fun isNetworkAvailable(): Boolean {
