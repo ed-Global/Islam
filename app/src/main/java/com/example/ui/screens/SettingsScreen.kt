@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wallpaper
@@ -180,6 +181,10 @@ fun SettingsScreen(
   onDeleteCustomAmbientBackground: (String) -> Unit = {},
   onClearAmbientBackgroundError: () -> Unit = {},
   onLoadCustomAmbientBitmap: suspend (String) -> android.graphics.Bitmap? = { null },
+  updateUiState: com.example.update.AppUpdateUiState = com.example.update.AppUpdateUiState(),
+  onToggleAutoUpdateCheck: (Boolean) -> Unit = {},
+  onCheckForUpdatesManually: () -> Unit = {},
+  onOpenUpdateDialog: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -1881,6 +1886,75 @@ fun SettingsScreen(
               }
             }
           }
+
+          Spacer(modifier = Modifier.height(14.dp))
+          HorizontalDivider(color = LocalAzkarColors.current.cardBorder)
+          Spacer(modifier = Modifier.height(12.dp))
+
+          SettingsSwitchRow(
+            title = "التحقق التلقائي من التحديثات",
+            subtitle = "يفحص وجود إصدار أحدث عند فتح التطبيق مرة يوميًا",
+            checked = updateUiState.autoCheckEnabled,
+            onCheckedChange = onToggleAutoUpdateCheck,
+            testTag = "about_auto_update_switch",
+          )
+          Spacer(modifier = Modifier.height(8.dp))
+          OutlinedButton(
+            onClick = onCheckForUpdatesManually,
+            enabled = !updateUiState.isCheckingManually,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+              .fillMaxWidth()
+              .height(48.dp)
+              .testTag("about_check_updates_button"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.SystemUpdate,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+              if (updateUiState.isCheckingManually) "جارٍ التحقق…" else "التحقق من التحديثات",
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+
+          val manualMsg = updateUiState.manualCheckMessage
+          if (!manualMsg.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+              text = manualMsg,
+              style = MaterialTheme.typography.bodySmall,
+              color = when {
+                updateUiState.manualCheckIsError -> MaterialTheme.colorScheme.error
+                updateUiState.manualCheckFoundUpdate -> MaterialTheme.colorScheme.primary
+                else -> LocalAzkarColors.current.mutedText
+              },
+              modifier = Modifier.testTag("about_check_updates_status"),
+            )
+            if (updateUiState.manualCheckFoundUpdate && updateUiState.latestKnownRelease != null) {
+              Spacer(modifier = Modifier.height(6.dp))
+              TextButton(
+                onClick = onOpenUpdateDialog,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                  .height(48.dp)
+                  .testTag("about_open_update_dialog_button"),
+              ) {
+                Text("عرض تفاصيل التحديث")
+              }
+            }
+          }
+
+          Spacer(modifier = Modifier.height(8.dp))
+          Text(
+            text = com.example.update.UpdateConfig.PRIVACY_NOTICE_AR,
+            style = MaterialTheme.typography.bodySmall,
+            color = LocalAzkarColors.current.mutedText,
+            modifier = Modifier.testTag("about_update_privacy_notice"),
+          )
         }
       }
 
@@ -1898,7 +1972,7 @@ fun SettingsScreen(
       val showAudio = matches("القرآن", "الصوت", "المحمّل", "تنزيل", "حذف", "ذاكرة")
       val showAmbient = matches("خلفية", "استماع", "هادئ", "ملء الشاشة", "قرآن")
       val showData = matches("البيانات", "نسخ", "احتياطي", "استعادة", "تصفير", "السبحة", "حذف")
-      val showAbout = matches("حول", "التطبيق", "إصدار", "سياسة", "مشاركة", "تواصل")
+      val showAbout = matches("حول", "التطبيق", "إصدار", "تحديث", "تحديثات", "سياسة", "مشاركة", "تواصل")
       val anyMatch = showAppearance || showNotifications || showPrayer || showIqama ||
         showBehavior || showAudio || showAmbient || showData || showAbout
 

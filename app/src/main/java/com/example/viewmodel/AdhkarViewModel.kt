@@ -14,6 +14,9 @@ import com.example.data.AmbientBackgroundRepository
 import com.example.data.DailyTasksRepository
 import com.example.data.KhatmahRepository
 import com.example.data.MushafRepository
+import com.example.data.QuranAudioRepository
+import com.example.update.AppUpdateManager
+import com.example.update.AppUpdateUiState
 import com.example.model.AdhkarCategory
 import com.example.model.AfterPrayerCycleProgress
 import com.example.model.AmbientBackgroundState
@@ -365,6 +368,41 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   fun isAudioNetworkAvailable(): Boolean = audioController.isAudioNetworkAvailable()
 
+  private val updateManager = AppUpdateManager(application)
+  val updateUiState: StateFlow<AppUpdateUiState> = updateManager.uiState
+
+  fun setAutoUpdateCheckEnabled(enabled: Boolean) {
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      updateManager.setAutoCheckEnabled(enabled)
+    }
+  }
+
+  fun checkForUpdatesManually() {
+    viewModelScope.launch {
+      updateManager.checkManually(
+        isOfflineMode = audioUiState.value.offlineModeEnabled,
+        isNetworkAvailable = isAudioNetworkAvailable(),
+      )
+    }
+  }
+
+  fun snoozeAvailableUpdate() {
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      updateManager.snoozeAvailableUpdate()
+    }
+  }
+
+  fun skipAvailableUpdate(versionName: String) {
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      updateManager.skipVersion(versionName)
+    }
+  }
+
+  fun clearManualUpdateMessage() = updateManager.clearManualMessage()
+
+  fun openUpdateDownloadUrl(context: android.content.Context, url: String): Boolean =
+    AppUpdateManager.openDownloadUrlSafely(context, url)
+
   val perAyahReadyByReciter: StateFlow<Map<String, Set<Int>>> =
     audioController.perAyahReadyByReciter
 
@@ -565,6 +603,16 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private var awaitingExactAlarmPermissionGrant = false
 
   init {
+    viewModelScope.launch(Dispatchers.IO) {
+      val offlineEnabled = runCatching {
+        QuranAudioRepository(getApplication()).preferencesFlow.first().offlineModeEnabled
+      }.getOrDefault(false)
+      updateManager.checkAutomaticallyIfNeeded(
+        isOfflineMode = offlineEnabled,
+        isNetworkAvailable = isAudioNetworkAvailable(),
+      )
+    }
+
     viewModelScope.launch {
       dailyTasksRepository.stateFlow.collect { state ->
         _dailyTasksState.value = state

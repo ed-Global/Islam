@@ -23,6 +23,20 @@ object WhatsNewReleases {
 
   val releases: List<WhatsNewRelease> = listOf(
     WhatsNewRelease(
+      versionName = "2.15.2",
+      headline = "إشعار التحديثات عبر GitHub Releases",
+      features = listOf(
+        WhatsNewFeature(
+          title = "التحقق من التحديثات الجديدة",
+          description = "فحص تلقائي صامت مرة كل ٢٤ ساعة عند الاتصال وإغلاق وضع عدم الاتصال، مع شريط إشعار قابل للإغلاق ونافذة تفاصيل تتيح التنزيل عبر المتصفح أو التأجيل أو تخطي الإصدار.",
+        ),
+        WhatsNewFeature(
+          title = "التحكم والخصوصية في الإعدادات",
+          description = "إضافة مفتاح لتشغيل أو إيقاف التحقق التلقائي، وزر «التحقق من التحديثات» يدويًا، وتوضيح سياسة الاتصال بـ GitHub داخل قسم «حول التطبيق».",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
       versionName = "2.15.1",
       headline = "تحسين استجابة زر التشغيل ومزامنة شاشة الاستماع",
       features = listOf(

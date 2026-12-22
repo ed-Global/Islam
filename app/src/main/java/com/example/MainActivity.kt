@@ -228,6 +228,8 @@ class MainActivity : ComponentActivity() {
       val activeAmbientSurahContent by viewModel.activeAmbientSurahContent.collectAsStateWithLifecycle()
       val activeAmbientTafsirMap by viewModel.activeAmbientTafsirMap.collectAsStateWithLifecycle()
       val dailyTasksState by viewModel.dailyTasksState.collectAsStateWithLifecycle()
+      val updateUiState by viewModel.updateUiState.collectAsStateWithLifecycle()
+      var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
 
       val snackbarHostState = remember { SnackbarHostState() }
       val scope = rememberCoroutineScope()
@@ -773,6 +775,36 @@ class MainActivity : ComponentActivity() {
           WhatsNewDialog(onDismiss = viewModel::dismissWhatsNew)
         }
 
+        val activeUpdateRelease = updateUiState.bannerRelease ?: updateUiState.latestKnownRelease
+        if (showUpdateDialog && activeUpdateRelease != null) {
+          com.example.ui.components.UpdateDetailsDialog(
+            release = activeUpdateRelease,
+            currentVersion = BuildConfig.VERSION_NAME,
+            onDownload = {
+              val opened = viewModel.openUpdateDownloadUrl(context, activeUpdateRelease.downloadUrl)
+              showUpdateDialog = false
+              if (!opened) {
+                scope.launch {
+                  snackbarHostState.currentSnackbarData?.dismiss()
+                  snackbarHostState.showSnackbar(
+                    message = "تعذر فتح رابط التحديث. تحقق من الرابط أو وجود متصفح على الجهاز.",
+                    duration = SnackbarDuration.Short,
+                  )
+                }
+              }
+            },
+            onLater = {
+              showUpdateDialog = false
+              viewModel.snoozeAvailableUpdate()
+            },
+            onSkipVersion = {
+              showUpdateDialog = false
+              viewModel.skipAvailableUpdate(activeUpdateRelease.versionName)
+            },
+            onDismiss = { showUpdateDialog = false },
+          )
+        }
+
         val activeCategory = activeCategoryId?.let { id ->
           categories.firstOrNull { it.id == id }
         }
@@ -1093,6 +1125,9 @@ class MainActivity : ComponentActivity() {
                     )
                   }
                 },
+                availableUpdate = updateUiState.bannerRelease,
+                onOpenUpdateDetails = { showUpdateDialog = true },
+                onSnoozeUpdateBanner = viewModel::snoozeAvailableUpdate,
                 modifier = modifier,
               )
 
@@ -1243,6 +1278,10 @@ class MainActivity : ComponentActivity() {
                   onDeleteCustomAmbientBackground = viewModel::deleteCustomAmbientBackground,
                   onClearAmbientBackgroundError = viewModel::clearAmbientBackgroundError,
                   onLoadCustomAmbientBitmap = viewModel::loadCustomAmbientBitmap,
+                  updateUiState = updateUiState,
+                  onToggleAutoUpdateCheck = viewModel::setAutoUpdateCheckEnabled,
+                  onCheckForUpdatesManually = viewModel::checkForUpdatesManually,
+                  onOpenUpdateDialog = { showUpdateDialog = true },
                   modifier = modifier,
                 )
 

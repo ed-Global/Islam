@@ -154,6 +154,9 @@ fun HomeScreen(
   onOpenMushafPage: (Int) -> Unit = {},
   onSetKhatmahReachedPage: (Int) -> Unit = {},
   onShowDailyTasksSavedMessage: () -> Unit = {},
+  availableUpdate: com.example.update.ReleaseInfo? = null,
+  onOpenUpdateDetails: () -> Unit = {},
+  onSnoozeUpdateBanner: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var resumeTick by remember { mutableIntStateOf(0) }
@@ -383,6 +386,18 @@ fun HomeScreen(
               }
             }
           }
+        }
+      }
+
+      if (availableUpdate != null) {
+        item(key = "home_update_banner", contentType = "update_banner") {
+          Spacer(modifier = Modifier.height(12.dp))
+          com.example.ui.components.UpdateAvailableBanner(
+            release = availableUpdate,
+            onOpenDetails = onOpenUpdateDetails,
+            onDismissLater = onSnoozeUpdateBanner,
+            modifier = Modifier.padding(horizontal = AzkarDimens.ScreenHorizontal),
+          )
         }
       }
 
