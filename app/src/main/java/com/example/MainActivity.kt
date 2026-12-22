@@ -1214,6 +1214,7 @@ class MainActivity : ComponentActivity() {
                 onSaveSearchQuery = { q ->
                   viewModel.saveListSearch(com.example.viewmodel.ListUiStateMemory.KEY_ADHKAR_MAIN, q)
                 },
+                dhikrFontChoice = settings.dhikrFontChoice,
                 modifier = modifier,
               )
 

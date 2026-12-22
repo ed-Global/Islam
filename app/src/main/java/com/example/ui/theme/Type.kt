@@ -7,6 +7,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.model.DhikrFontChoice
 
 val AmiriFontFamily = FontFamily(
   Font(R.font.amiri, FontWeight.Normal),
@@ -18,7 +19,14 @@ val AmiriQuranFontFamily = FontFamily(
 
 val CairoFontFamily = FontFamily(
   Font(R.font.cairo, FontWeight.Normal),
+  Font(R.font.cairo_bold, FontWeight.Bold),
 )
+
+fun fontFamilyForDhikrChoice(choice: DhikrFontChoice): FontFamily =
+  when (choice) {
+    DhikrFontChoice.AMIRI -> AmiriFontFamily
+    DhikrFontChoice.CAIRO -> CairoFontFamily
+  }
 
 val AppTypography =
   Typography(

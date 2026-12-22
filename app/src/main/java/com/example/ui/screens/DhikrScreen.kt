@@ -131,14 +131,12 @@ import com.example.model.AdhkarCategory
 import com.example.model.AfterPrayerCycleProgress
 import com.example.model.AppSettings
 import com.example.model.DailyAdhkarProgress
-import com.example.model.DhikrFontChoice
 import com.example.model.DhikrInfo
 import com.example.model.DhikrSegment
 import com.example.ui.components.CircularProgressCounterButton
 import com.example.ui.components.DhikrInfoBottomSheet
-import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.AmiriQuranFontFamily
-import com.example.ui.theme.CairoFontFamily
+import com.example.ui.theme.fontFamilyForDhikrChoice
 import com.example.ui.theme.LocalAzkarColors
 import kotlinx.coroutines.delay
 import com.example.util.AFTER_PRAYER_CATEGORY_ID
@@ -219,10 +217,7 @@ fun DhikrScreen(
     label = "overall_dhikr_progress",
   )
 
-  val dhikrFontFamily = when (settings.dhikrFontChoice) {
-    DhikrFontChoice.AMIRI -> AmiriFontFamily
-    DhikrFontChoice.CAIRO -> CairoFontFamily
-  }
+  val dhikrFontFamily = fontFamilyForDhikrChoice(settings.dhikrFontChoice)
 
   if (showIndexSheet) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -426,6 +421,7 @@ fun DhikrScreen(
                 Text(
                   text = entry.text.replace("\n", " "),
                   style = MaterialTheme.typography.bodyMedium,
+                  fontFamily = dhikrFontFamily,
                   color = MaterialTheme.colorScheme.onSurface,
                   maxLines = 2,
                   overflow = TextOverflow.Ellipsis,

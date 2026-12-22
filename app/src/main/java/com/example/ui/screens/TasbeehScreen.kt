@@ -83,12 +83,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.AppSettings
 import com.example.model.DefaultTasbeehPresets
-import com.example.model.DhikrFontChoice
 import com.example.model.TasbeehState
 import com.example.ui.components.ArabesqueHeaderBackground
-import com.example.ui.theme.AmiriFontFamily
-import com.example.ui.theme.CairoFontFamily
 import com.example.ui.theme.LocalAzkarColors
+import com.example.ui.theme.fontFamilyForDhikrChoice
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -116,10 +114,7 @@ fun TasbeehScreen(
   val targetOptions = listOf(33, 100, 500, 1000, 0)
   val isPresetTarget = tasbeehState.target in targetOptions
 
-  val dhikrFontFamily = when (settings.dhikrFontChoice) {
-    DhikrFontChoice.AMIRI -> AmiriFontFamily
-    DhikrFontChoice.CAIRO -> CairoFontFamily
-  }
+  val dhikrFontFamily = fontFamilyForDhikrChoice(settings.dhikrFontChoice)
 
   if (showResetDialog) {
     AlertDialog(
@@ -234,7 +229,12 @@ fun TasbeehScreen(
                   showOptionsSheet = false
                 }
               },
-              label = { Text(preset.text) },
+              label = {
+                Text(
+                  text = preset.text,
+                  fontFamily = if (!preset.isCustom) dhikrFontFamily else null,
+                )
+              },
               colors = FilterChipDefaults.filterChipColors(
                 selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
                 selectedLabelColor = MaterialTheme.colorScheme.primary,

@@ -66,6 +66,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.model.AdhkarCategory
 import com.example.model.AfterPrayerCycleProgress
 import com.example.model.DailyAdhkarProgress
+import com.example.model.DhikrFontChoice
 import com.example.ui.components.ArabesqueHeaderBackground
 import com.example.ui.components.SecurityIntegrityBanner
 import com.example.ui.components.categoryIcon
@@ -73,6 +74,7 @@ import com.example.ui.theme.AdhkarTilePalettes
 import com.example.ui.theme.AmiriQuranFontFamily
 import com.example.ui.theme.AzkarDimens
 import com.example.ui.theme.LocalAzkarColors
+import com.example.ui.theme.fontFamilyForDhikrChoice
 import com.example.util.AFTER_PRAYER_CATEGORY_ID
 import com.example.util.AfterPrayerCycle
 import com.example.util.AfterPrayerCycleHelper
@@ -99,6 +101,7 @@ fun AdhkarScreen(
   initialSearchQuery: String = "",
   onSaveScroll: (Int, Int) -> Unit = { _, _ -> },
   onSaveSearchQuery: (String) -> Unit = {},
+  dhikrFontChoice: DhikrFontChoice = DhikrFontChoice.AMIRI,
   modifier: Modifier = Modifier,
 ) {
   var resumeTick by remember { mutableIntStateOf(0) }
@@ -361,6 +364,7 @@ fun AdhkarScreen(
                   result = result,
                   effectiveCount = effCount,
                   isDone = remaining <= 0,
+                  dhikrFontChoice = dhikrFontChoice,
                   onClick = { onOpenDhikr(result.categoryId, result.itemIndex) },
                   modifier = Modifier.weight(1f),
                 )
@@ -392,6 +396,7 @@ fun AdhkarScreen(
               result = result,
               effectiveCount = effCount,
               isDone = remaining <= 0,
+              dhikrFontChoice = dhikrFontChoice,
               onClick = { onOpenDhikr(result.categoryId, result.itemIndex) },
               modifier = Modifier
                 .fillMaxWidth()
@@ -608,6 +613,7 @@ internal fun SearchResultCard(
   effectiveCount: Int,
   isDone: Boolean,
   onClick: () -> Unit,
+  dhikrFontChoice: DhikrFontChoice = DhikrFontChoice.AMIRI,
   modifier: Modifier = Modifier,
 ) {
   val primary = MaterialTheme.colorScheme.primary
@@ -660,6 +666,7 @@ internal fun SearchResultCard(
       Text(
         text = result.item.text,
         style = MaterialTheme.typography.bodyLarge,
+        fontFamily = fontFamilyForDhikrChoice(dhikrFontChoice),
         color = MaterialTheme.colorScheme.onSurface,
         maxLines = 3,
         overflow = TextOverflow.Ellipsis,

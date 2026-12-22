@@ -23,6 +23,20 @@ object WhatsNewReleases {
 
   val releases: List<WhatsNewRelease> = listOf(
     WhatsNewRelease(
+      versionName = "2.15.3",
+      headline = "تحسين خط Cairo وتوحيد اختيار خط الأذكار",
+      features = listOf(
+        WhatsNewFeature(
+          title = "تفعيل الوزن العريض الحقيقي لخط Cairo",
+          description = "ربط ملف cairo_bold.ttf بوزن FontWeight.Bold داخل CairoFontFamily بجانب الوزن العادي لتحسين وضوح العناوين والنصوص العريضة.",
+        ),
+        WhatsNewFeature(
+          title = "احترام اختيار خط الأذكار في المواضع المتبقية",
+          description = "تطبيق خط الأذكار المختار على نتائج البحث في شاشة الأذكار، وقائمة الفهرس في شاشة الذكر، وخيارات الأذكار الجاهزة في السبحة، مع بقاء الآيات القرآنية بخط Amiri Quran.",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
       versionName = "2.15.2",
       headline = "إشعار التحديثات عبر GitHub Releases",
       features = listOf(
