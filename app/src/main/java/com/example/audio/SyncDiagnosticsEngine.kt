@@ -10,6 +10,7 @@ import com.example.model.AyahTimingEntry
 import com.example.model.toArabicIndicDigits
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -72,6 +73,16 @@ data class TimingDurationMatchResult(
   val matchesWithinHalfPercent: Boolean,
 )
 
+data class PlaybackTailCheckResult(
+  val timingEndMs: Long,
+  val actualDurationMs: Long,
+  val diffMs: Long,
+  val allowedTailMs: Long,
+  val accepted: Boolean,
+  val ruleLabelAr: String,
+  val rejectionReasonAr: String?,
+)
+
 data class SyncAccuracyReport(
   val surahId: Int,
   val surahNameAr: String,
@@ -93,6 +104,9 @@ object SyncDiagnosticsLogic {
 
   const val MAX_ACCEPTABLE_SEEK_ERROR_MS = 150L
   const val MAX_TIMING_DURATION_DIFF_PERCENT = 0.5
+  const val MAX_PLAYBACK_TIMING_OVERRUN_MS = 1_000L
+  const val MIN_PLAYBACK_TAIL_TOLERANCE_MS = 4_000L
+  const val MAX_PLAYBACK_TAIL_RATIO = 0.005
   const val UNAVAILABLE_SYNC_MESSAGE_AR =
     "المزامنة الدقيقة غير متوفرة لهذه السورة مع هذا القارئ"
 
@@ -119,6 +133,80 @@ object SyncDiagnosticsLogic {
       diffPercent = absPct,
       matchesWithinHalfPercent = absPct <= MAX_TIMING_DURATION_DIFF_PERCENT,
     )
+  }
+
+  /**
+   * Asymmetric playback-only tail gate used by the Listen screen (separate from the strict 0.5%
+   * diagnostic gate [evaluateTimingDurationMatch]).
+   *
+   * Thresholds:
+   * - Invalid values: rejected when `timingEndMs <= 0` or `actualDurationMs <= 0`.
+   * - Overrun: rejected when `timingEndMs - actualDurationMs > 1000 ms` ([MAX_PLAYBACK_TIMING_OVERRUN_MS]),
+   *   since timings ending well past the file indicate mismatched edition/reciter or truncated audio.
+   * - Trailing silence/outro: rejected when `actualDurationMs - timingEndMs > max(actualDurationMs * 0.005, 4000 ms)`
+   *   ([MAX_PLAYBACK_TAIL_RATIO], [MIN_PLAYBACK_TAIL_TOLERANCE_MS]), preventing false rejections on short surahs
+   *   with a brief trailing pause while still blocking genuinely mismatched timing sets.
+   */
+  fun evaluateTimingTailForPlayback(
+    timingEndMs: Long,
+    actualDurationMs: Long,
+  ): PlaybackTailCheckResult {
+    if (timingEndMs <= 0L || actualDurationMs <= 0L) {
+      val rule = "قيم غير صالحة (≤ 0 ms)"
+      return PlaybackTailCheckResult(
+        timingEndMs = timingEndMs,
+        actualDurationMs = actualDurationMs,
+        diffMs = 0L,
+        allowedTailMs = 0L,
+        accepted = false,
+        ruleLabelAr = rule,
+        rejectionReasonAr = "نهاية التوقيت ($timingEndMs ms) أو مدة الملف ($actualDurationMs ms) غير صالحة | القاعدة: $rule",
+      )
+    }
+    val diff = timingEndMs - actualDurationMs
+    val allowedTail = maxOf((actualDurationMs * MAX_PLAYBACK_TAIL_RATIO).toLong(), MIN_PLAYBACK_TAIL_TOLERANCE_MS)
+    if (diff > MAX_PLAYBACK_TIMING_OVERRUN_MS) {
+      val rule = "تجاوز نهاية التوقيت > ${MAX_PLAYBACK_TIMING_OVERRUN_MS} ms"
+      return PlaybackTailCheckResult(
+        timingEndMs = timingEndMs,
+        actualDurationMs = actualDurationMs,
+        diffMs = diff,
+        allowedTailMs = allowedTail,
+        accepted = false,
+        ruleLabelAr = rule,
+        rejectionReasonAr = "نهاية التوقيت=$timingEndMs ms | مدة الملف=$actualDurationMs ms | الفرق=+$diff ms | القاعدة: $rule",
+      )
+    }
+    val tailGap = actualDurationMs - timingEndMs
+    if (tailGap > allowedTail) {
+      val rule = "ذيل صوتي > max(0.5%, ${MIN_PLAYBACK_TAIL_TOLERANCE_MS} ms) = $allowedTail ms"
+      return PlaybackTailCheckResult(
+        timingEndMs = timingEndMs,
+        actualDurationMs = actualDurationMs,
+        diffMs = diff,
+        allowedTailMs = allowedTail,
+        accepted = false,
+        ruleLabelAr = rule,
+        rejectionReasonAr = "نهاية التوقيت=$timingEndMs ms | مدة الملف=$actualDurationMs ms | الفرق=-$tailGap ms | القاعدة: $rule",
+      )
+    }
+    return PlaybackTailCheckResult(
+      timingEndMs = timingEndMs,
+      actualDurationMs = actualDurationMs,
+      diffMs = diff,
+      allowedTailMs = allowedTail,
+      accepted = true,
+      ruleLabelAr = "مقبول للتشغيل (تجاوز ≤ ${MAX_PLAYBACK_TIMING_OVERRUN_MS} ms، ذيل ≤ $allowedTail ms)",
+      rejectionReasonAr = null,
+    )
+  }
+
+  /**
+   * Formats a diagnostic line explaining why strict timing validation rejected a surah.
+   */
+  fun formatTimingRejectionLineAr(timingMatch: TimingDurationMatchResult): String {
+    val pct = String.format(java.util.Locale.US, "%.2f", timingMatch.diffPercent)
+    return "نهاية التوقيت=${timingMatch.timingEndMs} ms | مدة الملف=${timingMatch.actualDurationMs} ms | الفرق=${timingMatch.diffMs} ms ($pct%) | القاعدة: فرق ≤ ${MAX_TIMING_DURATION_DIFF_PERCENT}%"
   }
 
   /**
@@ -293,6 +381,9 @@ object SyncDiagnosticsLogic {
           String.format(java.util.Locale.US, "%.2f", tm.diffPercent)
         }%) | مطابقة (<0.5%): ${if (tm.matchesWithinHalfPercent) "نعم" else "لا"}",
       )
+      if (!tm.matchesWithinHalfPercent) {
+        appendLine("سبب رفض المزامنة: ${formatTimingRejectionLineAr(tm)}")
+      }
     }
     if (report.seekPoints.isNotEmpty()) {
       appendLine("--- اختبار التقديم (10 آيات) ---")
@@ -318,13 +409,18 @@ object SyncDiagnosticsLogic {
 
 object SyncDiagnosticsRunner {
 
+  private val extractorDurationCache = ConcurrentHashMap<Triple<String, Long, Long>, Long>()
+
   /**
    * Computes true audio duration in ms by scanning actual frame timestamps via MediaExtractor.
+   * Cached in memory by `(path, sizeBytes, lastModifiedMs)` to avoid repeated heavy scans.
    */
   fun measureExtractorDurationMs(file: File): Long {
     if (!file.isFile) return 0L
+    val cacheKey = Triple(file.absolutePath, file.length(), file.lastModified())
+    extractorDurationCache[cacheKey]?.let { return it }
     val extractor = MediaExtractor()
-    return try {
+    val measured = try {
       extractor.setDataSource(file.absolutePath)
       var trackIndex = -1
       for (i in 0 until extractor.trackCount) {
@@ -350,6 +446,10 @@ object SyncDiagnosticsRunner {
     } finally {
       runCatching { extractor.release() }
     }
+    if (measured > 0L) {
+      extractorDurationCache[cacheKey] = measured
+    }
+    return measured
   }
 
   /**

@@ -1,8 +1,11 @@
 package com.example.audio
 
+import com.example.model.AudioPlayerUiState
 import com.example.model.AudioRepeatMode
 import com.example.model.AyahTimingEntry
+import com.example.model.DownloadedSurahAudio
 import com.example.model.LastListenSnapshot
+import com.example.model.QuranReciterMoshaf
 import com.example.model.toArabicIndicDigits
 
 /**
@@ -469,5 +472,108 @@ object PlayPauseDecisionLogic {
     } else {
       PlayPauseAction.REPREPARE_AND_PLAY
     }
+  }
+}
+
+enum class PendingPlaybackIntent {
+  NONE,
+  PLAY,
+  PAUSE,
+}
+
+enum class ListenMissingTimingsAction {
+  FALLBACK_PER_AYAH_ONLINE,
+  SHOW_OFFLINE_MESSAGE,
+  SHOW_UNAVAILABLE_MESSAGE,
+}
+
+object ListenSyncStateLogic {
+
+  const val OFFLINE_SYNC_UNAVAILABLE_MESSAGE_AR =
+    "المزامنة غير متاحة دون اتصال: حمّل توقيتات الآيات أو الملف الصوتي بنمط آية بآية عند توفر الإنترنت."
+
+  /**
+   * Pure atomic state merge used by `launchTimingsPrefetch`.
+   * Touches ONLY sync fields (`activeAyahTimings`, `activeAyahId`, `activeWordIndex`,
+   * `isRecitingBasmalah`, `syncUnavailableReason`) and never overwrites live playback fields
+   * (`isBuffering`, `isPlaying`, `durationMs`, `currentPositionMs`, `loadingSurahId`, `loadingAyahId`).
+   */
+  fun mergePrefetchedSyncIntoUiState(
+    current: AudioPlayerUiState,
+    isGenerationCurrent: Boolean,
+    expectedSurahId: Int,
+    expectedReciterKey: String,
+    currentReciterKey: String,
+    timings: List<AyahTimingEntry>,
+    unavailableReason: String?,
+  ): AudioPlayerUiState {
+    if (!isGenerationCurrent) return current
+    if (current.activeSurahId != expectedSurahId) return current
+    if (currentReciterKey != expectedReciterKey) return current
+    if (current.isPerAyahLocalPlayback) return current
+
+    return if (timings.isNotEmpty()) {
+      val synced = QuranAudioLogic.resolveSyncedAyahPosition(
+        surahId = expectedSurahId,
+        timings = timings,
+        positionMs = current.currentPositionMs,
+      )
+      current.copy(
+        activeAyahTimings = timings,
+        activeAyahId = synced?.ayahId,
+        activeWordIndex = synced?.activeWordIndex,
+        isRecitingBasmalah = synced?.isRecitingBasmalah ?: false,
+        syncUnavailableReason = null,
+      )
+    } else {
+      current.copy(
+        activeAyahTimings = emptyList(),
+        activeAyahId = null,
+        activeWordIndex = null,
+        isRecitingBasmalah = false,
+        syncUnavailableReason = unavailableReason,
+      )
+    }
+  }
+
+  /**
+   * Decides what the Listen screen should do when neither local nor freshly fetched timings
+   * are available for the active surah/reciter.
+   */
+  fun resolveListenMissingTimingsAction(
+    isOfflineMode: Boolean,
+    isNetworkAvailable: Boolean,
+    isPlayingLocalFile: Boolean,
+    supportsPerAyah: Boolean,
+  ): ListenMissingTimingsAction {
+    val online = !isOfflineMode && isNetworkAvailable
+    if (!online) return ListenMissingTimingsAction.SHOW_OFFLINE_MESSAGE
+    if (!isPlayingLocalFile && supportsPerAyah) {
+      return ListenMissingTimingsAction.FALLBACK_PER_AYAH_ONLINE
+    }
+    return ListenMissingTimingsAction.SHOW_UNAVAILABLE_MESSAGE
+  }
+
+  /**
+   * Safely links a downloaded surah item to a reciter entry for timing prefetch when the exact
+   * key match is unavailable, without ever associating a different reciter's timings.
+   */
+  fun resolveReciterForDownloadedPlayback(
+    reciters: List<QuranReciterMoshaf>,
+    item: DownloadedSurahAudio,
+    selectedReciterKey: String,
+  ): QuranReciterMoshaf? {
+    reciters.firstOrNull { it.key == item.reciterKey }?.let { return it }
+    if (item.reciterName.isNotBlank()) {
+      reciters.firstOrNull {
+        it.reciterName == item.reciterName &&
+          (item.riwayahName.isBlank() || it.riwayahName == item.riwayahName)
+      }?.let { return it }
+      reciters.firstOrNull { it.reciterName == item.reciterName }?.let { return it }
+    }
+    if (selectedReciterKey == item.reciterKey) {
+      return reciters.firstOrNull { it.key == selectedReciterKey }
+    }
+    return null
   }
 }

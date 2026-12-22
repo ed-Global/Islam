@@ -1322,6 +1322,18 @@ class QuranAudioRepository(appContext: Context) {
   }
 
   /**
+   * Checks whether [timings] pass the asymmetric playback tail check for [localFile].
+   */
+  suspend fun validateTimingTailForPlayback(
+    localFile: File,
+    timings: List<AyahTimingEntry>,
+  ): com.example.audio.PlaybackTailCheckResult = withContext(Dispatchers.IO) {
+    val timingEnd = timings.maxOfOrNull { it.endMs } ?: 0L
+    val actualDur = com.example.audio.SyncDiagnosticsRunner.measureExtractorDurationMs(localFile)
+    com.example.audio.SyncDiagnosticsLogic.evaluateTimingTailForPlayback(timingEnd, actualDur)
+  }
+
+  /**
    * Estimates the total full-Quran download size for per-ayah files by probing real file sizes
    * of Surah Al-Fatihah (7 ayahs) from the reciter's actual per-ayah source.
    */

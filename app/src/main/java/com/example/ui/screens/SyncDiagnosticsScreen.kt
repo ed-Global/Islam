@@ -278,6 +278,12 @@ fun SyncDiagnosticsScreen(
                   "نهاية التوقيتات مقابل الفعلية",
                   "${tm.diffMs} ms (${String.format(java.util.Locale.US, "%.2f", tm.diffPercent)}٪) • ${if (tm.matchesWithinHalfPercent) "مطابق" else "غير مطابق"}",
                 )
+                if (!tm.matchesWithinHalfPercent) {
+                  DiagRow(
+                    "سبب رفض المزامنة",
+                    SyncDiagnosticsLogic.formatTimingRejectionLineAr(tm),
+                  )
+                }
               }
 
               HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))

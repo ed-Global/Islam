@@ -157,6 +157,7 @@ fun QuranListenScreen(
   onResumeLastListen: () -> Unit,
   onPause: () -> Unit,
   onResume: () -> Unit,
+  onPlayPauseToggle: (() -> Unit)? = null,
   onSeekTo: (Long) -> Unit,
   onSeekRelative: (Long) -> Unit,
   onPlayPrevSurah: () -> Unit,
@@ -1341,13 +1342,17 @@ fun QuranListenScreen(
 
           Surface(
             onClick = {
-              when {
-                audioState.activeSurahId == null -> {
-                  val first = surahs.firstOrNull()
-                  if (first != null) onPlaySurah(first.id, first.nameAr)
+              if (onPlayPauseToggle != null) {
+                onPlayPauseToggle()
+              } else {
+                when {
+                  audioState.activeSurahId == null -> {
+                    val first = surahs.firstOrNull()
+                    if (first != null) onPlaySurah(first.id, first.nameAr)
+                  }
+                  audioState.isPlaying || audioState.isBuffering -> onPause()
+                  else -> onResume()
                 }
-                audioState.isPlaying -> onPause()
-                else -> onResume()
               }
             },
             shape = CircleShape,

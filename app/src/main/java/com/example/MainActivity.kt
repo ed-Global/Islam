@@ -888,6 +888,13 @@ class MainActivity : ComponentActivity() {
             onResumeLastListen = viewModel::resumeLastListenAudio,
             onPause = viewModel::pauseAudioPlayback,
             onResume = viewModel::resumeAudioPlayback,
+            onPlayPauseToggle = {
+              val first = surahSummaries.firstOrNull()
+              viewModel.toggleAudioPlayPause(
+                fallbackSurahId = first?.id,
+                fallbackSurahNameAr = first?.nameAr.orEmpty(),
+              )
+            },
             onSeekTo = viewModel::seekAudioPlayback,
             onSeekRelative = viewModel::seekAudioRelative,
             onPlayPrevSurah = viewModel::playPreviousSurahAudio,
