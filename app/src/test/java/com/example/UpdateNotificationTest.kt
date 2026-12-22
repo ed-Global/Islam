@@ -205,4 +205,75 @@ class UpdateNotificationTest {
     assertEquals(BuildConfig.VERSION_NAME, firstWhatsNew.versionName)
     assertEquals(firstWhatsNew.versionName, WhatsNewReleases.forVersion(BuildConfig.VERSION_NAME).versionName)
   }
+
+  @Test
+  fun parseLatestReleaseJson_extractsVersionFromApkOrTitleWhenTagIsNonNumeric() {
+    val nonNumericTagWithApk = """
+      {
+        "tag_name": "Latest_versions",
+        "name": "Azkari",
+        "draft": false,
+        "prerelease": false,
+        "html_url": "https://github.com/ed-Global/Islam/releases/tag/Latest_versions",
+        "body": "أذكاري",
+        "assets": [
+          {
+            "name": "azkariv2.15.3.apk",
+            "browser_download_url": "https://github.com/ed-Global/Islam/releases/download/Latest_versions/azkariv2.15.3.apk"
+          }
+        ]
+      }
+    """.trimIndent()
+
+    // Older app detects update 2.15.3 from APK filename
+    val available = UpdateLogic.parseLatestReleaseJson(nonNumericTagWithApk, "2.15.2")
+    assertTrue(available is UpdateCheckResult.UpdateAvailable)
+    val release = (available as UpdateCheckResult.UpdateAvailable).release
+    assertEquals("2.15.3", release.versionName)
+    assertEquals("Latest_versions", release.rawTagName)
+    assertTrue(release.isApkAsset)
+    assertEquals(
+      "https://github.com/ed-Global/Islam/releases/download/Latest_versions/azkariv2.15.3.apk",
+      release.downloadUrl,
+    )
+
+    // Same version reports up to date instead of invalid response error
+    assertEquals(
+      UpdateCheckResult.UpToDate,
+      UpdateLogic.parseLatestReleaseJson(nonNumericTagWithApk, "2.15.3"),
+    )
+
+    // Title fallback when tag and asset names have no version
+    val titleFallbackJson = """
+      {
+        "tag_name": "Latest_versions",
+        "name": "Azkari v2.16.0",
+        "draft": false,
+        "prerelease": false,
+        "html_url": "https://github.com/ed-Global/Islam/releases/tag/Latest_versions",
+        "assets": [
+          {
+            "name": "app-release.apk",
+            "browser_download_url": "https://github.com/ed-Global/Islam/releases/download/Latest_versions/app-release.apk"
+          }
+        ]
+      }
+    """.trimIndent()
+    val fromTitle = UpdateLogic.parseLatestReleaseJson(titleFallbackJson, "2.15.3")
+    assertTrue(fromTitle is UpdateCheckResult.UpdateAvailable)
+    assertEquals("2.16.0", (fromTitle as UpdateCheckResult.UpdateAvailable).release.versionName)
+
+    // No valid version anywhere still returns an error safely
+    val noVersionAnywhere = """
+      {
+        "tag_name": "Latest_versions",
+        "name": "Azkari",
+        "draft": false,
+        "prerelease": false,
+        "html_url": "https://github.com/ed-Global/Islam/releases/tag/Latest_versions",
+        "assets": []
+      }
+    """.trimIndent()
+    assertTrue(UpdateLogic.parseLatestReleaseJson(noVersionAnywhere, "2.15.3") is UpdateCheckResult.Error)
+  }
 }

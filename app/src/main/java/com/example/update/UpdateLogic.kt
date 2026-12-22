@@ -29,10 +29,16 @@ sealed class UpdateCheckResult {
 object UpdateLogic {
 
   private val VERSION_NUMBER_REGEX = Regex("^([0-9]+(?:\\.[0-9]+)*)(?:[+-].*)?$")
+  private val EMBEDDED_VERSION_REGEX = Regex("(?<![0-9.])([0-9]+\\.[0-9]+(?:\\.[0-9]+)*)(?![0-9.])")
   private val MARKDOWN_LINK_REGEX = Regex("\\[([^\\]]+)]\\(([^)]+)\\)")
   private val MARKDOWN_HEADER_REGEX = Regex("(?m)^\\s{0,3}#{1,6}\\s*")
   private val MARKDOWN_EMPHASIS_REGEX = Regex("(\\*\\*|__|\\*|_|`+)")
   private val MULTI_BLANK_LINES_REGEX = Regex("\\n{3,}")
+
+  private data class PickedApkAsset(
+    val name: String,
+    val url: String,
+  )
 
   fun stripVersionPrefix(rawTag: String): String {
     val trimmed = rawTag.trim()
@@ -62,6 +68,31 @@ object UpdateLogic {
       parsed.add(value)
     }
     return parsed
+  }
+
+  /**
+   * Finds a dotted numeric version inside an asset name (e.g. `azkariv2.15.3.apk` -> `2.15.3`)
+   * or a release title (e.g. `Azkari v2.15.3` -> `2.15.3`).
+   */
+  fun extractEmbeddedVersion(raw: String?): String? {
+    if (raw.isNullOrBlank()) return null
+    val cleaned = raw.trim().replace(Regex("\\.apk$", RegexOption.IGNORE_CASE), "")
+    val match = EMBEDDED_VERSION_REGEX.find(cleaned) ?: return null
+    val candidate = match.groupValues[1]
+    return candidate.takeIf { parseVersionParts(it) != null }
+  }
+
+  private fun resolveReleaseVersion(
+    rawTag: String,
+    apkAssetName: String?,
+    releaseTitle: String,
+  ): String? {
+    if (rawTag.isNotEmpty() && parseVersionParts(rawTag) != null) {
+      return stripVersionPrefix(rawTag)
+    }
+    extractEmbeddedVersion(apkAssetName)?.let { return it }
+    extractEmbeddedVersion(releaseTitle)?.let { return it }
+    return null
   }
 
   /**
@@ -142,24 +173,30 @@ object UpdateLogic {
         return UpdateCheckResult.Skipped
       }
       val rawTag = root.optString("tag_name", "").trim()
-      if (rawTag.isEmpty() || parseVersionParts(rawTag) == null) {
-        return UpdateCheckResult.Error("استجابة التحديث غير صالحة.")
-      }
-      if (!isRemoteVersionNewer(rawTag, currentVersion)) {
+      val rawTitle = root.optString("name", "").trim()
+      val pickedApk = pickBestApkAsset(root.optJSONArray("assets"))
+
+      val cleanVersion = resolveReleaseVersion(
+        rawTag = rawTag,
+        apkAssetName = pickedApk?.name,
+        releaseTitle = rawTitle,
+      ) ?: return UpdateCheckResult.Error(
+        "تعذر قراءة رقم الإصدار من GitHub. سمِّ الوسم (Tag) برقم الإصدار مثل v2.15.3.",
+      )
+
+      if (!isRemoteVersionNewer(cleanVersion, currentVersion)) {
         return UpdateCheckResult.UpToDate
       }
       val htmlUrl = root.optString("html_url", "").trim()
       val safeHtmlUrl = htmlUrl.takeIf { isAllowedGitHubHttpsUrl(it) }.orEmpty()
 
-      val (apkUrl, hasApk) = pickBestApkAssetUrl(root.optJSONArray("assets"))
       val downloadUrl = when {
-        hasApk && apkUrl != null -> apkUrl
+        pickedApk != null -> pickedApk.url
         safeHtmlUrl.isNotEmpty() -> safeHtmlUrl
         else -> return UpdateCheckResult.Error("رابط التحديث غير موثوق أو غير متوفر.")
       }
 
-      val cleanVersion = stripVersionPrefix(rawTag)
-      val releaseTitle = root.optString("name", "").trim().ifBlank { "الإصدار $cleanVersion" }
+      val releaseTitle = rawTitle.ifBlank { "الإصدار $cleanVersion" }
       val plainNotes = sanitizeReleaseNotesToPlainText(
         if (root.isNull("body")) null else root.optString("body", ""),
       )
@@ -167,11 +204,11 @@ object UpdateLogic {
       UpdateCheckResult.UpdateAvailable(
         ReleaseInfo(
           versionName = cleanVersion,
-          rawTagName = rawTag,
+          rawTagName = rawTag.ifBlank { cleanVersion },
           title = releaseTitle,
           releaseNotesPlain = plainNotes,
           downloadUrl = downloadUrl,
-          isApkAsset = hasApk && apkUrl != null,
+          isApkAsset = pickedApk != null,
           htmlUrl = safeHtmlUrl,
         ),
       )
@@ -180,23 +217,24 @@ object UpdateLogic {
     }
   }
 
-  private fun pickBestApkAssetUrl(assets: JSONArray?): Pair<String?, Boolean> {
-    if (assets == null || assets.length() == 0) return null to false
-    var firstApkUrl: String? = null
+  private fun pickBestApkAsset(assets: JSONArray?): PickedApkAsset? {
+    if (assets == null || assets.length() == 0) return null
+    var firstApk: PickedApkAsset? = null
     for (i in 0 until assets.length()) {
       val item = assets.optJSONObject(i) ?: continue
       val assetName = item.optString("name", "").trim()
       val url = item.optString("browser_download_url", "").trim()
       if (!assetName.endsWith(".apk", ignoreCase = true)) continue
       if (!isAllowedGitHubHttpsUrl(url)) continue
+      val candidate = PickedApkAsset(name = assetName, url = url)
       if (assetName.contains("release", ignoreCase = true)) {
-        return url to true
+        return candidate
       }
-      if (firstApkUrl == null) {
-        firstApkUrl = url
+      if (firstApk == null) {
+        firstApk = candidate
       }
     }
-    return if (firstApkUrl != null) firstApkUrl to true else null to false
+    return firstApk
   }
 
   fun shouldRunAutomaticCheck(
