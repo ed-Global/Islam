@@ -45,7 +45,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Remove
@@ -188,8 +187,6 @@ fun SettingsScreen(
   onToggleAutoUpdateCheck: (Boolean) -> Unit = {},
   onCheckForUpdatesManually: () -> Unit = {},
   onOpenUpdateDialog: () -> Unit = {},
-  analyticsEnabled: Boolean = true,
-  onToggleAnalyticsEnabled: (Boolean) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -1694,22 +1691,6 @@ fun SettingsScreen(
         }
       }
 
-      val privacySection: @Composable (Modifier) -> Unit = { sectionModifier ->
-        SettingsSectionCard(
-          title = "الخصوصية",
-          icon = Icons.Rounded.Lock,
-          modifier = sectionModifier.testTag("settings_privacy_section"),
-        ) {
-          SettingsSwitchRow(
-            title = "المشاركة في الإحصاءات المجهولة",
-            subtitle = com.example.analytics.AnalyticsConfig.PRIVACY_NOTICE_AR,
-            checked = analyticsEnabled,
-            onCheckedChange = onToggleAnalyticsEnabled,
-            testTag = "privacy_anonymous_analytics_switch",
-          )
-        }
-      }
-
       val aboutSection: @Composable (Modifier) -> Unit = { sectionModifier ->
         SettingsSectionCard(
           title = "حول التطبيق",
@@ -2023,10 +2004,9 @@ fun SettingsScreen(
       val showAudio = matches("القرآن", "الصوت", "المحمّل", "تنزيل", "حذف", "ذاكرة")
       val showAmbient = matches("خلفية", "استماع", "هادئ", "ملء الشاشة", "قرآن")
       val showData = matches("البيانات", "نسخ", "احتياطي", "استعادة", "تصفير", "السبحة", "حذف")
-      val showPrivacy = matches("الخصوصية", "إحصاءات", "احصاءات", "مجهول", "مشاركة", "بيانات", "عدد المستخدمين")
       val showAbout = matches("حول", "التطبيق", "إصدار", "تحديث", "تحديثات", "سياسة", "مشاركة", "تواصل")
       val anyMatch = showAppearance || showNotifications || showPrayer || showIqama ||
-        showBehavior || showAudio || showAmbient || showData || showPrivacy || showAbout
+        showBehavior || showAudio || showAmbient || showData || showAbout
 
       LazyColumn(
         state = listState,
@@ -2159,7 +2139,6 @@ fun SettingsScreen(
               ) {
                 downloadedAudioSection(Modifier.fillMaxWidth())
                 ambientBackgroundSection(Modifier.fillMaxWidth())
-                privacySection(Modifier.fillMaxWidth())
                 aboutSection(Modifier.fillMaxWidth())
               }
               dataSection(Modifier.weight(1f))
@@ -2223,14 +2202,6 @@ fun SettingsScreen(
             }
             item(key = "settings_data", contentType = "settings_data") {
               dataSection(Modifier.padding(horizontal = 16.dp))
-            }
-          }
-          if (showPrivacy) {
-            item(key = "settings_group_privacy") {
-              SettingsGroupHeader("الخصوصية", Icons.Rounded.Lock)
-            }
-            item(key = "settings_privacy", contentType = "settings_privacy") {
-              privacySection(Modifier.padding(horizontal = 16.dp))
             }
           }
           if (showAbout) {

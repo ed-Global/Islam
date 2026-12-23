@@ -118,8 +118,8 @@ class AnonymousAnalyticsTest {
         anonKey = testAnonKey,
       ),
     )
-    // User toggle disabled skips
-    assertFalse(
+    // User toggle cannot disable always-on analytics
+    assertTrue(
       AnonymousAnalyticsLogic.shouldSendPing(
         featureEnabled = true,
         userEnabled = false,
@@ -144,8 +144,8 @@ class AnonymousAnalyticsTest {
         anonKey = testAnonKey,
       ),
     )
-    // Offline mode enabled skips
-    assertFalse(
+    // Offline mode enabled still sends when network is available
+    assertTrue(
       AnonymousAnalyticsLogic.shouldSendPing(
         featureEnabled = true,
         userEnabled = true,
@@ -257,18 +257,16 @@ class AnonymousAnalyticsTest {
     assertEquals(firstId, secondId)
     assertEquals(firstId, UUID.fromString(firstId).toString())
 
-    // Skips in offline mode
-    assertFalse(manager.sendDailyPingIfNeeded(isOfflineMode = true, isNetworkAvailable = true))
+    // No real network skips
+    assertFalse(manager.sendDailyPingIfNeeded(isOfflineMode = false, isNetworkAvailable = false))
     assertEquals(0, sendCount)
 
-    // Skips when user toggle is disabled
+    // Calling setEnabled(false) keeps analytics always active
     manager.setEnabled(false)
-    assertFalse(manager.sendDailyPingIfNeeded(isOfflineMode = false, isNetworkAvailable = true))
-    assertEquals(0, sendCount)
+    assertTrue(manager.uiState.value.enabled)
 
-    // Re-enable -> sends once on day 1; 409 counts as success
-    manager.setEnabled(true)
-    assertTrue(manager.sendDailyPingIfNeeded(isOfflineMode = false, isNetworkAvailable = true))
+    // Sends once on day 1 even when offline mode is enabled (with real network); 409 counts as success
+    assertTrue(manager.sendDailyPingIfNeeded(isOfflineMode = true, isNetworkAvailable = true))
     assertEquals(1, sendCount)
     assertEquals("https://example-project.supabase.co/rest/v1/app_pings", lastUrl)
     assertEquals(testAnonKey, lastHeaders["apikey"])

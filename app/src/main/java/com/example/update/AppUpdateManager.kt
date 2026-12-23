@@ -143,8 +143,8 @@ class AppUpdateManager(
   }
 
   /**
-   * Runs a silent background check at most once per 24 hours when enabled, online, and not in
-   * offline mode. All errors (network, HTTP 403 rate limit, malformed JSON) are silently ignored.
+   * Runs a silent background check at most once per 24 hours when enabled and online (even if
+   * offline mode is on). All errors (network, HTTP 403 rate limit, malformed JSON) are silently ignored.
    */
   suspend fun checkAutomaticallyIfNeeded(
     isOfflineMode: Boolean,
@@ -172,8 +172,8 @@ class AppUpdateManager(
   }
 
   /**
-   * Runs an explicit user-triggered check regardless of the auto-check toggle or 24-hour window,
-   * and exposes a clear Arabic status message for the Settings UI.
+   * Runs an explicit user-triggered check regardless of the auto-check toggle, offline mode, or
+   * 24-hour window, and exposes a clear Arabic status message for the Settings UI.
    */
   suspend fun checkManually(
     isOfflineMode: Boolean,
@@ -190,18 +190,6 @@ class AppUpdateManager(
         )
       }
       return UpdateCheckResult.Skipped
-    }
-    if (isOfflineMode) {
-      val msg = "وضع عدم الاتصال مفعّل. أوقفه أولًا للتحقق من التحديثات."
-      _uiState.update {
-        it.copy(
-          isCheckingManually = false,
-          manualCheckMessage = msg,
-          manualCheckFoundUpdate = false,
-          manualCheckIsError = true,
-        )
-      }
-      return UpdateCheckResult.Error(msg)
     }
     if (!isNetworkAvailable) {
       val msg = "لا يوجد اتصال بالإنترنت. تحقق من الشبكة ثم حاول مجددًا."

@@ -246,7 +246,8 @@ object UpdateLogic {
     nowMs: Long,
     intervalMs: Long = UpdateConfig.CHECK_INTERVAL_MS,
   ): Boolean {
-    if (!featureEnabled || !autoCheckEnabled || isOfflineMode || !isNetworkAvailable) {
+    // Runs even when offline mode is enabled as long as there is an active network connection.
+    if (!featureEnabled || !autoCheckEnabled || !isNetworkAvailable) {
       return false
     }
     if (lastCheckedAtMs <= 0L) return true

@@ -50,15 +50,16 @@ object AnonymousAnalyticsLogic {
 
   fun shouldSendPing(
     featureEnabled: Boolean,
-    userEnabled: Boolean,
-    isOfflineMode: Boolean,
+    userEnabled: Boolean = true,
+    isOfflineMode: Boolean = false,
     isNetworkAvailable: Boolean,
     lastSentDayKey: String,
     todayDayKey: String,
     baseUrl: String = AnalyticsConfig.SUPABASE_URL,
     anonKey: String = AnalyticsConfig.SUPABASE_ANON_KEY,
   ): Boolean {
-    if (!featureEnabled || !userEnabled || isOfflineMode || !isNetworkAvailable) {
+    // Always active when feature flag is on, including in offline mode (requires actual network).
+    if (!featureEnabled || !isNetworkAvailable) {
       return false
     }
     if (!AnalyticsConfig.isConfigured(baseUrl = baseUrl, anonKey = anonKey)) {

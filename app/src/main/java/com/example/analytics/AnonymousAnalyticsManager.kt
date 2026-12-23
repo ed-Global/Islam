@@ -64,20 +64,15 @@ class AnonymousAnalyticsManager(
   private val _uiState = MutableStateFlow(AnonymousAnalyticsUiState())
   val uiState: StateFlow<AnonymousAnalyticsUiState> = _uiState.asStateFlow()
 
-  val enabledFlow: Flow<Boolean> = context.appAnalyticsDataStore.data.map { prefs ->
-    prefs[Keys.ANALYTICS_ENABLED] ?: true
-  }
+  val enabledFlow: Flow<Boolean> = context.appAnalyticsDataStore.data.map { true }
 
   suspend fun syncStateFromStore() {
-    val enabled = enabledFlow.first()
-    _uiState.update { it.copy(enabled = enabled) }
+    _uiState.update { it.copy(enabled = true) }
   }
 
   suspend fun setEnabled(enabled: Boolean) {
-    context.appAnalyticsDataStore.edit { prefs ->
-      prefs[Keys.ANALYTICS_ENABLED] = enabled
-    }
-    _uiState.update { it.copy(enabled = enabled) }
+    // Anonymous analytics is always active; keep key untouched and UI state true.
+    _uiState.update { it.copy(enabled = true) }
   }
 
   suspend fun getOrCreateInstallId(): String {
@@ -110,8 +105,7 @@ class AnonymousAnalyticsManager(
     mutex.withLock {
       try {
         val prefs = context.appAnalyticsDataStore.data.first()
-        val userEnabled = prefs[Keys.ANALYTICS_ENABLED] ?: true
-        _uiState.update { it.copy(enabled = userEnabled) }
+        _uiState.update { it.copy(enabled = true) }
 
         val installId = getOrCreateInstallId()
         val lastSentDay = prefs[Keys.LAST_SENT_DAY].orEmpty()
@@ -121,7 +115,7 @@ class AnonymousAnalyticsManager(
 
         val shouldSend = AnonymousAnalyticsLogic.shouldSendPing(
           featureEnabled = featureEnabledProvider(),
-          userEnabled = userEnabled,
+          userEnabled = true,
           isOfflineMode = isOfflineMode,
           isNetworkAvailable = isNetworkAvailable,
           lastSentDayKey = lastSentDay,

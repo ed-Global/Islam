@@ -229,7 +229,6 @@ class MainActivity : ComponentActivity() {
       val activeAmbientTafsirMap by viewModel.activeAmbientTafsirMap.collectAsStateWithLifecycle()
       val dailyTasksState by viewModel.dailyTasksState.collectAsStateWithLifecycle()
       val updateUiState by viewModel.updateUiState.collectAsStateWithLifecycle()
-      val analyticsUiState by viewModel.analyticsUiState.collectAsStateWithLifecycle()
       var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
 
       val snackbarHostState = remember { SnackbarHostState() }
@@ -1285,8 +1284,6 @@ class MainActivity : ComponentActivity() {
                   onToggleAutoUpdateCheck = viewModel::setAutoUpdateCheckEnabled,
                   onCheckForUpdatesManually = viewModel::checkForUpdatesManually,
                   onOpenUpdateDialog = { showUpdateDialog = true },
-                  analyticsEnabled = analyticsUiState.enabled,
-                  onToggleAnalyticsEnabled = viewModel::setAnalyticsEnabled,
                   modifier = modifier,
                 )
 

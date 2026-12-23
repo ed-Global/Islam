@@ -135,7 +135,7 @@ class UpdateNotificationTest {
     assertTrue(UpdateLogic.shouldRunAutomaticCheck(true, true, false, true, 0L, t0))
     assertFalse(UpdateLogic.shouldRunAutomaticCheck(true, true, false, true, t0, t0 + dayMs - 1L))
     assertTrue(UpdateLogic.shouldRunAutomaticCheck(true, true, false, true, t0, t0 + dayMs))
-    assertFalse(UpdateLogic.shouldRunAutomaticCheck(true, true, isOfflineMode = true, isNetworkAvailable = true, 0L, t0))
+    assertTrue(UpdateLogic.shouldRunAutomaticCheck(true, true, isOfflineMode = true, isNetworkAvailable = true, 0L, t0))
     assertFalse(UpdateLogic.shouldRunAutomaticCheck(true, true, isOfflineMode = false, isNetworkAvailable = false, 0L, t0))
     assertFalse(UpdateLogic.shouldRunAutomaticCheck(true, autoCheckEnabled = false, false, true, 0L, t0))
     assertFalse(UpdateLogic.shouldRunAutomaticCheck(featureEnabled = false, true, false, true, 0L, t0))
