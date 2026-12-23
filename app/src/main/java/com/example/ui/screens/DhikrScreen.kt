@@ -135,9 +135,10 @@ import com.example.model.DhikrInfo
 import com.example.model.DhikrSegment
 import com.example.ui.components.CircularProgressCounterButton
 import com.example.ui.components.DhikrInfoBottomSheet
-import com.example.ui.theme.AmiriQuranFontFamily
 import com.example.ui.theme.fontFamilyForDhikrChoice
+import com.example.ui.theme.fontFamilyForQuranChoice
 import com.example.ui.theme.LocalAzkarColors
+import com.example.util.QuranDisplayTextFormatter
 import kotlinx.coroutines.delay
 import com.example.util.AFTER_PRAYER_CATEGORY_ID
 import com.example.util.AfterPrayerCycle
@@ -903,17 +904,18 @@ fun DhikrScreen(
                   Spacer(modifier = Modifier.height(20.dp))
 
                   if (animatedItem.segments.isNotEmpty()) {
-                    val styledText = remember(animatedItem, dhikrFontFamily, settings.dhikrFontSizeSp) {
+                    val quranFontFamily = fontFamilyForQuranChoice(settings.dhikrFontChoice)
+                    val styledText = remember(animatedItem, dhikrFontFamily, quranFontFamily, settings.dhikrFontChoice, settings.dhikrFontSizeSp) {
                       buildAnnotatedString {
                         animatedItem.segments.forEach { seg ->
                           when (seg) {
                             is DhikrSegment.QuranVerse -> withStyle(
                               SpanStyle(
-                                fontFamily = AmiriQuranFontFamily,
+                                fontFamily = quranFontFamily,
                                 fontSize = (settings.dhikrFontSizeSp + 1f).sp,
                               ),
                             ) {
-                              append(seg.text)
+                              append(QuranDisplayTextFormatter.formatForQuranDisplay(seg.text, settings.dhikrFontChoice))
                             }
                             is DhikrSegment.PlainText -> withStyle(
                               SpanStyle(

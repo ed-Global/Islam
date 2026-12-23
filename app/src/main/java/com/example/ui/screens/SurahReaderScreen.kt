@@ -148,10 +148,11 @@ import com.example.ui.components.SavedDownloadsBottomSheet
 import com.example.ui.components.SleepTimerBottomSheet
 import com.example.ui.components.SleepTimerStatusBar
 import com.example.ui.theme.AmiriFontFamily
-import com.example.ui.theme.AmiriQuranFontFamily
 import com.example.ui.theme.AzkarDimens
 import com.example.ui.theme.CairoFontFamily
 import com.example.ui.theme.LocalAzkarColors
+import com.example.ui.theme.fontFamilyForQuranChoice
+import com.example.util.QuranDisplayTextFormatter
 import com.example.viewmodel.normalizeArabicForSearch
 import java.util.Locale
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -724,8 +725,8 @@ fun SurahReaderScreen(
                       .padding(bottom = 4.dp),
                   ) {
                     Text(
-                      text = basmalah,
-                      fontFamily = AmiriQuranFontFamily,
+                      text = QuranDisplayTextFormatter.formatForQuranDisplay(basmalah, settings.dhikrFontChoice),
+                      fontFamily = fontFamilyForQuranChoice(settings.dhikrFontChoice),
                       fontSize = (settings.dhikrFontSizeSp + 2f).coerceIn(22f, 44f).sp,
                       lineHeight = ((settings.dhikrFontSizeSp + 2f) * 1.9f).sp,
                       color = LocalAzkarColors.current.gold,
@@ -790,6 +791,7 @@ fun SurahReaderScreen(
                     loadingAyahId = loadingAyahIdForSurah,
                     bookmarkedAyahIds = bookmarkedAyahIds,
                     fontSizeSp = settings.dhikrFontSizeSp,
+                    fontChoice = settings.dhikrFontChoice,
                     onTapAyah = onSelectAyah,
                     onLongPressAyah = { ayahId ->
                       onAyahLongPressHaptic()
@@ -1098,6 +1100,7 @@ fun SurahReaderScreen(
           surahNameAr = lpSurahName,
           verse = longPressedVerse,
           isBookmarked = bookmarkedAyahIds.contains(longPressedVerse.id),
+          quranFontChoice = settings.dhikrFontChoice,
           onDismiss = { longPressedAyahId = null },
           onPlayFromHere = {
             longPressedAyahId = null
@@ -1329,8 +1332,8 @@ fun SurahReaderScreen(
               modifier = Modifier.fillMaxWidth(),
             ) {
               Text(
-                text = "${activeVerse.text} ﴿${toArabicIndicDigits(activeVerse.id)}﴾",
-                fontFamily = AmiriQuranFontFamily,
+                text = "${QuranDisplayTextFormatter.formatForQuranDisplay(activeVerse.text, settings.dhikrFontChoice)} ﴿${toArabicIndicDigits(activeVerse.id)}﴾",
+                fontFamily = fontFamilyForQuranChoice(settings.dhikrFontChoice),
                 fontSize = settings.dhikrFontSizeSp.coerceIn(20f, 38f).sp,
                 lineHeight = (settings.dhikrFontSizeSp.coerceIn(20f, 38f) * 1.9f).sp,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -2040,6 +2043,7 @@ private fun QuranChunkParagraph(
   loadingAyahId: Int? = null,
   bookmarkedAyahIds: Set<Int>,
   fontSizeSp: Float,
+  fontChoice: com.example.model.DhikrFontChoice = com.example.model.DhikrFontChoice.AMIRI,
   onTapAyah: (Int) -> Unit,
   onLongPressAyah: (Int) -> Unit = {},
   onAyahBoundsChanged: (Map<Int, Pair<Float, Float>>) -> Unit = {},
@@ -2050,8 +2054,9 @@ private fun QuranChunkParagraph(
   val memorizedBg = gold.copy(alpha = 0.26f)
   val bookmarkBg = gold.copy(alpha = 0.14f)
   val onSurface = MaterialTheme.colorScheme.onSurface
+  val quranFontFamily = fontFamilyForQuranChoice(fontChoice)
 
-  val annotated = remember(verses, selectedAyahId, memorizedAyahId, bookmarkedAyahIds, primary, gold, onSurface) {
+  val annotated = remember(verses, selectedAyahId, memorizedAyahId, bookmarkedAyahIds, primary, gold, onSurface, fontChoice) {
     buildAnnotatedString {
       verses.forEachIndexed { idx, verse ->
         val isSelected = verse.id == selectedAyahId
@@ -2066,7 +2071,7 @@ private fun QuranChunkParagraph(
           else -> SpanStyle(color = onSurface)
         }
         withStyle(verseStyle) {
-          append(verse.text)
+          append(QuranDisplayTextFormatter.formatForQuranDisplay(verse.text, fontChoice))
           append(" ")
         }
         appendInlineContent(
@@ -2165,7 +2170,7 @@ private fun QuranChunkParagraph(
       text = annotated,
       inlineContent = inlineContent,
       style = TextStyle(
-        fontFamily = AmiriQuranFontFamily,
+        fontFamily = quranFontFamily,
         fontSize = fontSizeSp.sp,
         lineHeight = (fontSizeSp * 2.15f).sp,
         textAlign = TextAlign.Start,

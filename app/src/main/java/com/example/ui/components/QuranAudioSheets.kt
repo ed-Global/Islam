@@ -67,9 +67,11 @@ import com.example.audio.SleepTimerMath
 import com.example.model.AudioPlayerUiState
 import com.example.model.QuranVerse
 import com.example.model.toArabicIndicDigits
-import com.example.ui.theme.AmiriQuranFontFamily
+import com.example.model.DhikrFontChoice
 import com.example.ui.theme.AzkarDimens
 import com.example.ui.theme.LocalAzkarColors
+import com.example.ui.theme.fontFamilyForQuranChoice
+import com.example.util.QuranDisplayTextFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -84,6 +86,7 @@ fun AyahActionsBottomSheet(
   onOpenTafsir: () -> Unit,
   onCopyAyah: () -> Unit,
   onToggleBookmark: () -> Unit,
+  quranFontChoice: DhikrFontChoice = DhikrFontChoice.AMIRI,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val extended = LocalAzkarColors.current
@@ -118,8 +121,8 @@ fun AyahActionsBottomSheet(
         modifier = Modifier.fillMaxWidth(),
       ) {
         Text(
-          text = "${verse.text} ﴿${toArabicIndicDigits(verse.id)}﴾",
-          fontFamily = AmiriQuranFontFamily,
+          text = "${QuranDisplayTextFormatter.formatForQuranDisplay(verse.text, quranFontChoice)} ﴿${toArabicIndicDigits(verse.id)}﴾",
+          fontFamily = fontFamilyForQuranChoice(quranFontChoice),
           fontSize = 18.sp,
           lineHeight = 32.sp,
           maxLines = 3,

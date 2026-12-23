@@ -121,6 +121,8 @@ import com.example.ui.components.SecurityIntegrityBanner
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.CairoFontFamily
 import com.example.ui.theme.LocalAzkarColors
+import com.example.ui.theme.fontFamilyForQuranChoice
+import com.example.util.QuranDisplayTextFormatter
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -627,7 +629,7 @@ fun SettingsScreen(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Text(
-            text = "حجم خط الأذكار",
+            text = "حجم خط المصحف والأذكار",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface,
           )
@@ -649,22 +651,45 @@ fun SettingsScreen(
         } else {
           CairoFontFamily
         }
+        val quranPreviewFont = fontFamilyForQuranChoice(settings.dhikrFontChoice)
+        val previewAyah = remember(settings.dhikrFontChoice) {
+          QuranDisplayTextFormatter.formatForQuranDisplay(
+            "بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ",
+            settings.dhikrFontChoice,
+          )
+        }
         Surface(
           shape = RoundedCornerShape(14.dp),
           color = LocalAzkarColors.current.softPrimaryContainer,
           modifier = Modifier.fillMaxWidth(),
         ) {
-          Text(
-            text = "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ",
-            fontFamily = previewFont,
-            fontSize = settings.dhikrFontSizeSp.sp,
-            lineHeight = (settings.dhikrFontSizeSp * 1.5f).sp,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center,
+          Column(
             modifier = Modifier
               .fillMaxWidth()
               .padding(14.dp),
-          )
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = previewAyah,
+              fontFamily = quranPreviewFont,
+              fontSize = settings.dhikrFontSizeSp.sp,
+              lineHeight = (settings.dhikrFontSizeSp * 1.65f).sp,
+              color = MaterialTheme.colorScheme.primary,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.fillMaxWidth(),
+            )
+            HorizontalDivider(color = LocalAzkarColors.current.cardBorder)
+            Text(
+              text = "سُبْحَانَ اللَّهِ وَبِحَمْدِهِ، سُبْحَانَ اللَّهِ الْعَظِيمِ",
+              fontFamily = previewFont,
+              fontSize = settings.dhikrFontSizeSp.sp,
+              lineHeight = (settings.dhikrFontSizeSp * 1.5f).sp,
+              color = MaterialTheme.colorScheme.onSurface,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.fillMaxWidth(),
+            )
+          }
         }
 
         Spacer(modifier = Modifier.height(14.dp))

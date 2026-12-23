@@ -107,11 +107,13 @@ import com.example.ui.components.FullQuranDownloadCard
 import com.example.ui.components.SecurityIntegrityBanner
 import com.example.ui.components.SharedSurahRowCard
 import com.example.ui.components.SurahRowMode
+import com.example.model.DhikrFontChoice
 import com.example.ui.theme.AmiriFontFamily
-import com.example.ui.theme.AmiriQuranFontFamily
 import com.example.ui.theme.AzkarDimens
 import com.example.ui.theme.LocalAzkarColors
+import com.example.ui.theme.fontFamilyForQuranChoice
 import com.example.util.QuranAudioJsonParser
+import com.example.util.QuranDisplayTextFormatter
 import com.example.viewmodel.ListScrollPosition
 import com.example.viewmodel.normalizeArabicForSearch
 import java.util.Locale
@@ -165,6 +167,7 @@ fun MushafScreen(
   onToggleOfflineMode: (Boolean) -> Unit = {},
   onPlaySurahAudio: (surahId: Int, surahNameAr: String) -> Unit = { _, _ -> },
   onTapOfflineNotDownloaded: () -> Unit = {},
+  quranFontChoice: DhikrFontChoice = DhikrFontChoice.AMIRI,
   modifier: Modifier = Modifier,
 ) {
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -1105,8 +1108,8 @@ fun MushafScreen(
                   )
                   Spacer(modifier = Modifier.height(4.dp))
                   Text(
-                    text = bookmark.versePreview,
-                    fontFamily = AmiriQuranFontFamily,
+                    text = QuranDisplayTextFormatter.formatForQuranDisplay(bookmark.versePreview, quranFontChoice),
+                    fontFamily = fontFamilyForQuranChoice(quranFontChoice),
                     fontSize = 18.sp,
                     lineHeight = 32.sp,
                     maxLines = 2,

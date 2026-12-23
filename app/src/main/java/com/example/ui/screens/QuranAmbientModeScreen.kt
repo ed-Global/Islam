@@ -118,10 +118,12 @@ import com.example.model.toArabicIndicDigits
 import com.example.ui.components.AmbientBackgroundQuickSheet
 import com.example.ui.util.AyahScrollCentering
 import com.example.ui.components.AmbientBackgroundRenderer
+import com.example.model.DhikrFontChoice
 import com.example.ui.theme.AmiriFontFamily
-import com.example.ui.theme.AmiriQuranFontFamily
 import com.example.ui.theme.LocalAzkarColors
+import com.example.ui.theme.fontFamilyForQuranChoice
 import com.example.util.QuranAudioJsonParser
+import com.example.util.QuranDisplayTextFormatter
 import kotlinx.coroutines.delay
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -167,6 +169,7 @@ fun QuranAmbientModeScreen(
   onSetWordHighlight: (Boolean) -> Unit = {},
   onRefreshPositionOnResume: () -> Unit = {},
   onExit: () -> Unit,
+  quranFontChoice: DhikrFontChoice = DhikrFontChoice.AMIRI,
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -343,8 +346,8 @@ fun QuranAmbientModeScreen(
         ) {
           if (verseText.isNotBlank()) {
             Text(
-              text = "﴿ $verseText ﴾",
-              fontFamily = AmiriQuranFontFamily,
+              text = "﴿ ${QuranDisplayTextFormatter.formatForQuranDisplay(verseText, quranFontChoice)} ﴾",
+              fontFamily = fontFamilyForQuranChoice(quranFontChoice),
               fontSize = 20.sp,
               lineHeight = 34.sp,
               color = MaterialTheme.colorScheme.primary,
@@ -583,6 +586,7 @@ fun QuranAmbientModeScreen(
             activeWordIndex = if (syncedPrefs.syncedWordHighlight) audioState.activeWordIndex else null,
             isRecitingBasmalah = audioState.isRecitingBasmalah,
             baseFontSizeSp = syncedPrefs.syncedFontSizeSp,
+            quranFontChoice = quranFontChoice,
             reducedMotion = reducedMotion,
             gold = gold,
             onTapAyah = { ayahId ->
@@ -717,6 +721,7 @@ fun QuranAmbientModeScreen(
                     ayahNumber = if (audioState.isRecitingBasmalah) null else activeAyahId,
                     isBasmalah = audioState.isRecitingBasmalah,
                     baseFontSizeSp = syncedPrefs.syncedFontSizeSp,
+                    quranFontChoice = quranFontChoice,
                     activeWordIndex = if (syncedPrefs.syncedWordHighlight) wordIdx else null,
                     pageNumber = if (syncedPrefs.syncedShowPageNumber) activePageNumber else 0,
                     onTapAyah = {
@@ -819,6 +824,7 @@ fun QuranAmbientModeScreen(
                 ayahNumber = if (audioState.isRecitingBasmalah) null else activeAyahId,
                 isBasmalah = audioState.isRecitingBasmalah,
                 baseFontSizeSp = syncedPrefs.syncedFontSizeSp,
+                quranFontChoice = quranFontChoice,
                 activeWordIndex = if (syncedPrefs.syncedWordHighlight) wordIdx else null,
                 pageNumber = if (syncedPrefs.syncedShowPageNumber) activePageNumber else 0,
                 onTapAyah = {
@@ -1212,6 +1218,7 @@ private fun SyncedAyahScrollingList(
   activeWordIndex: Int?,
   isRecitingBasmalah: Boolean,
   baseFontSizeSp: Float,
+  quranFontChoice: DhikrFontChoice = DhikrFontChoice.AMIRI,
   reducedMotion: Boolean,
   gold: Color,
   onTapAyah: (Int) -> Unit,
@@ -1296,8 +1303,8 @@ private fun SyncedAyahScrollingList(
         item(key = "basmalah") {
           val alpha = if (isRecitingBasmalah) 1f else 0.45f
           Text(
-            text = basmalah,
-            fontFamily = AmiriQuranFontFamily,
+            text = QuranDisplayTextFormatter.formatForQuranDisplay(basmalah, quranFontChoice),
+            fontFamily = fontFamilyForQuranChoice(quranFontChoice),
             fontSize = if (isRecitingBasmalah) (baseFontSizeSp.coerceIn(22f, 36f)).sp else 20.sp,
             lineHeight = 42.sp,
             color = if (isRecitingBasmalah) gold else Color.White.copy(alpha = alpha),
@@ -1337,11 +1344,11 @@ private fun SyncedAyahScrollingList(
           ) {
             Text(
               text = buildHighlightedAyahAnnotatedString(
-                rawText = verse.text,
+                rawText = QuranDisplayTextFormatter.formatForQuranDisplay(verse.text, quranFontChoice),
                 activeWordIndex = if (isActive) activeWordIndex else null,
                 highlightColor = gold,
               ),
-              fontFamily = AmiriQuranFontFamily,
+              fontFamily = fontFamilyForQuranChoice(quranFontChoice),
               fontSize = effectiveSize.sp,
               lineHeight = (effectiveSize * 1.78f).sp,
               color = if (isActive) Color.White else Color.White.copy(alpha = 0.42f),
@@ -1440,20 +1447,24 @@ private fun AmbientAyahCard(
   ayahNumber: Int?,
   isBasmalah: Boolean,
   baseFontSizeSp: Float,
+  quranFontChoice: DhikrFontChoice = DhikrFontChoice.AMIRI,
   activeWordIndex: Int?,
   pageNumber: Int,
   onTapAyah: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val gold = LocalAzkarColors.current.gold
-  val resolvedFontSizeSp = remember(ayahText, baseFontSizeSp) {
-    QuranAudioLogic.computeSyncedAyahFontSizeSp(baseFontSizeSp, ayahText.length)
+  val formattedAyahText = remember(ayahText, quranFontChoice) {
+    QuranDisplayTextFormatter.formatForQuranDisplay(ayahText, quranFontChoice)
   }
-  val displayText = remember(ayahText, activeWordIndex, isBasmalah, gold) {
+  val resolvedFontSizeSp = remember(formattedAyahText, baseFontSizeSp) {
+    QuranAudioLogic.computeSyncedAyahFontSizeSp(baseFontSizeSp, formattedAyahText.length)
+  }
+  val displayText = remember(formattedAyahText, activeWordIndex, isBasmalah, gold) {
     if (isBasmalah) {
-      AnnotatedString(ayahText)
+      AnnotatedString(formattedAyahText)
     } else {
-      buildHighlightedAyahAnnotatedString(ayahText, activeWordIndex, gold)
+      buildHighlightedAyahAnnotatedString(formattedAyahText, activeWordIndex, gold)
     }
   }
   Surface(
@@ -1477,7 +1488,7 @@ private fun AmbientAyahCard(
     ) {
       Text(
         text = displayText,
-        fontFamily = AmiriQuranFontFamily,
+        fontFamily = fontFamilyForQuranChoice(quranFontChoice),
         fontSize = resolvedFontSizeSp.sp,
         lineHeight = (resolvedFontSizeSp * 1.82f).sp,
         color = Color.White,

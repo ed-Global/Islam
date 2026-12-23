@@ -71,10 +71,11 @@ import com.example.ui.components.ArabesqueHeaderBackground
 import com.example.ui.components.SecurityIntegrityBanner
 import com.example.ui.components.categoryIcon
 import com.example.ui.theme.AdhkarTilePalettes
-import com.example.ui.theme.AmiriQuranFontFamily
 import com.example.ui.theme.AzkarDimens
 import com.example.ui.theme.LocalAzkarColors
 import com.example.ui.theme.fontFamilyForDhikrChoice
+import com.example.ui.theme.fontFamilyForQuranChoice
+import com.example.util.QuranDisplayTextFormatter
 import com.example.util.AFTER_PRAYER_CATEGORY_ID
 import com.example.util.AfterPrayerCycle
 import com.example.util.AfterPrayerCycleHelper
@@ -216,8 +217,8 @@ fun AdhkarScreen(
             if (headerAyahText.isNotBlank()) {
               Spacer(modifier = Modifier.height(6.dp))
               Text(
-                text = headerAyahText,
-                fontFamily = AmiriQuranFontFamily,
+                text = QuranDisplayTextFormatter.formatForQuranDisplay(headerAyahText, dhikrFontChoice),
+                fontFamily = fontFamilyForQuranChoice(dhikrFontChoice),
                 fontSize = 19.sp,
                 lineHeight = 32.sp,
                 color = LocalAzkarColors.current.gold,

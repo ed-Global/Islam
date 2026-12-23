@@ -51,7 +51,7 @@ enum class ThemeMode(val id: String, val labelAr: String) {
 }
 
 enum class DhikrFontChoice(val id: String, val labelAr: String) {
-  AMIRI("amiri", "Amiri"),
+  AMIRI("amiri", "الرسم العثماني"),
   CAIRO("cairo", "Cairo");
 
   companion object {

@@ -28,6 +28,12 @@ fun fontFamilyForDhikrChoice(choice: DhikrFontChoice): FontFamily =
     DhikrFontChoice.CAIRO -> CairoFontFamily
   }
 
+fun fontFamilyForQuranChoice(choice: DhikrFontChoice): FontFamily =
+  when (choice) {
+    DhikrFontChoice.AMIRI -> AmiriQuranFontFamily
+    DhikrFontChoice.CAIRO -> CairoFontFamily
+  }
+
 val AppTypography =
   Typography(
     displaySmall =

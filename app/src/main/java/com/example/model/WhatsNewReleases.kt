@@ -23,6 +23,20 @@ object WhatsNewReleases {
 
   val releases: List<WhatsNewRelease> = listOf(
     WhatsNewRelease(
+      versionName = "2.15.4",
+      headline = "دعم تغيير خط المصحف وإصلاح رسم آية البقرة ٧٢",
+      features = listOf(
+        WhatsNewFeature(
+          title = "التبديل بين الرسم العثماني وخط Cairo في المصحف",
+          description = "ربط خيار «نوع الخط» في الإعدادات (الرسم العثماني / Cairo) بعرض القرآن الكريم في المصحف والتفسير ووضع الاستماع الهادئ بجانب الأذكار، مع ضبط علامات السكون والتنوين لخط Cairo تلقائيًا أثناء العرض دون تعديل ملف المصحف.",
+        ),
+        WhatsNewFeature(
+          title = "إصلاح رسم كلمة «فَٱدَّـٰرَءۡتُمۡ» في سورة البقرة (آية ٧٢)",
+          description = "معالجة تسلسل المسافة الرفيعة المركّب أثناء العرض لإزالة التشوه الظاهر في الآية مع الحفاظ التام على سلامة ملف المصحف المدمج.",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
       versionName = "2.15.3",
       headline = "تحسين خط Cairo وتوحيد اختيار خط الأذكار",
       features = listOf(

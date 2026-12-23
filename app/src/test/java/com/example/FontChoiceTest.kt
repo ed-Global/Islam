@@ -38,6 +38,6 @@ class FontChoiceTest {
   fun amiriChoice_remainsDefaultAndReturnsAmiriFontFamily() {
     assertEquals(DhikrFontChoice.AMIRI, DhikrFontChoice.fromId("unknown"))
     assertSame(AmiriFontFamily, fontFamilyForDhikrChoice(DhikrFontChoice.AMIRI))
-    assertTrue(WhatsNewReleases.releases.first().versionName == "2.15.3")
+    assertEquals(BuildConfig.VERSION_NAME, WhatsNewReleases.releases.first().versionName)
   }
 }

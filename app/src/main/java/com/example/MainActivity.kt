@@ -1192,6 +1192,7 @@ class MainActivity : ComponentActivity() {
                   onToggleOfflineMode = viewModel::setAudioOfflineModeEnabled,
                   onPlaySurahAudio = viewModel::playOrToggleNormalSurahAudio,
                   onTapOfflineNotDownloaded = viewModel::showOfflineNotDownloadedMessage,
+                  quranFontChoice = settings.dhikrFontChoice,
                   modifier = modifier,
                 )
               }
@@ -1373,6 +1374,7 @@ class MainActivity : ComponentActivity() {
             onSetKeepScreenOn = viewModel::setSyncedAyahKeepScreenOn,
             onSetWordHighlight = viewModel::setSyncedAyahWordHighlight,
             onRefreshPositionOnResume = viewModel::refreshAudioPlaybackPositionNow,
+            quranFontChoice = settings.dhikrFontChoice,
             onExit = viewModel::closeAmbientMode,
           )
         }
