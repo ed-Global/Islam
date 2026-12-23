@@ -15,6 +15,8 @@ import com.example.data.DailyTasksRepository
 import com.example.data.KhatmahRepository
 import com.example.data.MushafRepository
 import com.example.data.QuranAudioRepository
+import com.example.analytics.AnonymousAnalyticsManager
+import com.example.analytics.AnonymousAnalyticsUiState
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
 import com.example.model.AdhkarCategory
@@ -371,6 +373,15 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val updateManager = AppUpdateManager(application)
   val updateUiState: StateFlow<AppUpdateUiState> = updateManager.uiState
 
+  private val analyticsManager = AnonymousAnalyticsManager(application)
+  val analyticsUiState: StateFlow<AnonymousAnalyticsUiState> = analyticsManager.uiState
+
+  fun setAnalyticsEnabled(enabled: Boolean) {
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      analyticsManager.setEnabled(enabled)
+    }
+  }
+
   fun setAutoUpdateCheckEnabled(enabled: Boolean) {
     viewModelScope.launch(Dispatchers.IO + NonCancellable) {
       updateManager.setAutoCheckEnabled(enabled)
@@ -607,10 +618,19 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       val offlineEnabled = runCatching {
         QuranAudioRepository(getApplication()).preferencesFlow.first().offlineModeEnabled
       }.getOrDefault(false)
-      updateManager.checkAutomaticallyIfNeeded(
-        isOfflineMode = offlineEnabled,
-        isNetworkAvailable = isAudioNetworkAvailable(),
-      )
+      val networkAvailable = isAudioNetworkAvailable()
+      launch {
+        updateManager.checkAutomaticallyIfNeeded(
+          isOfflineMode = offlineEnabled,
+          isNetworkAvailable = networkAvailable,
+        )
+      }
+      launch {
+        analyticsManager.sendDailyPingIfNeeded(
+          isOfflineMode = offlineEnabled,
+          isNetworkAvailable = networkAvailable,
+        )
+      }
     }
 
     viewModelScope.launch {

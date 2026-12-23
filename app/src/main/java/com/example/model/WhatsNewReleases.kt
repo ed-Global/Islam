@@ -23,6 +23,20 @@ object WhatsNewReleases {
 
   val releases: List<WhatsNewRelease> = listOf(
     WhatsNewRelease(
+      versionName = "2.15.5",
+      headline = "عدّاد مجهول لعدد المستخدمين وخيار خصوصية",
+      features = listOf(
+        WhatsNewFeature(
+          title = "عدّاد مجهول لعدد المستخدمين",
+          description = "إرسال صامت مرة يوميًا عند الاتصال بمعرّف عشوائي مجهول ورقم الإصدار فقط دون أي بيانات شخصية، ويتوقف تلقائيًا في وضع عدم الاتصال.",
+        ),
+        WhatsNewFeature(
+          title = "التحكم والخصوصية في الإعدادات",
+          description = "إضافة قسم «الخصوصية» بمفتاح «المشاركة في الإحصاءات المجهولة»، مع عرض توضيح الخصوصية نفسه داخل قسم «حول التطبيق».",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
       versionName = "2.15.4",
       headline = "دعم تغيير خط المصحف وإصلاح رسم آية البقرة ٧٢",
       features = listOf(
