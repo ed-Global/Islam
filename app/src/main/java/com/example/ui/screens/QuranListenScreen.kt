@@ -132,6 +132,7 @@ import com.example.model.toArabicIndicDigits
 import com.example.ui.components.ArabesqueHeaderBackground
 import com.example.ui.components.ConfirmDeleteSingleSurahDialog
 import com.example.ui.components.FullQuranDownloadCard
+import com.example.ui.components.QuranPlayerBar
 import com.example.ui.components.ReciterPickerBottomSheet
 import com.example.ui.components.SharedSurahListControlsBar
 import com.example.ui.components.SharedSurahRowCard
@@ -211,8 +212,9 @@ fun QuranListenScreen(
   var downloadedOnlyFilter by rememberSaveable { mutableStateOf(false) }
   var showReciterPicker by rememberSaveable { mutableStateOf(false) }
   var showSleepTimerSheet by rememberSaveable { mutableStateOf(false) }
-  var showSpeedRow by rememberSaveable { mutableStateOf(false) }
   var showQueueEditor by rememberSaveable { mutableStateOf(false) }
+  var playerBarHeightPx by remember { mutableIntStateOf(0) }
+  val density = androidx.compose.ui.platform.LocalDensity.current
   var isInlineReorderMode by rememberSaveable { mutableStateOf(false) }
   var showReshuffleConfirm by remember { mutableStateOf(false) }
   var showResetOrderConfirm by remember { mutableStateOf(false) }
@@ -393,16 +395,18 @@ fun QuranListenScreen(
     )
   }
 
-  Column(
+  BoxWithConstraints(
     modifier = modifier
       .fillMaxSize()
       .background(MaterialTheme.colorScheme.background),
   ) {
+    val containerWidthDp = maxWidth.value
+    val containerHeightDp = maxHeight.value
+    val playerBarBottomPadding = with(density) { playerBarHeightPx.toDp() } + 16.dp
+
     // Scrollable header + resume card + search + 114 surahs list
-    BoxWithConstraints(
-      modifier = Modifier
-        .weight(1f)
-        .fillMaxWidth(),
+    Box(
+      modifier = Modifier.fillMaxSize(),
       contentAlignment = Alignment.TopCenter,
     ) {
       LaunchedEffect(listState, surahs.isNotEmpty()) {
@@ -417,7 +421,7 @@ fun QuranListenScreen(
         modifier = Modifier
           .fillMaxSize()
           .widthIn(max = 760.dp),
-        contentPadding = PaddingValues(bottom = 16.dp),
+        contentPadding = PaddingValues(bottom = playerBarBottomPadding),
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
         item(key = "listen_header") {
@@ -839,7 +843,7 @@ fun QuranListenScreen(
                       Icon(
                         imageVector = Icons.Rounded.GraphicEq,
                         contentDescription = "قيد التشغيل الآن",
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(18.dp),
                       )
                     } else {
@@ -1095,359 +1099,80 @@ fun QuranListenScreen(
       }
     }
 
-    // Docked fixed bottom audio player
-    Surface(
-      color = MaterialTheme.colorScheme.surface,
-      border = BorderStroke(AzkarDimens.BorderWidth, extended.cardBorder),
-      shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-      shadowElevation = 6.dp,
-      modifier = Modifier
-        .fillMaxWidth()
-        .testTag("listen_fixed_player"),
-    ) {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .navigationBarsPadding()
-          .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-      ) {
-        // Error or Notice banner (including "انتهى مؤقت النوم")
-        val bannerText = audioState.errorMessage ?: audioState.statusNotice
-        val isError = audioState.errorMessage != null
-        if (!bannerText.isNullOrBlank()) {
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = if (isError) MaterialTheme.colorScheme.errorContainer else extended.goldContainer,
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
-              Text(
-                text = bannerText,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-              )
-              if (isError && audioState.canRetryLastPlayback) {
-                FilledTonalButton(
-                  onClick = onRetryLastPlayback,
-                  contentPadding = PaddingValues(horizontal = 8.dp),
-                  modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                  Text("إعادة", fontSize = 11.sp)
-                }
-              }
-              IconButton(
-                onClick = onClearMessages,
-                modifier = Modifier.size(48.dp),
-              ) {
-                Icon(Icons.Rounded.Close, contentDescription = "إغلاق التنبيه", modifier = Modifier.size(18.dp))
-              }
-            }
-          }
-        }
-
-        if (audioState.isSleepTimerActive) {
-          SleepTimerStatusBar(
-            audioState = audioState,
-            onAddFiveMinutes = onAddSleepTimerFiveMin,
-            onCancelTimer = onCancelSleepTimer,
-          )
-        }
-
-        // Surah name & reciter
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            val title = if (audioState.activeSurahNameAr.isNotBlank()) {
-              "سورة ${audioState.activeSurahNameAr}"
-            } else {
-              "اختر سورة للاستماع"
-            }
-            Text(
-              text = title,
-              style = MaterialTheme.typography.titleMedium,
-              fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onSurface,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            val subtitle = audioState.activeReciterName.ifBlank {
-              audioState.selectedReciter()?.reciterName ?: "اختر القارئ"
-            }
-            Text(
-              text = subtitle,
-              style = MaterialTheme.typography.bodySmall,
-              color = extended.mutedText,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            if (audioState.nextSurahNameAr.isNotBlank()) {
-              Text(
-                text = "التالي: سورة ${audioState.nextSurahNameAr}",
-                style = MaterialTheme.typography.labelSmall,
-                color = gold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("listen_next_surah_preview"),
-              )
-            }
-          }
-
-          // Sleep timer button
-          IconButton(
-            onClick = { showSleepTimerSheet = true },
-            modifier = Modifier
-              .size(48.dp)
-              .testTag("listen_sleep_timer_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Bedtime,
-              contentDescription = "مؤقت النوم",
-              tint = if (audioState.isSleepTimerActive) gold else MaterialTheme.colorScheme.onSurface,
-            )
-          }
-
-          // Shuffle mode toggle button (reflects active state clearly)
-          val shuffleActive = audioState.queueMode == QuranQueueMode.SHUFFLE
-          IconButton(
-            onClick = onToggleShuffleMode,
-            modifier = Modifier
-              .size(48.dp)
-              .testTag("listen_player_shuffle_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Shuffle,
-              contentDescription = if (shuffleActive) "إيقاف الترتيب العشوائي" else "تشغيل الترتيب العشوائي",
-              tint = if (shuffleActive) primary else extended.mutedText,
-            )
-          }
-
-          // Repeat mode 3-state button
-          IconButton(
-            onClick = onCycleRepeatMode,
-            modifier = Modifier
-              .size(48.dp)
-              .testTag("listen_repeat_mode_button"),
-          ) {
-            val (icon, tint) = when (audioState.repeatMode) {
-              AudioRepeatMode.OFF -> Icons.Rounded.Repeat to extended.mutedText
-              AudioRepeatMode.REPEAT_SURAH -> Icons.Rounded.RepeatOne to gold
-              AudioRepeatMode.REPEAT_ALL -> Icons.Rounded.Repeat to primary
-            }
-            Icon(
-              imageVector = icon,
-              contentDescription = audioState.repeatMode.labelAr,
-              tint = tint,
-            )
-          }
-
-          // Full-Screen Ambient Mode toggle button
-          IconButton(
-            onClick = onOpenAmbientMode,
-            modifier = Modifier
-              .size(48.dp)
-              .testTag("listen_fullscreen_button"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Fullscreen,
-              contentDescription = "وضع ملء الشاشة الهادئ",
-              tint = MaterialTheme.colorScheme.onSurface,
-            )
-          }
-        }
-
-        // Progress bar + elapsed & remaining time (or ayah number if duration unavailable)
-        val dur = audioState.durationMs
-        val pos = audioState.currentPositionMs.coerceIn(0L, dur.coerceAtLeast(1L))
-        if (audioState.activeSurahId != null && dur > 0L) {
-          Slider(
-            value = pos.toFloat(),
-            onValueChange = { onSeekTo(it.toLong()) },
-            valueRange = 0f..dur.toFloat().coerceAtLeast(1f),
-            colors = SliderDefaults.colors(
-              thumbColor = gold,
-              activeTrackColor = primary,
-            ),
-            modifier = Modifier
-              .fillMaxWidth()
-              .height(28.dp)
-              .testTag("listen_seek_slider"),
-          )
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Text(
-              text = QuranAudioJsonParser.formatDurationClock(pos),
-              style = MaterialTheme.typography.labelSmall,
-              color = extended.mutedText,
-            )
-            if (audioState.activeAyahId != null) {
-              Text(
-                text = "آية ${toArabicIndicDigits(audioState.activeAyahId)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = gold,
-                fontWeight = FontWeight.Bold,
-              )
-            }
-            Text(
-              text = "-${QuranAudioJsonParser.formatDurationClock((dur - pos).coerceAtLeast(0L))}",
-              style = MaterialTheme.typography.labelSmall,
-              color = extended.mutedText,
-            )
-          }
-        } else if (audioState.activeAyahId != null) {
-          Text(
-            text = "الآية الحالية: ${toArabicIndicDigits(audioState.activeAyahId)}",
-            style = MaterialTheme.typography.labelSmall,
-            color = gold,
-            fontWeight = FontWeight.Bold,
-          )
-        }
-
-        // Primary transport controls: Prev Surah | -10s | Play/Pause | +10s | Next Surah | Speed
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceEvenly,
-        ) {
-          IconButton(
-            onClick = onPlayPrevSurah,
-            enabled = audioState.activeSurahId != null,
-            modifier = Modifier
-              .size(48.dp)
-              .testTag("listen_prev_surah"),
-          ) {
-            Icon(Icons.Rounded.SkipPrevious, contentDescription = "السورة السابقة")
-          }
-
-          IconButton(
-            onClick = { onSeekRelative(-10_000L) },
-            enabled = audioState.activeSurahId != null && dur > 0L,
-            modifier = Modifier
-              .size(48.dp)
-              .testTag("listen_rewind_10"),
-          ) {
-            Icon(Icons.Rounded.Replay10, contentDescription = "تأخير ١٠ ثوانٍ")
-          }
-
-          Surface(
-            onClick = {
-              if (onPlayPauseToggle != null) {
-                onPlayPauseToggle()
-              } else {
-                when {
-                  audioState.activeSurahId == null -> {
-                    val first = surahs.firstOrNull()
-                    if (first != null) onPlaySurah(first.id, first.nameAr)
-                  }
-                  audioState.isPlaying || audioState.isBuffering -> onPause()
-                  else -> onResume()
-                }
-              }
-            },
-            shape = CircleShape,
-            color = extended.ctaPrimary,
-            modifier = Modifier
-              .size(56.dp)
-              .testTag("listen_play_pause_button"),
-          ) {
-            Box(contentAlignment = Alignment.Center) {
-              when {
-                audioState.isBuffering -> CircularProgressIndicator(
-                  strokeWidth = 2.5.dp,
-                  color = extended.onCtaPrimary,
-                  modifier = Modifier.size(22.dp),
-                )
-                audioState.isPlaying -> Icon(
-                  imageVector = Icons.Rounded.Pause,
-                  contentDescription = "إيقاف مؤقت",
-                  tint = extended.onCtaPrimary,
-                  modifier = Modifier.size(28.dp),
-                )
-                else -> Icon(
-                  imageVector = Icons.Rounded.PlayArrow,
-                  contentDescription = "تشغيل",
-                  tint = extended.onCtaPrimary,
-                  modifier = Modifier.size(28.dp),
-                )
-              }
-            }
-          }
-
-          IconButton(
-            onClick = { onSeekRelative(10_000L) },
-            enabled = audioState.activeSurahId != null && dur > 0L,
-            modifier = Modifier
-              .size(48.dp)
-              .testTag("listen_forward_10"),
-          ) {
-            Icon(Icons.Rounded.Forward10, contentDescription = "تقديم ١٠ ثوانٍ")
-          }
-
-          IconButton(
-            onClick = onPlayNextSurah,
-            enabled = audioState.activeSurahId != null,
-            modifier = Modifier
-              .size(48.dp)
-              .testTag("listen_next_surah"),
-          ) {
-            Icon(Icons.Rounded.SkipNext, contentDescription = "السورة التالية")
-          }
-
-          IconButton(
-            onClick = { showSpeedRow = !showSpeedRow },
-            modifier = Modifier
-              .size(48.dp)
-              .testTag("listen_speed_toggle"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Speed,
-              contentDescription = "سرعة التشغيل",
-              tint = if (audioState.playbackSpeed != 1.0f || showSpeedRow) gold else MaterialTheme.colorScheme.onSurface,
-            )
-          }
-        }
-
-        if (showSpeedRow) {
-          HorizontalDivider(color = extended.cardBorder.copy(alpha = 0.5f))
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            listOf(0.75f, 1.0f, 1.25f, 1.5f).forEach { speed ->
-              val selected = kotlin.math.abs(audioState.playbackSpeed - speed) < 0.05f
-              FilterChip(
-                selected = selected,
-                onClick = { onSetSpeed(speed) },
-                label = { Text("${speed}×") },
-                colors = FilterChipDefaults.filterChipColors(
-                  selectedContainerColor = gold.copy(alpha = 0.2f),
-                  selectedLabelColor = gold,
-                ),
-                modifier = Modifier.heightIn(min = 48.dp),
-              )
-            }
-            OutlinedButton(
-              onClick = onCycleRepeatMode,
-              shape = RoundedCornerShape(12.dp),
-              modifier = Modifier.heightIn(min = 48.dp),
-            ) {
-              Text(audioState.repeatMode.labelAr, fontSize = 12.sp)
-            }
-          }
-        }
-      }
+    val activeSurahId = audioState.activeSurahId
+    val activeSurahTotalVerses = remember(surahs, activeSurahId) {
+      activeSurahId?.let { id -> surahs.firstOrNull { it.id == id }?.totalVerses }
     }
+    val activeSurahDownloaded = activeSurahId != null && activeSurahId in downloadedSurahIds
+    val activeDownloadProgress = activeSurahId?.let { id ->
+      downloadProgressMap[QuranAudioPlayerController.downloadProgressKey(currentReciterKey, id)]
+    }
+    val latestAudioState by rememberUpdatedState(audioState)
+    val latestReciterKey by rememberUpdatedState(currentReciterKey)
+    val latestSurahs by rememberUpdatedState(surahs)
+    val latestOnPlayPauseToggle by rememberUpdatedState(onPlayPauseToggle)
+    val latestOnPause by rememberUpdatedState(onPause)
+    val latestOnResume by rememberUpdatedState(onResume)
+    val latestOnPlaySurah by rememberUpdatedState(onPlaySurah)
+
+    QuranPlayerBar(
+      audioState = audioState,
+      containerWidthDp = containerWidthDp,
+      containerHeightDp = containerHeightDp,
+      activeSurahTotalVerses = activeSurahTotalVerses,
+      isActiveSurahDownloaded = activeSurahDownloaded,
+      activeSurahDownloadProgress = activeDownloadProgress,
+      onPlayPauseToggle = {
+        val toggle = latestOnPlayPauseToggle
+        if (toggle != null) {
+          toggle()
+        } else {
+          val live = latestAudioState
+          when {
+            live.activeSurahId == null -> {
+              val first = latestSurahs.firstOrNull()
+              if (first != null) latestOnPlaySurah(first.id, first.nameAr)
+            }
+            live.isPlaying || live.isBuffering -> latestOnPause()
+            else -> latestOnResume()
+          }
+        }
+      },
+      onPlayPrevSurah = onPlayPrevSurah,
+      onPlayNextSurah = onPlayNextSurah,
+      onSeekTo = onSeekTo,
+      onCycleRepeatMode = onCycleRepeatMode,
+      onDownloadActiveSurah = {
+        val live = latestAudioState
+        val id = live.activeSurahId ?: return@QuranPlayerBar
+        val name = live.activeSurahNameAr.ifBlank {
+          latestSurahs.firstOrNull { it.id == id }?.nameAr.orEmpty()
+        }
+        onDownloadSingleSurah(id, name)
+      },
+      onCancelActiveDownload = {
+        val id = latestAudioState.activeSurahId ?: return@QuranPlayerBar
+        onCancelSingleSurah(latestReciterKey, id)
+      },
+      onDeleteActiveDownload = {
+        val live = latestAudioState
+        val id = live.activeSurahId ?: return@QuranPlayerBar
+        val name = live.activeSurahNameAr.ifBlank {
+          latestSurahs.firstOrNull { it.id == id }?.nameAr.orEmpty()
+        }
+        pendingDeleteSurah = id to name
+      },
+      onSetSpeed = onSetSpeed,
+      onOpenSleepTimer = { showSleepTimerSheet = true },
+      onAddSleepTimerFiveMin = onAddSleepTimerFiveMin,
+      onCancelSleepTimer = onCancelSleepTimer,
+      onOpenQueueEditor = { showQueueEditor = true },
+      onOpenAmbientMode = onOpenAmbientMode,
+      onRetryLastPlayback = onRetryLastPlayback,
+      onClearMessages = onClearMessages,
+      modifier = Modifier
+        .align(Alignment.BottomCenter)
+        .onSizeChanged { playerBarHeightPx = it.height },
+    )
   }
 }

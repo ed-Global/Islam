@@ -184,6 +184,10 @@ fun QuranAmbientModeScreen(
   var tafsirDialogAyahId by remember { mutableStateOf<Int?>(null) }
   var isDraggingSeek by remember { mutableStateOf(false) }
   var dragPositionMs by remember { mutableStateOf(0L) }
+  LaunchedEffect(audioState.activeSurahId) {
+    isDraggingSeek = false
+    dragPositionMs = 0L
+  }
 
   LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
     onRefreshPositionOnResume()

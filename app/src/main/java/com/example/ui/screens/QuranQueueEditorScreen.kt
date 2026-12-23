@@ -403,7 +403,7 @@ fun QuranQueueEditorScreen(
                   Icon(
                     imageVector = Icons.Rounded.GraphicEq,
                     contentDescription = "قيد التشغيل الآن",
-                    tint = Color.White,
+                    tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(18.dp),
                   )
                 } else {
