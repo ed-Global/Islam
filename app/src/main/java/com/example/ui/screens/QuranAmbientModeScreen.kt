@@ -308,10 +308,11 @@ fun QuranAmbientModeScreen(
   }
 
   val durationMs = audioState.durationMs
+  val maxPosMs = durationMs.coerceAtLeast(1L)
   val currentPosMs = if (isDraggingSeek) {
-    dragPositionMs
+    dragPositionMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
   } else {
-    audioState.currentPositionMs.coerceIn(0L, durationMs.coerceAtLeast(1L))
+    audioState.currentPositionMs.coerceIn(0L, maxPosMs)
   }
   val progressFraction = if (durationMs > 0L) {
     (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -1036,19 +1037,21 @@ fun QuranAmbientModeScreen(
             verticalArrangement = Arrangement.spacedBy(4.dp),
           ) {
             if (audioState.activeSurahId != null && durationMs > 0L) {
+              val sliderMax = durationMs.coerceAtLeast(1L).toFloat()
               Slider(
-                value = currentPosMs.toFloat(),
+                value = currentPosMs.toFloat().coerceIn(0f, sliderMax),
                 onValueChange = { value ->
                   isDraggingSeek = true
-                  dragPositionMs = value.toLong()
+                  dragPositionMs = value.toLong().coerceIn(0L, durationMs.coerceAtLeast(0L))
                   touchInteraction()
                 },
                 onValueChangeFinished = {
-                  onSeekTo(dragPositionMs)
+                  val targetMs = dragPositionMs.coerceIn(0L, durationMs.coerceAtLeast(0L))
+                  onSeekTo(targetMs)
                   isDraggingSeek = false
                   touchInteraction()
                 },
-                valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+                valueRange = 0f..sliderMax,
                 colors = SliderDefaults.colors(
                   thumbColor = gold,
                   activeTrackColor = gold,

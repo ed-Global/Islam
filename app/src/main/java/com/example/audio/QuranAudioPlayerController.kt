@@ -233,6 +233,8 @@ class QuranAudioPlayerController(
   @Volatile private var lastPlayPauseToggleElapsedMs: Long = 0L
   @Volatile private var pendingUserIntent: PendingPlaybackIntent = PendingPlaybackIntent.NONE
   @Volatile private var lastSyncRejectionDetailAr: String? = null
+  @Volatile private var pendingSeekTargetMs: Long = -1L
+  @Volatile private var pendingSeekUntilMs: Long = 0L
 
   private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
     when (focusChange) {
@@ -3046,14 +3048,21 @@ class QuranAudioPlayerController(
       ) ?: return
       val reciter = currentState.reciters.firstOrNull { it.key == perAyahSession.reciterKey }
         ?: currentState.selectedReciter() ?: return
+      val targetEndAyah = if (!perAyahSession.isSingleAyah && perAyahSession.repeatTotal == 1) {
+        maxOf(perAyahSession.rangeEndAyah, perAyahSession.manifest.expectedVerseCount)
+      } else {
+        perAyahSession.rangeEndAyah
+      }
+      val clampedAyah = resolved.ayahId.coerceIn(1, targetEndAyah)
+      val clampedOffset = if (clampedAyah == resolved.ayahId) resolved.offsetWithinAyahMs else 0L
       val wasPlaying = currentState.isPlaying
       startPerAyahGaplessPlayback(
         reciter = reciter,
         manifest = perAyahSession.manifest,
         surahNameAr = currentState.activeSurahNameAr,
-        startAyah = resolved.ayahId,
-        endAyah = perAyahSession.rangeEndAyah,
-        initialOffsetWithinAyahMs = resolved.offsetWithinAyahMs,
+        startAyah = clampedAyah,
+        endAyah = targetEndAyah,
+        initialOffsetWithinAyahMs = clampedOffset,
         repeatTotal = perAyahSession.repeatTotal,
         isSingleAyah = perAyahSession.isSingleAyah,
         autoStart = wasPlaying,
@@ -3065,6 +3074,8 @@ class QuranAudioPlayerController(
     if (!isPlayerPrepared) return
     val clamped = positionMs.coerceIn(0L, currentState.durationMs.coerceAtLeast(0L))
     runCatching {
+      pendingSeekTargetMs = clamped
+      pendingSeekUntilMs = System.currentTimeMillis() + 1_200L
       PerAyahGaplessHelper.seekClosestSafe(mp, clamped)
       val synced = QuranAudioLogic.resolveSyncedAyahPosition(
         surahId = currentState.activeSurahId,
@@ -3279,7 +3290,22 @@ class QuranAudioPlayerController(
     val mp = mediaPlayer ?: return
     if (!isPlayerPrepared) return
     val currentState = _uiState.value
-    val pos = runCatching { mp.currentPosition.toLong().coerceAtLeast(0L) }.getOrDefault(currentState.currentPositionMs)
+    val reportedPos = runCatching { mp.currentPosition.toLong().coerceAtLeast(0L) }.getOrDefault(currentState.currentPositionMs)
+    val nowMs = System.currentTimeMillis()
+    val pos = if (
+      QuranAudioLogic.shouldIgnorePreSeekPosition(
+        reportedPosMs = reportedPos,
+        pendingTargetMs = pendingSeekTargetMs,
+        pendingUntilMs = pendingSeekUntilMs,
+        nowMs = nowMs,
+      )
+    ) {
+      pendingSeekTargetMs
+    } else {
+      pendingSeekTargetMs = -1L
+      pendingSeekUntilMs = 0L
+      reportedPos
+    }
     val dur = runCatching { mp.duration.toLong().coerceAtLeast(0L) }.getOrDefault(currentState.durationMs)
     val synced = QuranAudioLogic.resolveSyncedAyahPosition(
       surahId = currentState.activeSurahId,
@@ -3311,6 +3337,7 @@ class QuranAudioPlayerController(
           val newWord: Int?
           val newBasmalah: Boolean
 
+          val nowMs = System.currentTimeMillis()
           if (perAyahSession != null && currentState.isPerAyahLocalPlayback) {
             pos = PerAyahAudioStore.computeGlobalPositionMs(
               ayahId = perAyahSession.currentAyah,
@@ -3322,7 +3349,20 @@ class QuranAudioPlayerController(
             newWord = null
             newBasmalah = false
           } else {
-            pos = rawPos
+            pos = if (
+              QuranAudioLogic.shouldIgnorePreSeekPosition(
+                reportedPosMs = rawPos,
+                pendingTargetMs = pendingSeekTargetMs,
+                pendingUntilMs = pendingSeekUntilMs,
+                nowMs = nowMs,
+              )
+            ) {
+              pendingSeekTargetMs
+            } else {
+              pendingSeekTargetMs = -1L
+              pendingSeekUntilMs = 0L
+              rawPos
+            }
             val reportedDur = runCatching { mp.duration.toLong().coerceAtLeast(0L) }.getOrDefault(currentState.durationMs)
             dur = if (reportedDur > 0L) reportedDur else currentState.durationMs
             val synced = QuranAudioLogic.resolveSyncedAyahPosition(
@@ -3338,7 +3378,6 @@ class QuranAudioPlayerController(
           val syncChanged = newAyah != currentState.activeAyahId ||
             newWord != currentState.activeWordIndex ||
             newBasmalah != currentState.isRecitingBasmalah
-          val nowMs = System.currentTimeMillis()
           // Emit immediately on ayah/word/basmalah change (≤ 50ms media-clock poll -> meets 150ms SLA at 2x!),
           // and throttle position-bar-only emissions to >= 180ms to avoid root recomposition flicker.
           if (syncChanged || nowMs - lastPosEmitMs >= 180L) {
@@ -3527,6 +3566,8 @@ class QuranAudioPlayerController(
 
   private fun releaseMediaPlayerOnly() {
     isPlayerPrepared = false
+    pendingSeekTargetMs = -1L
+    pendingSeekUntilMs = 0L
     mediaPlayer?.let { mp ->
       runCatching { if (mp.isPlaying) mp.stop() }
       runCatching { mp.reset() }

@@ -140,6 +140,48 @@ class QuranPlayerBarLogicTest {
   }
 
   @Test
+  fun shouldIgnorePreSeekPosition_guardsOnlyWhileSeekingUntilLandedOrExpired() {
+    val now = 10_000L
+    val until = 11_200L
+    // Stale position far from target within guard window is ignored
+    assertTrue(
+      com.example.audio.QuranAudioLogic.shouldIgnorePreSeekPosition(
+        reportedPosMs = 5_000L,
+        pendingTargetMs = 60_000L,
+        pendingUntilMs = until,
+        nowMs = now,
+      ),
+    )
+    // Position close to target clears guard
+    assertFalse(
+      com.example.audio.QuranAudioLogic.shouldIgnorePreSeekPosition(
+        reportedPosMs = 59_200L,
+        pendingTargetMs = 60_000L,
+        pendingUntilMs = until,
+        nowMs = now,
+      ),
+    )
+    // Expired guard window resumes normal tracking
+    assertFalse(
+      com.example.audio.QuranAudioLogic.shouldIgnorePreSeekPosition(
+        reportedPosMs = 5_000L,
+        pendingTargetMs = 60_000L,
+        pendingUntilMs = until,
+        nowMs = until,
+      ),
+    )
+    // No pending seek never ignores
+    assertFalse(
+      com.example.audio.QuranAudioLogic.shouldIgnorePreSeekPosition(
+        reportedPosMs = 5_000L,
+        pendingTargetMs = -1L,
+        pendingUntilMs = until,
+        nowMs = now,
+      ),
+    )
+  }
+
+  @Test
   fun whatsNewForCurrentVersion_matchesNewPlayerBarRelease() {
     val currentRelease = WhatsNewReleases.forVersion(BuildConfig.VERSION_NAME)
     assertEquals(BuildConfig.VERSION_NAME, currentRelease.versionName)

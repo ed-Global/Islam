@@ -163,11 +163,11 @@ fun QuranPlayerBar(
   val showVolumeSlider = layoutMode == QuranPlayerLayoutMode.WIDE
 
   var isExpanded by rememberSaveable { mutableStateOf(false) }
-  var seekDragState by remember { mutableStateOf(QuranPlayerSeekDragState()) }
+  val seekDragStateHolder = remember { mutableStateOf(QuranPlayerSeekDragState()) }
 
   // Reset pending drag if active surah changes mid-drag
   LaunchedEffect(audioState.activeSurahId) {
-    seekDragState = seekDragState.reset()
+    seekDragStateHolder.value = seekDragStateHolder.value.reset()
   }
 
   val hasActiveSurah = audioState.activeSurahId != null
@@ -287,8 +287,7 @@ fun QuranPlayerBar(
           compactLandscape = compactLandscape,
           showVolumeSlider = showVolumeSlider,
           downloadDisplay = downloadDisplay,
-          seekDragState = seekDragState,
-          onSeekDragStateChange = { seekDragState = it },
+          seekDragStateHolder = seekDragStateHolder,
           onSeekCommit = { targetMs -> latestOnSeekTo(targetMs) },
           onPlayPause = { latestOnPlayPause() },
           onPrev = { latestOnPrev() },
@@ -315,8 +314,7 @@ fun QuranPlayerBar(
           isExpanded = isExpanded,
           onToggleExpand = { isExpanded = !isExpanded },
           downloadDisplay = downloadDisplay,
-          seekDragState = seekDragState,
-          onSeekDragStateChange = { seekDragState = it },
+          seekDragStateHolder = seekDragStateHolder,
           onSeekCommit = { targetMs -> latestOnSeekTo(targetMs) },
           onPlayPause = { latestOnPlayPause() },
           onPrev = { latestOnPrev() },
@@ -349,8 +347,7 @@ private fun WidePlayerBarRow(
   compactLandscape: Boolean,
   showVolumeSlider: Boolean,
   downloadDisplay: QuranPlayerDownloadDisplay,
-  seekDragState: QuranPlayerSeekDragState,
-  onSeekDragStateChange: (QuranPlayerSeekDragState) -> Unit,
+  seekDragStateHolder: androidx.compose.runtime.MutableState<QuranPlayerSeekDragState>,
   onSeekCommit: (Long) -> Unit,
   onPlayPause: () -> Unit,
   onPrev: () -> Unit,
@@ -477,8 +474,7 @@ private fun WidePlayerBarRow(
         audioState = audioState,
         activeSurahTotalVerses = activeSurahTotalVerses,
         hasActiveSurah = hasActiveSurah,
-        seekDragState = seekDragState,
-        onSeekDragStateChange = onSeekDragStateChange,
+        seekDragStateHolder = seekDragStateHolder,
         onSeekCommit = onSeekCommit,
         inlineWide = useInlineSeek,
         primary = primary,
@@ -636,8 +632,7 @@ private fun CompactPlayerBarContent(
   isExpanded: Boolean,
   onToggleExpand: () -> Unit,
   downloadDisplay: QuranPlayerDownloadDisplay,
-  seekDragState: QuranPlayerSeekDragState,
-  onSeekDragStateChange: (QuranPlayerSeekDragState) -> Unit,
+  seekDragStateHolder: androidx.compose.runtime.MutableState<QuranPlayerSeekDragState>,
   onSeekCommit: (Long) -> Unit,
   onPlayPause: () -> Unit,
   onPrev: () -> Unit,
@@ -654,6 +649,7 @@ private fun CompactPlayerBarContent(
   cardBorder: Color,
 ) {
   val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+  val seekDragState = seekDragStateHolder.value
   val progressRatio = QuranPlayerBarLogic.progressFraction(
     positionMs = if (seekDragState.isDragging) seekDragState.dragPositionMs else audioState.currentPositionMs,
     durationMs = audioState.durationMs,
@@ -788,8 +784,7 @@ private fun CompactPlayerBarContent(
           audioState = audioState,
           activeSurahTotalVerses = activeSurahTotalVerses,
           hasActiveSurah = hasActiveSurah,
-          seekDragState = seekDragState,
-          onSeekDragStateChange = onSeekDragStateChange,
+          seekDragStateHolder = seekDragStateHolder,
           onSeekCommit = onSeekCommit,
           inlineWide = false,
           primary = primary,
@@ -965,8 +960,7 @@ private fun PlayerSeekSection(
   audioState: AudioPlayerUiState,
   activeSurahTotalVerses: Int?,
   hasActiveSurah: Boolean,
-  seekDragState: QuranPlayerSeekDragState,
-  onSeekDragStateChange: (QuranPlayerSeekDragState) -> Unit,
+  seekDragStateHolder: androidx.compose.runtime.MutableState<QuranPlayerSeekDragState>,
   onSeekCommit: (Long) -> Unit,
   inlineWide: Boolean,
   primary: Color,
@@ -974,12 +968,11 @@ private fun PlayerSeekSection(
   trackInactiveColor: Color,
 ) {
   val durationMs = audioState.durationMs
-  val latestSeekState by rememberUpdatedState(seekDragState)
   val latestDurationMs by rememberUpdatedState(durationMs)
   val ayahLabel = QuranPlayerBarLogic.ayahProgressLabel(audioState.activeAyahId, activeSurahTotalVerses)
 
   if (hasActiveSurah && durationMs > 0L) {
-    val displayedMs = seekDragState.displayedPositionMs(audioState.currentPositionMs, durationMs)
+    val displayedMs = seekDragStateHolder.value.displayedPositionMs(audioState.currentPositionMs, durationMs)
     val startClock = QuranPlayerBarLogic.formatPlayerTime(displayedMs)
     val endClock = QuranPlayerBarLogic.formatPlayerTime(durationMs)
     val sliderRange = 0f..durationMs.toFloat().coerceAtLeast(1f)
@@ -989,11 +982,11 @@ private fun PlayerSeekSection(
       Slider(
         value = displayedMs.toFloat().coerceIn(sliderRange.start, sliderRange.endInclusive),
         onValueChange = { value ->
-          onSeekDragStateChange(latestSeekState.onDragChange(value.toLong(), latestDurationMs))
+          seekDragStateHolder.value = seekDragStateHolder.value.onDragChange(value.toLong(), latestDurationMs)
         },
         onValueChangeFinished = {
-          val (resetState, targetMs) = latestSeekState.onDragFinished(latestDurationMs)
-          onSeekDragStateChange(resetState)
+          val (resetState, targetMs) = seekDragStateHolder.value.onDragFinished(latestDurationMs)
+          seekDragStateHolder.value = resetState
           if (targetMs != null) {
             onSeekCommit(targetMs)
           }
@@ -1011,7 +1004,7 @@ private fun PlayerSeekSection(
         track = { sliderState ->
           val frac = QuranPlayerBarLogic.progressFraction(
             sliderState.value.toLong(),
-            latestDurationMs,
+            sliderState.valueRange.endInclusive.toLong(),
           )
           Box(
             modifier = Modifier

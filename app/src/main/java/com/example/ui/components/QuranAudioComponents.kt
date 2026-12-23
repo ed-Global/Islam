@@ -73,10 +73,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -84,6 +86,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -862,9 +866,26 @@ fun QuranAudioControlsSheet(
         val isThisSurahActive = audioState.activeSurahId == surahId &&
           audioState.memorization.phase == MemorizationPhase.IDLE
         val dur = if (isThisSurahActive) audioState.durationMs else 0L
-        val pos = if (isThisSurahActive) audioState.currentPositionMs.coerceIn(0L, dur.coerceAtLeast(1L)) else 0L
+        val seekDragStateHolder = remember(surahId, audioState.activeSurahId) {
+          mutableStateOf(QuranPlayerSeekDragState())
+        }
+        val latestDur by rememberUpdatedState(dur)
+        val latestOnSeekTo by rememberUpdatedState(onSeekTo)
+        LaunchedEffect(isThisSurahActive) {
+          if (!isThisSurahActive) {
+            seekDragStateHolder.value = seekDragStateHolder.value.reset()
+          }
+        }
+        val pos = if (isThisSurahActive && dur > 0L) {
+          seekDragStateHolder.value.displayedPositionMs(audioState.currentPositionMs, dur)
+        } else {
+          0L
+        }
 
         if (isThisSurahActive && dur > 0L) {
+          val sliderRange = 0f..dur.toFloat().coerceAtLeast(1f)
+          val startClock = QuranAudioJsonParser.formatDurationClock(pos)
+          val endClock = QuranAudioJsonParser.formatDurationClock(dur)
           Column {
             if (audioState.activeAyahId != null) {
               val repSuffix = if (audioState.activeAyahRangeEnd != null) {
@@ -879,26 +900,43 @@ fun QuranAudioControlsSheet(
               )
             }
             Slider(
-              value = pos.toFloat(),
-              onValueChange = { onSeekTo(it.toLong()) },
-              valueRange = 0f..dur.toFloat().coerceAtLeast(1f),
+              value = pos.toFloat().coerceIn(sliderRange.start, sliderRange.endInclusive),
+              onValueChange = { value ->
+                seekDragStateHolder.value = seekDragStateHolder.value.onDragChange(
+                  newPositionMs = value.toLong(),
+                  durationMs = latestDur,
+                )
+              },
+              onValueChangeFinished = {
+                val (resetState, targetMs) = seekDragStateHolder.value.onDragFinished(latestDur)
+                seekDragStateHolder.value = resetState
+                if (targetMs != null) {
+                  latestOnSeekTo(targetMs)
+                }
+              },
+              valueRange = sliderRange,
               colors = SliderDefaults.colors(
                 thumbColor = gold,
                 activeTrackColor = primary,
               ),
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier
+                .fillMaxWidth()
+                .semantics {
+                  contentDescription = "شريط تقديم وتأخير التلاوة، $startClock من $endClock"
+                }
+                .testTag("audio_sheet_seek_slider"),
             )
             Row(
               modifier = Modifier.fillMaxWidth(),
               horizontalArrangement = Arrangement.SpaceBetween,
             ) {
               Text(
-                text = QuranAudioJsonParser.formatDurationClock(pos),
+                text = startClock,
                 style = MaterialTheme.typography.labelMedium,
                 color = extended.mutedText,
               )
               Text(
-                text = QuranAudioJsonParser.formatDurationClock(dur),
+                text = endClock,
                 style = MaterialTheme.typography.labelMedium,
                 color = extended.mutedText,
               )

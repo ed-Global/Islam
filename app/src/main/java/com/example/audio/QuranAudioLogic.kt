@@ -380,6 +380,21 @@ object QuranAudioLogic {
       snapshot.positionMs >= 0L &&
       snapshot.durationMs >= 0L
   }
+
+  /**
+   * Returns true while an async native seek is still landing so the ticker does not briefly
+   * overwrite the UI position back to the old pre-seek timestamp.
+   */
+  fun shouldIgnorePreSeekPosition(
+    reportedPosMs: Long,
+    pendingTargetMs: Long,
+    pendingUntilMs: Long,
+    nowMs: Long,
+    toleranceMs: Long = 1_500L,
+  ): Boolean {
+    if (pendingTargetMs < 0L || nowMs >= pendingUntilMs) return false
+    return kotlin.math.abs(reportedPosMs - pendingTargetMs) > toleranceMs
+  }
 }
 
 object SleepTimerMath {
