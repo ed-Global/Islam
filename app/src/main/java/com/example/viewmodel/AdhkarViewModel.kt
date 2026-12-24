@@ -129,6 +129,7 @@ enum class WelcomeStep {
   LOCATION_CHOICE,
   CITY_PICKER,
   NOTIFICATIONS,
+  BATTERY_UNRESTRICTED,
 }
 
 fun shouldShowWhatsNewForVersion(lastSeenVersion: String?, currentVersion: String): Boolean {
@@ -153,6 +154,7 @@ fun shouldShowWelcomeOnboarding(
   hasNotificationPermission: Boolean,
   hasLocationPermission: Boolean,
   isLocationConfigured: Boolean,
+  isBatteryUnrestricted: Boolean = true,
 ): Boolean {
   val shownForCurrentInstall =
     hasShownWelcome &&
@@ -161,7 +163,10 @@ fun shouldShowWelcomeOnboarding(
   if (shownForCurrentInstall) return false
 
   val allGrantedAndLocationReady =
-    hasNotificationPermission && hasLocationPermission && isLocationConfigured
+    hasNotificationPermission &&
+      hasLocationPermission &&
+      isLocationConfigured &&
+      isBatteryUnrestricted
   return !allGrantedAndLocationReady
 }
 
@@ -169,6 +174,7 @@ fun resolveInitialWelcomeStep(
   hasLocationPermission: Boolean,
   sdkInt: Int,
   hasNotificationPermission: Boolean,
+  isBatteryUnrestricted: Boolean = true,
 ): WelcomeStep {
   if (!hasLocationPermission) {
     return WelcomeStep.LOCATION_CHOICE
@@ -176,6 +182,7 @@ fun resolveInitialWelcomeStep(
   return welcomeStepAfterLocationResolved(
     sdkInt = sdkInt,
     hasNotificationPermission = hasNotificationPermission,
+    isBatteryUnrestricted = isBatteryUnrestricted,
   )
 }
 
@@ -183,20 +190,30 @@ fun welcomeStepAfterLocationPermissionResult(
   granted: Boolean,
   sdkInt: Int,
   hasNotificationPermission: Boolean,
+  isBatteryUnrestricted: Boolean = true,
 ): WelcomeStep {
   if (!granted) return WelcomeStep.CITY_PICKER
   return welcomeStepAfterLocationResolved(
     sdkInt = sdkInt,
     hasNotificationPermission = hasNotificationPermission,
+    isBatteryUnrestricted = isBatteryUnrestricted,
   )
 }
 
 fun welcomeStepAfterLocationResolved(
   sdkInt: Int,
   hasNotificationPermission: Boolean,
+  isBatteryUnrestricted: Boolean = true,
 ): WelcomeStep {
   val needsNotifPrompt = sdkInt >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission
-  return if (needsNotifPrompt) WelcomeStep.NOTIFICATIONS else WelcomeStep.NONE
+  if (needsNotifPrompt) return WelcomeStep.NOTIFICATIONS
+  return welcomeStepAfterNotificationsResolved(isBatteryUnrestricted = isBatteryUnrestricted)
+}
+
+fun welcomeStepAfterNotificationsResolved(
+  isBatteryUnrestricted: Boolean,
+): WelcomeStep {
+  return if (!isBatteryUnrestricted) WelcomeStep.BATTERY_UNRESTRICTED else WelcomeStep.NONE
 }
 
 fun selectCityForPrayerSettings(

@@ -117,6 +117,7 @@ import com.example.viewmodel.resolveInitialWelcomeStep
 import com.example.viewmodel.shouldShowWelcomeOnboarding
 import com.example.viewmodel.welcomeStepAfterLocationPermissionResult
 import com.example.viewmodel.welcomeStepAfterLocationResolved
+import com.example.viewmodel.welcomeStepAfterNotificationsResolved
 import java.util.Calendar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -251,6 +252,8 @@ class MainActivity : ComponentActivity() {
       }
       var activeWelcomeStep by rememberSaveable { mutableStateOf(WelcomeStep.NONE) }
       var welcomeStartedThisSession by rememberSaveable { mutableStateOf(false) }
+      var awaitingBatteryOptimizationReturn by rememberSaveable { mutableStateOf(false) }
+      var batteryStepHint by rememberSaveable { mutableStateOf<String?>(null) }
 
       val openAppDetailsSettings: () -> Unit = {
         try {
@@ -260,6 +263,21 @@ class MainActivity : ComponentActivity() {
             },
           )
         } catch (_: Exception) {
+        }
+      }
+
+      val openBatteryUnrestrictedSettings: () -> Unit = {
+        val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+          data = Uri.fromParts("package", context.packageName, null)
+        }
+        try {
+          startActivity(appDetailsIntent)
+        } catch (_: Exception) {
+          try {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+          } catch (_: Exception) {
+            // Safe fallback when OEM removes battery settings intents
+          }
         }
       }
 
@@ -292,22 +310,39 @@ class MainActivity : ComponentActivity() {
         }
       }
 
+      val finishWelcomeOnboarding: () -> Unit = {
+        awaitingBatteryOptimizationReturn = false
+        batteryStepHint = null
+        viewModel.markWelcomeOnboardingShown()
+        activeWelcomeStep = WelcomeStep.NONE
+      }
+
       val finishWelcomeAtOrAfterNotifStep: (Boolean) -> Unit = { sendConfirmationNotification ->
         if (sendConfirmationNotification && AzkarNotificationManager.hasNotificationPermission(context)) {
           viewModel.sendTestNotification()
         }
-        viewModel.markWelcomeOnboardingShown()
-        activeWelcomeStep = WelcomeStep.NONE
+        val batteryNow = AzkarNotificationManager.isIgnoringBatteryOptimizations(context)
+        isBatteryUnrestricted = batteryNow
+        val nextStep = welcomeStepAfterNotificationsResolved(isBatteryUnrestricted = batteryNow)
+        if (nextStep == WelcomeStep.NONE) {
+          finishWelcomeOnboarding()
+        } else {
+          batteryStepHint = null
+          activeWelcomeStep = nextStep
+        }
       }
 
       val completeWelcomeAfterLocation: () -> Unit = {
         val notifGrantedNow = AzkarNotificationManager.hasNotificationPermission(context)
         hasNotifPermission = notifGrantedNow
+        val batteryNow = AzkarNotificationManager.isIgnoringBatteryOptimizations(context)
+        isBatteryUnrestricted = batteryNow
         val nextStep = welcomeStepAfterLocationResolved(
           sdkInt = Build.VERSION.SDK_INT,
           hasNotificationPermission = notifGrantedNow,
+          isBatteryUnrestricted = batteryNow,
         )
-        if (nextStep == WelcomeStep.NONE) {
+        if (nextStep == WelcomeStep.NONE || nextStep == WelcomeStep.BATTERY_UNRESTRICTED) {
           if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             // Android 12 and below: activate default notifications directly without asking OS permission
             viewModel.enableAllDefaultNotifications()
@@ -338,6 +373,8 @@ class MainActivity : ComponentActivity() {
         hasLocationPermission = locGrantedNow
         val notifGrantedNow = AzkarNotificationManager.hasNotificationPermission(context)
         hasNotifPermission = notifGrantedNow
+        val batteryNow = AzkarNotificationManager.isIgnoringBatteryOptimizations(context)
+        isBatteryUnrestricted = batteryNow
         if (locGrantedNow) {
           viewModel.enableGpsAndRefresh()
           completeWelcomeAfterLocation()
@@ -347,6 +384,7 @@ class MainActivity : ComponentActivity() {
             granted = false,
             sdkInt = Build.VERSION.SDK_INT,
             hasNotificationPermission = notifGrantedNow,
+            isBatteryUnrestricted = batteryNow,
           )
         }
       }
@@ -535,8 +573,10 @@ class MainActivity : ComponentActivity() {
           welcomeStartedThisSession = true
           val notifPermNow = AzkarNotificationManager.hasNotificationPermission(context)
           val locPermNow = LocationHelper.hasLocationPermission(context)
+          val batteryNow = AzkarNotificationManager.isIgnoringBatteryOptimizations(context)
           hasNotifPermission = notifPermNow
           hasLocationPermission = locPermNow
+          isBatteryUnrestricted = batteryNow
           val locationConfigured = isLocationConfigured(prayerSettings, locPermNow)
 
           if (
@@ -547,12 +587,14 @@ class MainActivity : ComponentActivity() {
               hasNotificationPermission = notifPermNow,
               hasLocationPermission = locPermNow,
               isLocationConfigured = locationConfigured,
+              isBatteryUnrestricted = batteryNow,
             )
           ) {
             val initialStep = resolveInitialWelcomeStep(
               hasLocationPermission = locPermNow,
               sdkInt = Build.VERSION.SDK_INT,
               hasNotificationPermission = notifPermNow,
+              isBatteryUnrestricted = batteryNow,
             )
             if (initialStep == WelcomeStep.NONE) {
               completeWelcomeAfterLocation()
@@ -560,8 +602,7 @@ class MainActivity : ComponentActivity() {
               activeWelcomeStep = initialStep
             }
           } else {
-            viewModel.markWelcomeOnboardingShown()
-            activeWelcomeStep = WelcomeStep.NONE
+            finishWelcomeOnboarding()
           }
         }
       }
@@ -588,7 +629,16 @@ class MainActivity : ComponentActivity() {
             prevCanScheduleExact = prevCanExact,
           )
         }
-        isBatteryUnrestricted = AzkarNotificationManager.isIgnoringBatteryOptimizations(context)
+        val batteryNow = AzkarNotificationManager.isIgnoringBatteryOptimizations(context)
+        isBatteryUnrestricted = batteryNow
+        if (awaitingBatteryOptimizationReturn && activeWelcomeStep == WelcomeStep.BATTERY_UNRESTRICTED) {
+          awaitingBatteryOptimizationReturn = false
+          if (batteryNow) {
+            finishWelcomeOnboarding()
+          } else {
+            batteryStepHint = "لم يتم تفعيل «غير مقيّد» بعد. اضغط الزر مجددًا واختر البطارية ← غير مقيّد، أو اختر «ليس الآن»."
+          }
+        }
         viewModel.refreshDateIfNeeded()
         viewModel.refreshIntegrityStatus()
       }
@@ -760,6 +810,61 @@ class MainActivity : ComponentActivity() {
                 },
               )
             }
+          }
+
+          WelcomeStep.BATTERY_UNRESTRICTED -> {
+            AlertDialog(
+              onDismissRequest = {},
+              properties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+              ),
+              title = { Text("تفعيل البطارية غير المقيّدة") },
+              text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                  Text(
+                    text = "حتى تصلك إشعارات الأذان والأذكار في مواعيدها دون تأخير أو إيقاف من النظام، يُنصح بتفعيل خيار «غير مقيّد» للبطارية.\n\nبعد فتح الصفحة: البطارية ← غير مقيّد",
+                  )
+                  val hint = batteryStepHint
+                  if (!hint.isNullOrBlank()) {
+                    Text(
+                      text = hint,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.error,
+                    )
+                  }
+                }
+              },
+              confirmButton = {
+                Column(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Button(
+                    onClick = {
+                      batteryStepHint = null
+                      awaitingBatteryOptimizationReturn = true
+                      openBatteryUnrestrictedSettings()
+                    },
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .testTag("allow_battery_unrestricted_dialog_button"),
+                  ) {
+                    Text("فتح إعدادات البطارية")
+                  }
+                  TextButton(
+                    onClick = { finishWelcomeOnboarding() },
+                    modifier = Modifier.testTag("skip_battery_unrestricted_dialog_button"),
+                  ) {
+                    Text(
+                      text = "ليس الآن",
+                      style = MaterialTheme.typography.labelMedium,
+                    )
+                  }
+                }
+              },
+            )
           }
 
           WelcomeStep.NONE -> Unit

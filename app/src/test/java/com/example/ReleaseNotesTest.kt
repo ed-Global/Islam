@@ -15,6 +15,7 @@ import com.example.viewmodel.shouldShowWelcomeOnboarding
 import com.example.viewmodel.shouldShowWhatsNewForVersion
 import com.example.viewmodel.welcomeStepAfterLocationPermissionResult
 import com.example.viewmodel.welcomeStepAfterLocationResolved
+import com.example.viewmodel.welcomeStepAfterNotificationsResolved
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -240,6 +241,77 @@ class ReleaseNotesTest {
     assertEquals(
       WelcomeStep.NONE,
       welcomeStepAfterLocationResolved(sdkInt = 33, hasNotificationPermission = true),
+    )
+  }
+
+  @Test
+  fun test5_batteryUnrestrictedStepShownOnFirstLaunchWhenRestricted() {
+    val configuredManual = PrayerSettings(useGpsLocation = false, selectedCityId = "cairo")
+    val installTime = 1_700_000_000_000L
+
+    // Fresh install with location & notifications granted, but battery still restricted -> must show onboarding
+    assertTrue(
+      shouldShowWelcomeOnboarding(
+        hasShownWelcome = false,
+        storedInstallTimeMillis = 0L,
+        currentInstallTimeMillis = installTime,
+        hasNotificationPermission = true,
+        hasLocationPermission = true,
+        isLocationConfigured = isLocationConfigured(configuredManual, hasLocationPermission = true),
+        isBatteryUnrestricted = false,
+      ),
+    )
+
+    // Initial step routes straight to BATTERY_UNRESTRICTED when location & notifications are ready
+    assertEquals(
+      WelcomeStep.BATTERY_UNRESTRICTED,
+      resolveInitialWelcomeStep(
+        hasLocationPermission = true,
+        sdkInt = 34,
+        hasNotificationPermission = true,
+        isBatteryUnrestricted = false,
+      ),
+    )
+
+    // Android 12 and below skips NOTIFICATIONS and routes directly to BATTERY_UNRESTRICTED
+    assertEquals(
+      WelcomeStep.BATTERY_UNRESTRICTED,
+      welcomeStepAfterLocationResolved(
+        sdkInt = 32,
+        hasNotificationPermission = true,
+        isBatteryUnrestricted = false,
+      ),
+    )
+
+    // Android 13+ without notification permission asks NOTIFICATIONS first, then BATTERY_UNRESTRICTED
+    assertEquals(
+      WelcomeStep.NOTIFICATIONS,
+      welcomeStepAfterLocationResolved(
+        sdkInt = 33,
+        hasNotificationPermission = false,
+        isBatteryUnrestricted = false,
+      ),
+    )
+    assertEquals(
+      WelcomeStep.BATTERY_UNRESTRICTED,
+      welcomeStepAfterNotificationsResolved(isBatteryUnrestricted = false),
+    )
+    assertEquals(
+      WelcomeStep.NONE,
+      welcomeStepAfterNotificationsResolved(isBatteryUnrestricted = true),
+    )
+
+    // Once completed/skipped for the current install, do not nag again even if still restricted
+    assertFalse(
+      shouldShowWelcomeOnboarding(
+        hasShownWelcome = true,
+        storedInstallTimeMillis = installTime,
+        currentInstallTimeMillis = installTime,
+        hasNotificationPermission = true,
+        hasLocationPermission = true,
+        isLocationConfigured = true,
+        isBatteryUnrestricted = false,
+      ),
     )
   }
 }
