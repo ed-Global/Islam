@@ -335,6 +335,37 @@ class NotificationPlannerTest {
     )
     assertTrue(preGrantedOutcome.updatedSettings.exactAlarmEnabled)
     assertTrue(preGrantedOutcome.shouldReschedule)
+
+    // 5. On Android 7-12 (API 24-32) where exact alarms are permitted, auto-enable unless user explicitly disabled
+    val api28Outcome = resolveExactAlarmStateOnSync(
+      current = defaults,
+      sdkInt = 28,
+      canScheduleExactNow = true,
+      prevCanScheduleExact = true,
+      awaitingPermissionGrant = false,
+    )
+    assertTrue(api28Outcome.updatedSettings.exactAlarmEnabled)
+    assertTrue(api28Outcome.shouldReschedule)
+
+    val userDisabledOutcome = resolveExactAlarmStateOnSync(
+      current = defaults.copy(exactAlarmUserDisabled = true),
+      sdkInt = 28,
+      canScheduleExactNow = true,
+      prevCanScheduleExact = true,
+      awaitingPermissionGrant = false,
+    )
+    assertFalse(userDisabledOutcome.updatedSettings.exactAlarmEnabled)
+  }
+
+  @Test
+  fun alarmClockModeTargetsOnlyPrayerCriticalNotifications() {
+    assertTrue(NotificationScheduler.shouldUseAlarmClock(NotificationType.ADHAN))
+    assertTrue(NotificationScheduler.shouldUseAlarmClock(NotificationType.PRE_PRAYER))
+    assertTrue(NotificationScheduler.shouldUseAlarmClock(NotificationType.IQAMA))
+    assertFalse(NotificationScheduler.shouldUseAlarmClock(NotificationType.AFTER_PRAYER))
+    assertFalse(NotificationScheduler.shouldUseAlarmClock(NotificationType.MORNING_ADHKAR))
+    assertFalse(NotificationScheduler.shouldUseAlarmClock(NotificationType.EVENING_ADHKAR))
+    assertFalse(NotificationScheduler.shouldUseAlarmClock(NotificationType.SLEEP_ADHKAR))
   }
 
   @Test

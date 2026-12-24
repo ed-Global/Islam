@@ -4,12 +4,19 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import com.example.MainActivity
 import com.example.model.NotificationSettings
+import com.example.model.NotificationType
 import com.example.model.PrayerSettings
 import com.example.model.ScheduledNotificationSpec
+import com.example.security.IntentSecurityHelper
 import com.example.util.NotificationPlanner
 
 object NotificationScheduler {
+
+  private const val PREFS_NAME = "azkari_alarm_scheduler_prefs"
+  private const val KEY_LEGACY_ALARMS_CLEARED = "legacy_alarms_cleared_v1"
+  private const val ALARM_CLOCK_SHOW_REQUEST_CODE = 8899
 
   const val ACTION_TRIGGER_AZKARI_ALARM = "com.aistudio.azkari.action.TRIGGER_ALARM"
   const val EXTRA_TYPE_ID = "extra_type_id"
@@ -41,22 +48,58 @@ object NotificationScheduler {
       nowMillis = nowMillis,
     )
 
+    val showPendingIntent = buildAlarmClockShowIntent(context)
     for (spec in specs) {
       scheduleSingle(
         context = context,
         alarmManager = alarmManager,
         spec = spec,
         exactAlarmEnabled = notificationSettings.exactAlarmEnabled,
+        showPendingIntent = showPendingIntent,
       )
     }
   }
 
+  private fun buildAlarmClockShowIntent(context: Context): PendingIntent {
+    val targetTab = "PRAYER_TIMES"
+    val authTag = IntentSecurityHelper.getCachedInstallSecret()?.let { secret ->
+      IntentSecurityHelper.signNavigationPayload(
+        secretToken = secret,
+        targetTab = targetTab,
+        targetCategoryId = null,
+        targetCycleKey = null,
+      )
+    }
+    val showIntent = Intent(context, MainActivity::class.java).apply {
+      action = IntentSecurityHelper.ACTION_OPEN_NOTIFICATION
+      setPackage(context.packageName)
+      flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+      putExtra(AzkarNotificationManager.EXTRA_TARGET_TAB, targetTab)
+      if (!authTag.isNullOrBlank()) {
+        putExtra(IntentSecurityHelper.EXTRA_INTENT_AUTH_TAG, authTag)
+      }
+    }
+    return PendingIntent.getActivity(
+      context,
+      ALARM_CLOCK_SHOW_REQUEST_CODE,
+      showIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+  }
+
   private fun cancelAllScheduledAlarms(context: Context, alarmManager: AlarmManager) {
+    val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    val shouldClearLegacy = !prefs.getBoolean(KEY_LEGACY_ALARMS_CLEARED, false)
+
     val baseIntent = Intent(context, AzkarAlarmReceiver::class.java).apply {
       action = ACTION_TRIGGER_AZKARI_ALARM
       setPackage(context.packageName)
     }
-    val legacyIntent = Intent(context, AzkarAlarmReceiver::class.java)
+    val legacyIntent = if (shouldClearLegacy) {
+      Intent(context, AzkarAlarmReceiver::class.java)
+    } else {
+      null
+    }
     val flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
     for (offset in 0 until NotificationPlanner.TOTAL_SLOTS) {
       val code = NotificationPlanner.BASE_REQUEST_CODE + offset
@@ -64,10 +107,15 @@ object NotificationScheduler {
         alarmManager.cancel(existing)
         existing.cancel()
       }
-      PendingIntent.getBroadcast(context, code, legacyIntent, flags)?.let { legacyExisting ->
-        alarmManager.cancel(legacyExisting)
-        legacyExisting.cancel()
+      if (legacyIntent != null) {
+        PendingIntent.getBroadcast(context, code, legacyIntent, flags)?.let { legacyExisting ->
+          alarmManager.cancel(legacyExisting)
+          legacyExisting.cancel()
+        }
       }
+    }
+    if (shouldClearLegacy) {
+      prefs.edit().putBoolean(KEY_LEGACY_ALARMS_CLEARED, true).apply()
     }
   }
 
@@ -76,6 +124,7 @@ object NotificationScheduler {
     alarmManager: AlarmManager,
     spec: ScheduledNotificationSpec,
     exactAlarmEnabled: Boolean,
+    showPendingIntent: PendingIntent,
   ) {
     val intent = Intent(context, AzkarAlarmReceiver::class.java).apply {
       action = ACTION_TRIGGER_AZKARI_ALARM
@@ -103,16 +152,24 @@ object NotificationScheduler {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
+    val useAlarmClock = shouldUseAlarmClock(spec.type)
     scheduleAlarmWithExactCheck(
       triggerAtMillis = spec.triggerAtMillis,
       exactAlarmEnabled = exactAlarmEnabled,
       canScheduleExact = { AzkarNotificationManager.canScheduleExactAlarms(context) },
       scheduleExact = { triggerAt ->
-        alarmManager.setExactAndAllowWhileIdle(
-          AlarmManager.RTC_WAKEUP,
-          triggerAt,
-          pendingIntent,
-        )
+        if (useAlarmClock) {
+          alarmManager.setAlarmClock(
+            AlarmManager.AlarmClockInfo(triggerAt, showPendingIntent),
+            pendingIntent,
+          )
+        } else {
+          alarmManager.setExactAndAllowWhileIdle(
+            AlarmManager.RTC_WAKEUP,
+            triggerAt,
+            pendingIntent,
+          )
+        }
       },
       scheduleFallback = { triggerAt ->
         alarmManager.setAndAllowWhileIdle(
@@ -122,6 +179,12 @@ object NotificationScheduler {
         )
       },
     )
+  }
+
+  internal fun shouldUseAlarmClock(type: NotificationType): Boolean {
+    return type == NotificationType.ADHAN ||
+      type == NotificationType.PRE_PRAYER ||
+      type == NotificationType.IQAMA
   }
 
   internal fun scheduleAlarmWithExactCheck(

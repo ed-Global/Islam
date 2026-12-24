@@ -3,6 +3,7 @@ package com.example.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import com.example.audio.QuranDownloadQueueManager
 import com.example.audio.QuranDownloadService
 import com.example.data.AdhkarRepository
@@ -57,13 +58,16 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
     }
 
     val appContext = context.applicationContext
+    val wakeLock = acquireTimedWakeLock(appContext, "azkari:alarm_receiver")
     val pendingResult = goAsync()
 
     CoroutineScope(Dispatchers.IO).launch {
       var notificationAttempted = false
       try {
         val repo = AdhkarRepository(appContext)
-        repo.ensureInternalIntentSecret()
+        if (IntentSecurityHelper.getCachedInstallSecret() == null) {
+          repo.ensureInternalIntentSecret()
+        }
         val prayerSettings = repo.prayerSettingsFlow.first()
         val notificationSettings = repo.notificationSettingsFlow.first()
 
@@ -108,8 +112,35 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
           )
         }
       } finally {
+        releaseWakeLockSafely(wakeLock)
         pendingResult.finish()
       }
     }
+  }
+
+  private fun acquireTimedWakeLock(context: Context, tag: String): PowerManager.WakeLock? {
+    return try {
+      val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return null
+      pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, tag).apply {
+        setReferenceCounted(false)
+        acquire(WAKE_LOCK_TIMEOUT_MS)
+      }
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  private fun releaseWakeLockSafely(wakeLock: PowerManager.WakeLock?) {
+    try {
+      if (wakeLock?.isHeld == true) {
+        wakeLock.release()
+      }
+    } catch (_: Exception) {
+      // Ignore already-released wake lock
+    }
+  }
+
+  companion object {
+    private const val WAKE_LOCK_TIMEOUT_MS = 10_000L
   }
 }

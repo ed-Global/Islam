@@ -10,6 +10,7 @@ import com.example.model.citiesForCountry
 import com.example.model.findNearestCity
 import com.example.model.findPrayerCity
 import com.example.util.AdhanCalculator
+import com.example.util.UmmAlQuraCalendarHelper
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -363,5 +364,77 @@ class AdhanCalculatorTest {
     assertEquals("2026-12-10", prevDay.dateKey)
     assertEquals("2026-12-11", nextDay.dateKey)
     assertEquals(prevDay.tomorrowFajrMillis, nextDay.entries.first { it.prayerId == PrayerId.FAJR }.timeMillis)
+  }
+
+  @Test
+  fun cairoDecember23_2026MatchesEgyptianSurveyWithinTolerance() {
+    val cairoTz = TimeZone.getTimeZone("Africa/Cairo")
+    val day = Calendar.getInstance(cairoTz).apply {
+      clear()
+      set(2026, Calendar.DECEMBER, 23, 12, 0, 0)
+    }
+    val schedule = AdhanCalculator.calculateSchedule(
+      settings = PrayerSettings(
+        useGpsLocation = false,
+        selectedCityId = "cairo",
+        calculationMethod = PrayerCalculationMethod.EGYPTIAN,
+      ),
+      nowMillis = day.timeInMillis,
+      timeZone = cairoTz,
+    )
+
+    fun minutesOfDay(prayerId: PrayerId): Int {
+      val entry = schedule.entries.first { it.prayerId == prayerId }
+      val cal = Calendar.getInstance(cairoTz).apply { timeInMillis = entry.timeMillis }
+      return cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+    }
+
+    fun assertClose(prayerId: PrayerId, expectedHour: Int, expectedMin: Int, toleranceMin: Int = 2) {
+      val actual = minutesOfDay(prayerId)
+      val expected = expectedHour * 60 + expectedMin
+      assertTrue(
+        "Expected $prayerId near $expectedHour:$expectedMin ($expected) but got $actual",
+        kotlin.math.abs(actual - expected) <= toleranceMin,
+      )
+    }
+
+    assertClose(PrayerId.FAJR, 5, 15)
+    assertClose(PrayerId.SUNRISE, 6, 48)
+    assertClose(PrayerId.DHUHR, 11, 54)
+    assertClose(PrayerId.ASR, 14, 42)
+    assertClose(PrayerId.MAGHRIB, 17, 0)
+    assertClose(PrayerId.ISHA, 18, 24)
+  }
+
+  @Test
+  fun ummAlQuraAndQatarExtendIshaTo120MinutesInRamadanOnly() {
+    val riyadhTz = TimeZone.getTimeZone("Asia/Riyadh")
+    val nonRamadanCal = Calendar.getInstance(riyadhTz).apply {
+      clear()
+      set(2026, Calendar.DECEMBER, 23, 12, 0, 0)
+    }
+    val ramadanCal = Calendar.getInstance(riyadhTz).apply {
+      clear()
+      set(2026, Calendar.FEBRUARY, 25, 12, 0, 0)
+    }
+    assertEquals(9, UmmAlQuraCalendarHelper.getHijriDate(ramadanCal.timeInMillis, riyadhTz).month)
+    assertTrue(UmmAlQuraCalendarHelper.getHijriDate(nonRamadanCal.timeInMillis, riyadhTz).month != 9)
+
+    for (method in listOf(PrayerCalculationMethod.UMM_AL_QURA, PrayerCalculationMethod.QATAR)) {
+      val settings = PrayerSettings(
+        useGpsLocation = false,
+        selectedCityId = if (method == PrayerCalculationMethod.UMM_AL_QURA) "sa_riyadh" else "qa_doha",
+        calculationMethod = method,
+      )
+      val regular = AdhanCalculator.calculateSchedule(settings, nonRamadanCal.timeInMillis, riyadhTz)
+      val regularMaghrib = regular.entries.first { it.prayerId == PrayerId.MAGHRIB }.timeMillis
+      val regularIsha = regular.entries.first { it.prayerId == PrayerId.ISHA }.timeMillis
+      assertEquals(90L, (regularIsha - regularMaghrib) / 60_000L)
+
+      val ramadan = AdhanCalculator.calculateSchedule(settings, ramadanCal.timeInMillis, riyadhTz)
+      val ramadanMaghrib = ramadan.entries.first { it.prayerId == PrayerId.MAGHRIB }.timeMillis
+      val ramadanIsha = ramadan.entries.first { it.prayerId == PrayerId.ISHA }.timeMillis
+      assertEquals(120L, (ramadanIsha - ramadanMaghrib) / 60_000L)
+    }
   }
 }

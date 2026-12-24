@@ -5,7 +5,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.PowerManager
 import com.example.data.AdhkarRepository
+import com.example.security.IntentSecurityHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -27,11 +29,23 @@ class BootReceiver : BroadcastReceiver() {
     if (!isSupported) return
 
     val appContext = context.applicationContext
+    val wakeLock = try {
+      val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+      pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "azkari:boot_reschedule")?.apply {
+        setReferenceCounted(false)
+        acquire(WAKE_LOCK_TIMEOUT_MS)
+      }
+    } catch (_: Exception) {
+      null
+    }
     val pendingResult = goAsync()
 
     CoroutineScope(Dispatchers.IO).launch {
       try {
         val repo = AdhkarRepository(appContext)
+        if (IntentSecurityHelper.getCachedInstallSecret() == null) {
+          repo.ensureInternalIntentSecret()
+        }
         val prayerSettings = repo.prayerSettingsFlow.first()
         var notificationSettings = repo.notificationSettingsFlow.first()
         if (isExactAlarmStateChanged) {
@@ -77,8 +91,19 @@ class BootReceiver : BroadcastReceiver() {
       } catch (_: Exception) {
         // Safe guard
       } finally {
+        try {
+          if (wakeLock?.isHeld == true) {
+            wakeLock.release()
+          }
+        } catch (_: Exception) {
+          // Ignore already-released wake lock
+        }
         pendingResult.finish()
       }
     }
+  }
+
+  companion object {
+    private const val WAKE_LOCK_TIMEOUT_MS = 10_000L
   }
 }

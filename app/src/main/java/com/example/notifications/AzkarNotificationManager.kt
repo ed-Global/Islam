@@ -55,6 +55,11 @@ object AzkarNotificationManager {
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
       ?: return
 
+    val allChannelsExist = NotificationType.entries.all { type ->
+      manager.getNotificationChannel(type.channelId) != null
+    }
+    if (allChannelsExist) return
+
     val channels = NotificationType.entries.map { type ->
       val importance = if (type.isHighImportance) {
         NotificationManager.IMPORTANCE_HIGH
@@ -123,8 +128,9 @@ object AzkarNotificationManager {
       .setContentText(body)
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setPriority(
-        if (type.isHighImportance) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT,
+        if (type.isHighImportance) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_DEFAULT,
       )
+      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
       .setCategory(
         if (type.isHighImportance) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER,
       )

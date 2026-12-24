@@ -139,7 +139,7 @@ object AdhanCalculator {
         return NextPrayerCountdown(
           nextPrayerId = entry.prayerId,
           nextPrayerTimeFormatted = entry.iqamaFormattedTime ?: entry.formattedTime,
-          remainingMillis = (iqamaMillis - nowMillis).coerceAtLeast(0L),
+          remainingMillis = (effectiveIqamaEnd - nowMillis).coerceAtLeast(0L),
           isTomorrow = false,
           isIqamaCountdown = true,
         )
@@ -291,8 +291,13 @@ object AdhanCalculator {
       nextSolar = nextSolar,
     ) ?: (sunriseHours - nightHours / 2.0)
 
-    val ishaHours = if (method.ishaIntervalMinutes > 0) {
-      maghribHours + (method.ishaIntervalMinutes / 60.0)
+    val ishaIntervalMinutes = resolveIshaIntervalMinutes(
+      method = method,
+      utcMidnightMillis = utcMidnightMillis,
+      timeZone = timeZone,
+    )
+    val ishaHours = if (ishaIntervalMinutes > 0) {
+      maghribHours + (ishaIntervalMinutes / 60.0)
     } else {
       hourAngleHours(
         m0 = transitM,
@@ -331,6 +336,24 @@ object AdhanCalculator {
       maghrib = maghrib,
       isha = isha,
     )
+  }
+
+  private fun resolveIshaIntervalMinutes(
+    method: PrayerCalculationMethod,
+    utcMidnightMillis: Long,
+    timeZone: TimeZone,
+  ): Int {
+    if (method.ishaIntervalMinutes <= 0) return 0
+    if (method == PrayerCalculationMethod.UMM_AL_QURA || method == PrayerCalculationMethod.QATAR) {
+      val hijriMonth = UmmAlQuraCalendarHelper.getHijriDate(
+        epochMillis = utcMidnightMillis + 43_200_000L,
+        timeZone = timeZone,
+      ).month
+      if (hijriMonth == 9) {
+        return method.ishaIntervalMinutes + 30
+      }
+    }
+    return method.ishaIntervalMinutes
   }
 
   private fun toRoundedLocalMillis(

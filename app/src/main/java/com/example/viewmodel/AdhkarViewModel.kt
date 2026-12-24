@@ -273,9 +273,9 @@ fun resolveExactAlarmStateOnSync(
   }
 
   val osNewlyGranted = !prevCanScheduleExact && canScheduleExactNow
-  val preGrantedOnAndroid13Plus = sdkInt >= Build.VERSION_CODES.TIRAMISU && canScheduleExactNow
+  val autoEnableWhenPermitted = canScheduleExactNow
   if (
-    (osNewlyGranted || preGrantedOnAndroid13Plus) &&
+    (osNewlyGranted || autoEnableWhenPermitted) &&
     !current.exactAlarmEnabled &&
     !current.exactAlarmUserDisabled
   ) {
