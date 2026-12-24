@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.PowerManager
 import com.example.data.AdhkarRepository
 import com.example.security.IntentSecurityHelper
+import com.example.widgets.PrayerWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -65,6 +66,7 @@ class BootReceiver : BroadcastReceiver() {
           }
         }
         val now = System.currentTimeMillis()
+        PrayerWidgetUpdater.updateAllWidgets(appContext, prayerSettings, now)
         NotificationScheduler.rescheduleAll(
           context = appContext,
           prayerSettings = prayerSettings,

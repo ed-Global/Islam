@@ -100,6 +100,33 @@ val DefaultObligatoryPrayerIds: Set<PrayerId> = setOf(
   PrayerId.ISHA,
 )
 
+enum class NotificationSoundOption(
+  val id: String,
+  val labelAr: String,
+  val descriptionAr: String,
+) {
+  DEFAULT(
+    id = "default",
+    labelAr = "نغمة النظام الافتراضية",
+    descriptionAr = "صوت الإشعارات المعتاد في الهاتف",
+  ),
+  TAKBEER(
+    id = "takbeer",
+    labelAr = "تكبيرة (الله أكبر)",
+    descriptionAr = "تكبيرة قصيرة عند دخول وقت الصلاة (~3 ثوانٍ)",
+  ),
+  ADHAN_SHORT(
+    id = "adhan_short",
+    labelAr = "بداية الأذان",
+    descriptionAr = "أول مقطع من الأذان عند دخول وقت الصلاة (~15 ثانية)",
+  );
+
+  companion object {
+    fun fromId(id: String?): NotificationSoundOption =
+      entries.firstOrNull { it.id == id } ?: DEFAULT
+  }
+}
+
 @Immutable
 data class NotificationSettings(
   val prePrayerEnabled: Boolean = true,
@@ -116,6 +143,7 @@ data class NotificationSettings(
   val iqamaPrayers: Set<PrayerId> = emptySet(),
   val exactAlarmEnabled: Boolean = false,
   val exactAlarmUserDisabled: Boolean = false,
+  val adhanSound: NotificationSoundOption = NotificationSoundOption.DEFAULT,
 ) {
   fun shouldUseExactAlarms(canScheduleExact: Boolean): Boolean =
     exactAlarmEnabled && canScheduleExact

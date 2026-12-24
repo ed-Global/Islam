@@ -28,6 +28,7 @@ import com.example.model.HapticStrength
 import com.example.util.QuranTextResolver
 import com.example.model.IqamaIntervals
 import com.example.model.NotificationSettings
+import com.example.model.NotificationSoundOption
 import com.example.model.OnboardingFlags
 import com.example.model.PrayerCalculationMethod
 import com.example.model.PrayerCountry
@@ -112,6 +113,7 @@ class AdhkarRepository(private val context: Context) {
     val NOTIF_PROMPTED_PERMS = booleanPreferencesKey("notif_prompted_perms")
     val NOTIF_EXACT_ALARM = booleanPreferencesKey("notif_exact_alarm")
     val NOTIF_EXACT_ALARM_USER_DISABLED = booleanPreferencesKey("notif_exact_alarm_user_disabled")
+    val NOTIF_ADHAN_SOUND = stringPreferencesKey("notif_adhan_sound")
 
     val LAST_SEEN_VERSION_NAME = stringPreferencesKey("last_seen_version_name")
     val HAS_SEEN_DHIKR_INFO_HINT = booleanPreferencesKey("has_seen_dhikr_info_hint")
@@ -459,6 +461,7 @@ class AdhkarRepository(private val context: Context) {
         iqamaPrayers = iqamaPrayers,
         exactAlarmEnabled = prefs[Keys.NOTIF_EXACT_ALARM] ?: false,
         exactAlarmUserDisabled = prefs[Keys.NOTIF_EXACT_ALARM_USER_DISABLED] ?: false,
+        adhanSound = NotificationSoundOption.fromId(prefs[Keys.NOTIF_ADHAN_SOUND]),
       )
     }.distinctUntilChanged()
 
@@ -600,6 +603,7 @@ class AdhkarRepository(private val context: Context) {
       prefs[Keys.NOTIF_PROMPTED_PERMS] = updated.hasPromptedNotificationPermissions
       prefs[Keys.NOTIF_EXACT_ALARM] = updated.exactAlarmEnabled
       prefs[Keys.NOTIF_EXACT_ALARM_USER_DISABLED] = updated.exactAlarmUserDisabled
+      prefs[Keys.NOTIF_ADHAN_SOUND] = updated.adhanSound.id
     }
   }
 
@@ -733,6 +737,7 @@ class AdhkarRepository(private val context: Context) {
       put("sleepAdhkarEnabled", notifications.sleepAdhkarEnabled)
       put("fridayKahfEnabled", notifications.fridayKahfEnabled)
       put("fastingEnabled", notifications.fastingEnabled)
+      put("adhanSound", notifications.adhanSound.id)
     }
     root.put("notifications", notifObj)
 
@@ -968,6 +973,10 @@ class AdhkarRepository(private val context: Context) {
           }
           if (notifObj.has("fridayKahfEnabled")) {
             prefs[Keys.NOTIF_FRIDAY] = notifObj.optBoolean("fridayKahfEnabled", true)
+          }
+          if (notifObj.has("adhanSound")) {
+            prefs[Keys.NOTIF_ADHAN_SOUND] =
+              NotificationSoundOption.fromId(notifObj.optString("adhanSound")).id
           }
           if (notifObj.has("fastingEnabled")) {
             prefs[Keys.NOTIF_FASTING] = notifObj.optBoolean("fastingEnabled", true)

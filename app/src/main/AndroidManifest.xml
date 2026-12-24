@@ -66,6 +66,34 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <receiver
+            android:name=".widgets.PrayerNextWidgetProvider"
+            android:enabled="true"
+            android:exported="true"
+            android:label="@string/widget_next_prayer_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.aistudio.azkari.action.REFRESH_WIDGETS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/prayer_next_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.PrayerTimesWidgetProvider"
+            android:enabled="true"
+            android:exported="true"
+            android:label="@string/widget_prayer_times_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.aistudio.azkari.action.REFRESH_WIDGETS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/prayer_times_widget_info" />
+        </receiver>
     </application>
 
 </manifest>

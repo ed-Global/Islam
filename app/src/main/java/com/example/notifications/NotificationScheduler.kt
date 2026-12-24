@@ -35,7 +35,7 @@ object NotificationScheduler {
     notificationSettings: NotificationSettings,
     nowMillis: Long = System.currentTimeMillis(),
   ) {
-    AzkarNotificationManager.createChannels(context)
+    AzkarNotificationManager.createChannels(context, notificationSettings.adhanSound)
     val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
 
     cancelAllScheduledAlarms(context, alarmManager)

@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">أذكاري</string>
+    <string name="widget_next_prayer_label">الأذان القادم</string>
+    <string name="widget_next_prayer_desc">يعرض الصلاة القادمة ووقت الأذان والعدّاد التنازلي</string>
+    <string name="widget_prayer_times_label">مواقيت الصلاة</string>
+    <string name="widget_prayer_times_desc">يعرض مواقيت الصلاة اليومية مع تمييز الأذان القادم والعدّاد التنازلي</string>
+    <string name="widget_refresh_desc">تحديث مواقيت الصلاة</string>
 </resources>

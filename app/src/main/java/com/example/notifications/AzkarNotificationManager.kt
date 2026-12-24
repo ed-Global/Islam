@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
@@ -15,6 +17,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.model.NotificationSoundOption
 import com.example.model.NotificationType
 import com.example.security.IntentSecurityHelper
 
@@ -50,29 +53,78 @@ object AzkarNotificationManager {
     return pm.isIgnoringBatteryOptimizations(context.packageName)
   }
 
-  fun createChannels(context: Context) {
+  fun channelIdFor(
+    type: NotificationType,
+    adhanSound: NotificationSoundOption = NotificationSoundOption.DEFAULT,
+  ): String {
+    return if (type == NotificationType.ADHAN && adhanSound != NotificationSoundOption.DEFAULT) {
+      "${type.channelId}_${adhanSound.id}"
+    } else {
+      type.channelId
+    }
+  }
+
+  fun rawResIdFor(sound: NotificationSoundOption): Int? = when (sound) {
+    NotificationSoundOption.DEFAULT -> null
+    NotificationSoundOption.TAKBEER -> R.raw.adhan_takbeer
+    NotificationSoundOption.ADHAN_SHORT -> R.raw.adhan_short
+  }
+
+  fun resolveSoundUri(context: Context, sound: NotificationSoundOption): Uri? {
+    val rawResId = rawResIdFor(sound) ?: return null
+    return Uri.parse("android.resource://${context.packageName}/$rawResId")
+  }
+
+  fun createChannels(
+    context: Context,
+    adhanSound: NotificationSoundOption = NotificationSoundOption.DEFAULT,
+  ) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
       ?: return
 
-    val allChannelsExist = NotificationType.entries.all { type ->
-      manager.getNotificationChannel(type.channelId) != null
+    val missingBaseChannels = NotificationType.entries.filter { type ->
+      manager.getNotificationChannel(type.channelId) == null
     }
-    if (allChannelsExist) return
+    if (missingBaseChannels.isNotEmpty()) {
+      val channels = missingBaseChannels.map { type ->
+        val importance = if (type.isHighImportance) {
+          NotificationManager.IMPORTANCE_HIGH
+        } else {
+          NotificationManager.IMPORTANCE_DEFAULT
+        }
+        NotificationChannel(type.channelId, type.channelNameAr, importance).apply {
+          description = type.channelDescAr
+          enableVibration(true)
+          setShowBadge(true)
+        }
+      }
+      manager.createNotificationChannels(channels)
+    }
 
-    val channels = NotificationType.entries.map { type ->
-      val importance = if (type.isHighImportance) {
-        NotificationManager.IMPORTANCE_HIGH
-      } else {
-        NotificationManager.IMPORTANCE_DEFAULT
-      }
-      NotificationChannel(type.channelId, type.channelNameAr, importance).apply {
-        description = type.channelDescAr
-        enableVibration(true)
-        setShowBadge(true)
+    if (adhanSound != NotificationSoundOption.DEFAULT) {
+      val variantChannelId = channelIdFor(NotificationType.ADHAN, adhanSound)
+      if (manager.getNotificationChannel(variantChannelId) == null) {
+        val soundUri = resolveSoundUri(context, adhanSound)
+        val audioAttributes = AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+          .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+          .build()
+        val channel = NotificationChannel(
+          variantChannelId,
+          "${NotificationType.ADHAN.channelNameAr} — ${adhanSound.labelAr}",
+          NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+          description = NotificationType.ADHAN.channelDescAr
+          enableVibration(true)
+          setShowBadge(true)
+          if (soundUri != null) {
+            setSound(soundUri, audioAttributes)
+          }
+        }
+        manager.createNotificationChannel(channel)
       }
     }
-    manager.createNotificationChannels(channels)
   }
 
   fun showNotification(
@@ -84,8 +136,9 @@ object AzkarNotificationManager {
     targetTab: String,
     targetCategoryId: String?,
     targetCycleKey: String? = null,
+    adhanSound: NotificationSoundOption = NotificationSoundOption.DEFAULT,
   ): Boolean {
-    createChannels(context)
+    createChannels(context, adhanSound)
     if (!hasNotificationPermission(context)) return false
     if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
 
@@ -122,7 +175,8 @@ object AzkarNotificationManager {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    val notification = NotificationCompat.Builder(context, type.channelId)
+    val resolvedChannelId = channelIdFor(type, adhanSound)
+    val builder = NotificationCompat.Builder(context, resolvedChannelId)
       .setSmallIcon(R.drawable.ic_stat_azkar)
       .setContentTitle(title)
       .setContentText(body)
@@ -136,25 +190,39 @@ object AzkarNotificationManager {
       )
       .setAutoCancel(true)
       .setContentIntent(pendingIntent)
-      .build()
+
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O && type == NotificationType.ADHAN) {
+      resolveSoundUri(context, adhanSound)?.let { uri ->
+        builder.setSound(uri)
+      }
+    }
 
     return try {
-      NotificationManagerCompat.from(context).notify(notificationId, notification)
+      NotificationManagerCompat.from(context).notify(notificationId, builder.build())
       true
     } catch (_: SecurityException) {
       false
     }
   }
 
-  fun sendTestNotification(context: Context): Boolean {
+  fun sendTestNotification(
+    context: Context,
+    adhanSound: NotificationSoundOption = NotificationSoundOption.DEFAULT,
+  ): Boolean {
+    val soundLabel = if (adhanSound != NotificationSoundOption.DEFAULT) {
+      " (${adhanSound.labelAr})"
+    } else {
+      ""
+    }
     return showNotification(
       context = context,
-      type = NotificationType.PRE_PRAYER,
-      title = "اختبار إشعارات أذكاري",
+      type = NotificationType.ADHAN,
+      title = "اختبار إشعار الأذان$soundLabel",
       body = "الإشعارات تعمل بنجاح! ستصلك تنبيهات الصلاة والأذكار في مواعيدها تلقائياً.",
       notificationId = TEST_NOTIFICATION_ID,
       targetTab = "PRAYER_TIMES",
       targetCategoryId = null,
+      adhanSound = adhanSound,
     )
   }
 }

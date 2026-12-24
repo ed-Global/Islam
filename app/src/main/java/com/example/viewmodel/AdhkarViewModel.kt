@@ -19,6 +19,8 @@ import com.example.analytics.AnonymousAnalyticsManager
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateUiState
 import com.example.model.AdhkarCategory
+import com.example.model.NotificationSoundOption
+import com.example.widgets.PrayerWidgetUpdater
 import com.example.model.AfterPrayerCycleProgress
 import com.example.model.AmbientBackgroundState
 import com.example.model.AppSettings
@@ -865,6 +867,13 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     val snapshot = _prayerSettings.value
     _prayerSchedule.value = AdhanCalculator.calculateSchedule(snapshot, nowMillis)
     _currentAfterPrayerCycle.value = AfterPrayerCycleHelper.resolveCurrentCycle(snapshot, nowMillis)
+    viewModelScope.launch(Dispatchers.IO) {
+      try {
+        PrayerWidgetUpdater.updateAllWidgets(getApplication(), snapshot, nowMillis)
+      } catch (_: Exception) {
+        // Widget update must never interrupt UI state updates
+      }
+    }
   }
 
   fun flushPendingWrites() {
@@ -1031,6 +1040,16 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     rescheduleNotifications()
   }
 
+  fun selectAdhanSound(sound: NotificationSoundOption) {
+    if (_notificationSettings.value.adhanSound == sound) return
+    _notificationSettings.value = _notificationSettings.value.copy(adhanSound = sound)
+    scheduleSaveNotificationSettings()
+    viewModelScope.launch(Dispatchers.IO) {
+      AzkarNotificationManager.createChannels(getApplication(), sound)
+    }
+    rescheduleNotifications()
+  }
+
   fun enableAllDefaultNotifications() {
     val allEnabled = _notificationSettings.value.copy(
       prePrayerEnabled = true,
@@ -1129,7 +1148,10 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   }
 
   fun sendTestNotification(): Boolean {
-    return AzkarNotificationManager.sendTestNotification(getApplication())
+    return AzkarNotificationManager.sendTestNotification(
+      context = getApplication(),
+      adhanSound = _notificationSettings.value.adhanSound,
+    )
   }
 
   fun openWhatsNew() {

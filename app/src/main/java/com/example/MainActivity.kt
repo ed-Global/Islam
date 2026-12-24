@@ -1408,6 +1408,7 @@ class MainActivity : ComponentActivity() {
                       onNeedSystemPermission = openExactAlarmSettings,
                     )
                   },
+                  onSelectAdhanSound = viewModel::selectAdhanSound,
                   onSendTestNotification = viewModel::sendTestNotification,
                   onRequestNotificationPermission = requestNotificationPermissionOrOpenSettings,
                   onOpenBatteryGuide = { settingsSubScreen = SettingsSubScreen.BATTERY_GUIDE },

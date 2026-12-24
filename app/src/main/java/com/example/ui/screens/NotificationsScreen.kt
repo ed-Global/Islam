@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.media.AudioAttributes
+import android.media.MediaPlayer
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -37,7 +39,9 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
@@ -49,10 +53,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,12 +69,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.NotificationSettings
+import com.example.model.NotificationSoundOption
 import com.example.model.NotificationType
 import com.example.model.PrayerId
+import com.example.notifications.AzkarNotificationManager
 import com.example.ui.components.ArabesqueHeaderBackground
 import com.example.ui.theme.LocalAzkarColors
 
@@ -83,6 +92,7 @@ fun NotificationsScreen(
   onToggleType: (NotificationType, Boolean) -> Unit,
   onTogglePrayerNotification: (NotificationType, PrayerId, Boolean) -> Unit,
   onToggleExactAlarm: (Boolean) -> Unit,
+  onSelectAdhanSound: (NotificationSoundOption) -> Unit = {},
   onSendTestNotification: () -> Boolean,
   onRequestNotificationPermission: () -> Unit,
   onOpenBatteryGuide: () -> Unit,
@@ -93,8 +103,63 @@ fun NotificationsScreen(
 ) {
   BackHandler(onBack = onBack)
 
+  val context = LocalContext.current
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   var testFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+  var previewingSound by remember { mutableStateOf<NotificationSoundOption?>(null) }
+  var activePreviewPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+
+  val stopPreview: () -> Unit = {
+    try {
+      activePreviewPlayer?.stop()
+    } catch (_: Exception) {
+    }
+    try {
+      activePreviewPlayer?.release()
+    } catch (_: Exception) {
+    }
+    activePreviewPlayer = null
+    previewingSound = null
+  }
+
+  val togglePreview: (NotificationSoundOption) -> Unit = { option ->
+    if (previewingSound == option) {
+      stopPreview()
+    } else {
+      stopPreview()
+      val soundUri = AzkarNotificationManager.resolveSoundUri(context, option)
+      if (soundUri != null) {
+        try {
+          val player = MediaPlayer().apply {
+            setAudioAttributes(
+              AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build(),
+            )
+            setDataSource(context, soundUri)
+            setOnCompletionListener {
+              stopPreview()
+            }
+            setOnErrorListener { _, _, _ ->
+              stopPreview()
+              true
+            }
+            prepare()
+            start()
+          }
+          activePreviewPlayer = player
+          previewingSound = option
+        } catch (_: Exception) {
+          stopPreview()
+        }
+      }
+    }
+  }
+
+  DisposableEffect(Unit) {
+    onDispose { stopPreview() }
+  }
 
   val listState = androidx.compose.foundation.lazy.rememberLazyListState(
     initialFirstVisibleItemIndex = initialScroll.firstVisibleItemIndex,
@@ -334,6 +399,87 @@ fun NotificationsScreen(
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .testTag("notif_exact_alarm_feedback"),
                 )
+              }
+            }
+          }
+        }
+      }
+
+      item(key = "notif_sound_card") {
+        Card(
+          shape = MaterialTheme.shapes.large,
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.dp, LocalAzkarColors.current.cardBorder),
+          elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        ) {
+          Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+              text = "صوت إشعار الأذان",
+              style = MaterialTheme.typography.titleMedium,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+              text = "ينطبق على إشعار الأذان عند دخول وقت الصلاة وعلى زر «اختبار الإشعار»",
+              style = MaterialTheme.typography.bodySmall,
+              color = LocalAzkarColors.current.mutedText,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            NotificationSoundOption.entries.forEachIndexed { index, option ->
+              if (index > 0) {
+                HorizontalDivider(
+                  color = LocalAzkarColors.current.cardBorder.copy(alpha = 0.6f),
+                  modifier = Modifier.padding(vertical = 2.dp),
+                )
+              }
+              val selected = notificationSettings.adhanSound == option
+              val isPlaying = previewingSound == option
+              val hasPreview = AzkarNotificationManager.rawResIdFor(option) != null
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .heightIn(min = 52.dp)
+                  .clip(RoundedCornerShape(12.dp))
+                  .clickable { onSelectAdhanSound(option) }
+                  .padding(vertical = 6.dp, horizontal = 4.dp)
+                  .testTag("adhan_sound_option_${option.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                RadioButton(
+                  selected = selected,
+                  onClick = { onSelectAdhanSound(option) },
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = option.labelAr,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text = option.descriptionAr,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LocalAzkarColors.current.mutedText,
+                  )
+                }
+                if (hasPreview) {
+                  IconButton(
+                    onClick = { togglePreview(option) },
+                    modifier = Modifier
+                      .size(48.dp)
+                      .testTag("adhan_sound_preview_${option.id}"),
+                  ) {
+                    Icon(
+                      imageVector = if (isPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                      contentDescription = if (isPlaying) "إيقاف المعاينة" else "معاينة الصوت",
+                      tint = MaterialTheme.colorScheme.primary,
+                    )
+                  }
+                }
               }
             }
           }

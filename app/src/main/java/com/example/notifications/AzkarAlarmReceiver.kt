@@ -11,6 +11,7 @@ import com.example.model.NotificationType
 import com.example.model.PrayerId
 import com.example.security.BackupIntegrityHelper
 import com.example.security.IntentSecurityHelper
+import com.example.widgets.PrayerWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -82,12 +83,14 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
             targetTab = targetTab,
             targetCategoryId = targetCategoryId,
             targetCycleKey = targetCycleKey,
+            adhanSound = notificationSettings.adhanSound,
           )
         }
 
-        // Keep the rolling 7-day alarm window topped up automatically
+        // Keep the rolling 7-day alarm window and home-screen widgets up to date
         try {
           val now = System.currentTimeMillis()
+          PrayerWidgetUpdater.updateAllWidgets(appContext, prayerSettings, now)
           NotificationScheduler.rescheduleAll(
             context = appContext,
             prayerSettings = prayerSettings,
