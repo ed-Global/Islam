@@ -602,44 +602,58 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
   private fun startAdhanPlayback(title: String, muezzinId: String) {
     stopAdhanPlayback(stopServiceIfIdle = false)
 
-    // Pause Quran playback before promoting Adhan foreground notification so pause callback won't detach it.
-    val controller = QuranAudioControllerHolder.activeController
-    if (controller != null && (controller.uiState.value.isPlaying || controller.uiState.value.isBuffering)) {
-      controller.pausePlayback()
-    }
-
     currentAdhanTitle = title
     currentAdhanMuezzinId = muezzinId
     isAdhanActive = true
     _isAdhanPlaying.value = true
 
-    val localFile = AdhanAudioManager.getLocalFileIfReady(applicationContext, muezzinId)
     val muezzin = AdhanMuezzinCatalog.fromId(muezzinId)
-    adhanUsingFallback = localFile == null
-    val subtitle = if (localFile != null) {
-      "بصوت ${muezzin.nameAr} (${muezzin.locationAr})"
-    } else {
-      "الأذان المختصر (حمّل صوت المؤذن لسماع الأذان الكامل)"
-    }
-
     ensureAdhanPlaybackChannel()
-    val notification = buildAdhanNotification(title = title, subtitle = subtitle)
+    val initialNotification = buildAdhanNotification(
+      title = title,
+      subtitle = "بصوت ${muezzin.nameAr} (${muezzin.locationAr})",
+    )
     try {
       val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
       } else {
         0
       }
-      ServiceCompat.startForeground(this, ADHAN_NOTIFICATION_ID, notification, fgsType)
+      ServiceCompat.startForeground(this, ADHAN_NOTIFICATION_ID, initialNotification, fgsType)
       isAdhanForegroundStarted = true
       isForegroundStarted = false
     } catch (_: Exception) {
       isAdhanForegroundStarted = false
+      isAdhanActive = false
+      _isAdhanPlaying.value = false
       if (canPostNotifications()) {
         runCatching {
           val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-          nm?.notify(ADHAN_NOTIFICATION_ID, notification)
+          nm?.notify(ADHAN_NOTIFICATION_ID, initialNotification)
         }
+      }
+      if (!isForegroundStarted && lastState?.activeSurahId == null) {
+        stopSelf()
+      }
+      return
+    }
+
+    // Pause Quran playback after promoting Adhan foreground notification so pause callback won't detach it.
+    val controller = QuranAudioControllerHolder.activeController
+    if (controller != null && (controller.uiState.value.isPlaying || controller.uiState.value.isBuffering)) {
+      runCatching { controller.pausePlayback() }
+    }
+
+    val localFile = AdhanAudioManager.getLocalFileIfReady(applicationContext, muezzinId)
+    adhanUsingFallback = localFile == null
+    if (localFile == null && canPostNotifications()) {
+      val fallbackNotification = buildAdhanNotification(
+        title = title,
+        subtitle = "الأذان المختصر (حمّل صوت المؤذن لسماع الأذان الكامل)",
+      )
+      runCatching {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.notify(ADHAN_NOTIFICATION_ID, fallbackNotification)
       }
     }
 

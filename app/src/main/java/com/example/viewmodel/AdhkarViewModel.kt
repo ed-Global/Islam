@@ -79,6 +79,8 @@ import com.example.model.findNearestCity
 import com.example.model.findPrayerCity
 import com.example.audio.QuranPlaybackService
 import com.example.notifications.AdhanAudioManager
+import com.example.notifications.AdhanPreviewPlayer
+import com.example.notifications.AdhanPreviewState
 import com.example.notifications.AzkarNotificationManager
 import com.example.notifications.NotificationScheduler
 import com.example.security.AppIntegrityGuard
@@ -137,6 +139,7 @@ enum class WelcomeStep {
   CITY_PICKER,
   NOTIFICATIONS,
   BATTERY_UNRESTRICTED,
+  EXACT_ALARM,
 }
 
 fun shouldShowWhatsNewForVersion(lastSeenVersion: String?, currentVersion: String): Boolean {
@@ -162,6 +165,7 @@ fun shouldShowWelcomeOnboarding(
   hasLocationPermission: Boolean,
   isLocationConfigured: Boolean,
   isBatteryUnrestricted: Boolean = true,
+  canScheduleExactAlarms: Boolean = true,
 ): Boolean {
   val shownForCurrentInstall =
     hasShownWelcome &&
@@ -173,7 +177,8 @@ fun shouldShowWelcomeOnboarding(
     hasNotificationPermission &&
       hasLocationPermission &&
       isLocationConfigured &&
-      isBatteryUnrestricted
+      isBatteryUnrestricted &&
+      canScheduleExactAlarms
   return !allGrantedAndLocationReady
 }
 
@@ -182,6 +187,7 @@ fun resolveInitialWelcomeStep(
   sdkInt: Int,
   hasNotificationPermission: Boolean,
   isBatteryUnrestricted: Boolean = true,
+  canScheduleExactAlarms: Boolean = true,
 ): WelcomeStep {
   if (!hasLocationPermission) {
     return WelcomeStep.LOCATION_CHOICE
@@ -190,6 +196,7 @@ fun resolveInitialWelcomeStep(
     sdkInt = sdkInt,
     hasNotificationPermission = hasNotificationPermission,
     isBatteryUnrestricted = isBatteryUnrestricted,
+    canScheduleExactAlarms = canScheduleExactAlarms,
   )
 }
 
@@ -198,12 +205,14 @@ fun welcomeStepAfterLocationPermissionResult(
   sdkInt: Int,
   hasNotificationPermission: Boolean,
   isBatteryUnrestricted: Boolean = true,
+  canScheduleExactAlarms: Boolean = true,
 ): WelcomeStep {
   if (!granted) return WelcomeStep.CITY_PICKER
   return welcomeStepAfterLocationResolved(
     sdkInt = sdkInt,
     hasNotificationPermission = hasNotificationPermission,
     isBatteryUnrestricted = isBatteryUnrestricted,
+    canScheduleExactAlarms = canScheduleExactAlarms,
   )
 }
 
@@ -211,16 +220,35 @@ fun welcomeStepAfterLocationResolved(
   sdkInt: Int,
   hasNotificationPermission: Boolean,
   isBatteryUnrestricted: Boolean = true,
+  canScheduleExactAlarms: Boolean = true,
 ): WelcomeStep {
   val needsNotifPrompt = sdkInt >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission
   if (needsNotifPrompt) return WelcomeStep.NOTIFICATIONS
-  return welcomeStepAfterNotificationsResolved(isBatteryUnrestricted = isBatteryUnrestricted)
+  return welcomeStepAfterNotificationsResolved(
+    isBatteryUnrestricted = isBatteryUnrestricted,
+    sdkInt = sdkInt,
+    canScheduleExactAlarms = canScheduleExactAlarms,
+  )
 }
 
 fun welcomeStepAfterNotificationsResolved(
   isBatteryUnrestricted: Boolean,
+  sdkInt: Int = 0,
+  canScheduleExactAlarms: Boolean = true,
 ): WelcomeStep {
-  return if (!isBatteryUnrestricted) WelcomeStep.BATTERY_UNRESTRICTED else WelcomeStep.NONE
+  if (!isBatteryUnrestricted) return WelcomeStep.BATTERY_UNRESTRICTED
+  return welcomeStepAfterBatteryResolved(
+    sdkInt = sdkInt,
+    canScheduleExactAlarms = canScheduleExactAlarms,
+  )
+}
+
+fun welcomeStepAfterBatteryResolved(
+  sdkInt: Int,
+  canScheduleExactAlarms: Boolean,
+): WelcomeStep {
+  val needsExactAlarm = sdkInt >= Build.VERSION_CODES.S && !canScheduleExactAlarms
+  return if (needsExactAlarm) WelcomeStep.EXACT_ALARM else WelcomeStep.NONE
 }
 
 fun selectCityForPrayerSettings(
@@ -537,6 +565,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   private val _adhanDownloadMessage = MutableStateFlow<Pair<String, Boolean>?>(null)
   val adhanDownloadMessage: StateFlow<Pair<String, Boolean>?> = _adhanDownloadMessage.asStateFlow()
+
+  private val adhanPreviewPlayer = AdhanPreviewPlayer(getApplication(), viewModelScope)
+  val adhanPreviewState: StateFlow<AdhanPreviewState> = adhanPreviewPlayer.state
 
   val isFullAdhanPlaying: StateFlow<Boolean> = QuranPlaybackService.isAdhanPlaying
 
@@ -952,6 +983,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
 
   override fun onCleared() {
     super.onCleared()
+    adhanPreviewPlayer.stop()
     if (
       com.example.audio.QuranAudioLogic.shouldReleaseControllerOnViewModelClear(
         keepAliveInBackground = audioController.shouldKeepAliveInBackground(),
@@ -1127,17 +1159,33 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     _adhanDownloadMessage.value = null
   }
 
+  fun previewNotificationSound(option: NotificationSoundOption) {
+    QuranPlaybackService.stopFullAdhan(getApplication())
+    adhanPreviewPlayer.toggleBundledSound(option)
+  }
+
+  fun previewMuezzin(muezzin: AdhanMuezzin) {
+    QuranPlaybackService.stopFullAdhan(getApplication())
+    adhanPreviewPlayer.toggleMuezzinPreview(muezzin)
+  }
+
+  fun stopAdhanPreview() {
+    adhanPreviewPlayer.stop()
+  }
+
+  fun clearAdhanPreviewError() {
+    adhanPreviewPlayer.clearError()
+  }
+
   fun testFullAdhanPlayback(): Boolean {
+    QuranPlaybackService.stopFullAdhan(getApplication())
     val muezzinId = _notificationSettings.value.selectedMuezzinId
     val muezzin = AdhanMuezzinCatalog.fromId(muezzinId)
-    return QuranPlaybackService.startFullAdhan(
-      context = getApplication(),
-      title = "تجربة الأذان — ${muezzin.nameAr}",
-      muezzinId = muezzinId,
-    )
+    return adhanPreviewPlayer.testFullAdhan(muezzin)
   }
 
   fun stopFullAdhanPlayback() {
+    adhanPreviewPlayer.stop()
     QuranPlaybackService.stopFullAdhan(getApplication())
   }
 

@@ -115,6 +115,7 @@ import com.example.viewmodel.WelcomeStep
 import com.example.viewmodel.isLocationConfigured
 import com.example.viewmodel.resolveInitialWelcomeStep
 import com.example.viewmodel.shouldShowWelcomeOnboarding
+import com.example.viewmodel.welcomeStepAfterBatteryResolved
 import com.example.viewmodel.welcomeStepAfterLocationPermissionResult
 import com.example.viewmodel.welcomeStepAfterLocationResolved
 import com.example.viewmodel.welcomeStepAfterNotificationsResolved
@@ -184,6 +185,7 @@ class MainActivity : ComponentActivity() {
       val downloadedMuezzinIds by viewModel.downloadedMuezzinIds.collectAsStateWithLifecycle()
       val downloadingMuezzinId by viewModel.downloadingMuezzinId.collectAsStateWithLifecycle()
       val adhanDownloadMessage by viewModel.adhanDownloadMessage.collectAsStateWithLifecycle()
+      val adhanPreviewState by viewModel.adhanPreviewState.collectAsStateWithLifecycle()
       val isFullAdhanPlaying by viewModel.isFullAdhanPlaying.collectAsStateWithLifecycle()
       val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
       val homeSubScreen by viewModel.homeSubScreen.collectAsStateWithLifecycle()
@@ -258,6 +260,8 @@ class MainActivity : ComponentActivity() {
       var welcomeStartedThisSession by rememberSaveable { mutableStateOf(false) }
       var awaitingBatteryOptimizationReturn by rememberSaveable { mutableStateOf(false) }
       var batteryStepHint by rememberSaveable { mutableStateOf<String?>(null) }
+      var awaitingExactAlarmReturn by rememberSaveable { mutableStateOf(false) }
+      var exactAlarmStepHint by rememberSaveable { mutableStateOf<String?>(null) }
 
       val openAppDetailsSettings: () -> Unit = {
         try {
@@ -317,8 +321,25 @@ class MainActivity : ComponentActivity() {
       val finishWelcomeOnboarding: () -> Unit = {
         awaitingBatteryOptimizationReturn = false
         batteryStepHint = null
+        awaitingExactAlarmReturn = false
+        exactAlarmStepHint = null
         viewModel.markWelcomeOnboardingShown()
         activeWelcomeStep = WelcomeStep.NONE
+      }
+
+      val finishWelcomeAtOrAfterBatteryStep: () -> Unit = {
+        val exactNow = AzkarNotificationManager.canScheduleExactAlarms(context)
+        canExactAlarms = exactNow
+        val nextStep = welcomeStepAfterBatteryResolved(
+          sdkInt = Build.VERSION.SDK_INT,
+          canScheduleExactAlarms = exactNow,
+        )
+        if (nextStep == WelcomeStep.NONE) {
+          finishWelcomeOnboarding()
+        } else {
+          exactAlarmStepHint = null
+          activeWelcomeStep = nextStep
+        }
       }
 
       val finishWelcomeAtOrAfterNotifStep: (Boolean) -> Unit = { sendConfirmationNotification ->
@@ -327,11 +348,18 @@ class MainActivity : ComponentActivity() {
         }
         val batteryNow = AzkarNotificationManager.isIgnoringBatteryOptimizations(context)
         isBatteryUnrestricted = batteryNow
-        val nextStep = welcomeStepAfterNotificationsResolved(isBatteryUnrestricted = batteryNow)
+        val exactNow = AzkarNotificationManager.canScheduleExactAlarms(context)
+        canExactAlarms = exactNow
+        val nextStep = welcomeStepAfterNotificationsResolved(
+          isBatteryUnrestricted = batteryNow,
+          sdkInt = Build.VERSION.SDK_INT,
+          canScheduleExactAlarms = exactNow,
+        )
         if (nextStep == WelcomeStep.NONE) {
           finishWelcomeOnboarding()
         } else {
           batteryStepHint = null
+          exactAlarmStepHint = null
           activeWelcomeStep = nextStep
         }
       }
@@ -341,12 +369,19 @@ class MainActivity : ComponentActivity() {
         hasNotifPermission = notifGrantedNow
         val batteryNow = AzkarNotificationManager.isIgnoringBatteryOptimizations(context)
         isBatteryUnrestricted = batteryNow
+        val exactNow = AzkarNotificationManager.canScheduleExactAlarms(context)
+        canExactAlarms = exactNow
         val nextStep = welcomeStepAfterLocationResolved(
           sdkInt = Build.VERSION.SDK_INT,
           hasNotificationPermission = notifGrantedNow,
           isBatteryUnrestricted = batteryNow,
+          canScheduleExactAlarms = exactNow,
         )
-        if (nextStep == WelcomeStep.NONE || nextStep == WelcomeStep.BATTERY_UNRESTRICTED) {
+        if (
+          nextStep == WelcomeStep.NONE ||
+          nextStep == WelcomeStep.BATTERY_UNRESTRICTED ||
+          nextStep == WelcomeStep.EXACT_ALARM
+        ) {
           if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             // Android 12 and below: activate default notifications directly without asking OS permission
             viewModel.enableAllDefaultNotifications()
@@ -379,6 +414,8 @@ class MainActivity : ComponentActivity() {
         hasNotifPermission = notifGrantedNow
         val batteryNow = AzkarNotificationManager.isIgnoringBatteryOptimizations(context)
         isBatteryUnrestricted = batteryNow
+        val exactNow = AzkarNotificationManager.canScheduleExactAlarms(context)
+        canExactAlarms = exactNow
         if (locGrantedNow) {
           viewModel.enableGpsAndRefresh()
           completeWelcomeAfterLocation()
@@ -389,6 +426,7 @@ class MainActivity : ComponentActivity() {
             sdkInt = Build.VERSION.SDK_INT,
             hasNotificationPermission = notifGrantedNow,
             isBatteryUnrestricted = batteryNow,
+            canScheduleExactAlarms = exactNow,
           )
         }
       }
@@ -578,9 +616,11 @@ class MainActivity : ComponentActivity() {
           val notifPermNow = AzkarNotificationManager.hasNotificationPermission(context)
           val locPermNow = LocationHelper.hasLocationPermission(context)
           val batteryNow = AzkarNotificationManager.isIgnoringBatteryOptimizations(context)
+          val exactNow = AzkarNotificationManager.canScheduleExactAlarms(context)
           hasNotifPermission = notifPermNow
           hasLocationPermission = locPermNow
           isBatteryUnrestricted = batteryNow
+          canExactAlarms = exactNow
           val locationConfigured = isLocationConfigured(prayerSettings, locPermNow)
 
           if (
@@ -592,6 +632,7 @@ class MainActivity : ComponentActivity() {
               hasLocationPermission = locPermNow,
               isLocationConfigured = locationConfigured,
               isBatteryUnrestricted = batteryNow,
+              canScheduleExactAlarms = exactNow,
             )
           ) {
             val initialStep = resolveInitialWelcomeStep(
@@ -599,6 +640,7 @@ class MainActivity : ComponentActivity() {
               sdkInt = Build.VERSION.SDK_INT,
               hasNotificationPermission = notifPermNow,
               isBatteryUnrestricted = batteryNow,
+              canScheduleExactAlarms = exactNow,
             )
             if (initialStep == WelcomeStep.NONE) {
               completeWelcomeAfterLocation()
@@ -638,9 +680,17 @@ class MainActivity : ComponentActivity() {
         if (awaitingBatteryOptimizationReturn && activeWelcomeStep == WelcomeStep.BATTERY_UNRESTRICTED) {
           awaitingBatteryOptimizationReturn = false
           if (batteryNow) {
-            finishWelcomeOnboarding()
+            finishWelcomeAtOrAfterBatteryStep()
           } else {
             batteryStepHint = "لم يتم تفعيل «غير مقيّد» بعد. اضغط الزر مجددًا واختر البطارية ← غير مقيّد، أو اختر «ليس الآن»."
+          }
+        }
+        if (awaitingExactAlarmReturn && activeWelcomeStep == WelcomeStep.EXACT_ALARM) {
+          awaitingExactAlarmReturn = false
+          if (nowCanExact) {
+            finishWelcomeOnboarding()
+          } else {
+            exactAlarmStepHint = "لم يتم تفعيل «التنبيه الدقيق» بعد. اضغط الزر مجددًا وفعّل الخيار، أو اختر «ليس الآن»."
           }
         }
         viewModel.refreshDateIfNeeded()
@@ -858,8 +908,63 @@ class MainActivity : ComponentActivity() {
                     Text("فتح إعدادات البطارية")
                   }
                   TextButton(
-                    onClick = { finishWelcomeOnboarding() },
+                    onClick = { finishWelcomeAtOrAfterBatteryStep() },
                     modifier = Modifier.testTag("skip_battery_unrestricted_dialog_button"),
+                  ) {
+                    Text(
+                      text = "ليس الآن",
+                      style = MaterialTheme.typography.labelMedium,
+                    )
+                  }
+                }
+              },
+            )
+          }
+
+          WelcomeStep.EXACT_ALARM -> {
+            AlertDialog(
+              onDismissRequest = {},
+              properties = DialogProperties(
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false,
+              ),
+              title = { Text("تفعيل التنبيه الدقيق") },
+              text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                  Text(
+                    text = "لضمان وصول تنبيهات الأذان والإقامة والأذكار في وقتها بالضبط دون تأخير من النظام، يُنصح بتفعيل إذن «المنبّهات والتذكيرات / التنبيه الدقيق».",
+                  )
+                  val hint = exactAlarmStepHint
+                  if (!hint.isNullOrBlank()) {
+                    Text(
+                      text = hint,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.error,
+                    )
+                  }
+                }
+              },
+              confirmButton = {
+                Column(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                  Button(
+                    onClick = {
+                      exactAlarmStepHint = null
+                      awaitingExactAlarmReturn = true
+                      openExactAlarmSettings()
+                    },
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .testTag("allow_exact_alarm_dialog_button"),
+                  ) {
+                    Text("فتح إعدادات التنبيه الدقيق")
+                  }
+                  TextButton(
+                    onClick = { finishWelcomeOnboarding() },
+                    modifier = Modifier.testTag("skip_exact_alarm_dialog_button"),
                   ) {
                     Text(
                       text = "ليس الآن",
@@ -1419,6 +1524,11 @@ class MainActivity : ComponentActivity() {
                   downloadingMuezzinId = downloadingMuezzinId,
                   adhanDownloadMessage = adhanDownloadMessage,
                   isFullAdhanPlaying = isFullAdhanPlaying,
+                  adhanPreviewState = adhanPreviewState,
+                  onPreviewNotificationSound = viewModel::previewNotificationSound,
+                  onPreviewMuezzin = viewModel::previewMuezzin,
+                  onStopAdhanPreview = viewModel::stopAdhanPreview,
+                  onClearAdhanPreviewError = viewModel::clearAdhanPreviewError,
                   onDownloadMuezzin = viewModel::downloadMuezzin,
                   onDeleteMuezzin = viewModel::deleteMuezzin,
                   onTestFullAdhan = viewModel::testFullAdhanPlayback,
@@ -1429,6 +1539,7 @@ class MainActivity : ComponentActivity() {
                   onBack = {
                     viewModel.clearExactAlarmFeedback()
                     viewModel.clearAdhanDownloadMessage()
+                    viewModel.clearAdhanPreviewError()
                     settingsSubScreen = SettingsSubScreen.MAIN
                   },
                   initialScroll = viewModel.getListScroll(com.example.viewmodel.ListUiStateMemory.KEY_SETTINGS_NOTIFICATIONS),
