@@ -1095,16 +1095,19 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     _adhanDownloadMessage.value = null
     viewModelScope.launch(Dispatchers.IO) {
       val result = AdhanAudioManager.downloadMuezzin(getApplication(), muezzin)
-      _downloadingMuezzinId.value = null
-      if (result.isSuccess) {
-        _downloadedMuezzinIds.value = AdhanAudioManager.downloadedIds(getApplication())
-        _notificationSettings.value = _notificationSettings.value.copy(
-          selectedMuezzinId = muezzin.id,
-        )
-        scheduleSaveNotificationSettings()
-        _adhanDownloadMessage.value = "تم تحميل أذان ${muezzin.nameAr} واختياره بنجاح" to false
-      } else {
-        _adhanDownloadMessage.value = "تعذّر تحميل أذان ${muezzin.nameAr} — تحقّق من الاتصال بالإنترنت وحاول مرة أخرى" to true
+      val refreshedIds = if (result.isSuccess) AdhanAudioManager.downloadedIds(getApplication()) else null
+      kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+        _downloadingMuezzinId.value = null
+        if (result.isSuccess && refreshedIds != null) {
+          _downloadedMuezzinIds.value = refreshedIds
+          _notificationSettings.value = _notificationSettings.value.copy(
+            selectedMuezzinId = muezzin.id,
+          )
+          scheduleSaveNotificationSettings()
+          _adhanDownloadMessage.value = "تم تحميل أذان ${muezzin.nameAr} واختياره بنجاح" to false
+        } else {
+          _adhanDownloadMessage.value = "تعذّر تحميل أذان ${muezzin.nameAr} — تحقّق من الاتصال بالإنترنت وحاول مرة أخرى" to true
+        }
       }
     }
   }

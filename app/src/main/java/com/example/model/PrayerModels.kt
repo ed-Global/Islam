@@ -84,7 +84,10 @@ enum class PrayerCalculationMethod(
     subtitleAr = "الفجر 18° • العشاء 18°",
     fajrAngle = 18.0,
     ishaAngle = 18.0,
-    dhuhrAdjustmentMin = 1,
+    dhuhrAdjustmentMin = 5,
+    sunriseAdjustmentMin = 1,
+    asrAdjustmentMin = 5,
+    maghribAdjustmentMin = 5,
   ),
   JORDAN(
     id = "jordan",

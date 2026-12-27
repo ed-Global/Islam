@@ -96,6 +96,7 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
       setCallback(
         object : MediaSession.Callback() {
           override fun onPlay() {
+            if (isAdhanActive) stopAdhanPlayback(stopServiceIfIdle = false)
             QuranAudioControllerHolder.activeController?.resumePlayback()
           }
 
@@ -252,6 +253,9 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
     if (state.activeSurahId == null) {
       stopServiceGracefully()
       return
+    }
+    if (state.isPlaying && isAdhanActive) {
+      stopAdhanPlayback(stopServiceIfIdle = false)
     }
     startOrUpdateNotification(state)
   }
@@ -963,6 +967,7 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
     }
 
     fun stopFullAdhan(context: Context) {
+      if (!_isAdhanPlaying.value) return
       try {
         val intent = Intent(context, QuranPlaybackService::class.java).apply {
           action = ACTION_STOP_ADHAN

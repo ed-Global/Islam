@@ -22,6 +22,7 @@ object AdhanAudioManager {
   private const val CONNECT_TIMEOUT_MS = 15_000
   private const val READ_TIMEOUT_MS = 30_000
   private const val ALLOWED_URL_PREFIX = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/"
+  private val SAFE_ID_REGEX = Regex("^[a-z0-9_]+$")
 
   fun cacheDir(context: Context): File = File(context.filesDir, CACHE_DIR_NAME)
 
@@ -58,7 +59,12 @@ object AdhanAudioManager {
   }
 
   internal fun isAllowedDownloadUrl(url: String): Boolean =
-    url.startsWith(ALLOWED_URL_PREFIX) && url.endsWith(".mp3")
+    url.startsWith(ALLOWED_URL_PREFIX) &&
+      url.endsWith(".mp3") &&
+      !url.contains("..") &&
+      !url.contains('?') &&
+      !url.contains('#') &&
+      !url.contains('\\')
 
   fun formatSizeLabelAr(bytes: Long): String {
     val safe = bytes.coerceAtLeast(0L)
@@ -81,6 +87,9 @@ object AdhanAudioManager {
     val dir = cacheDir(context)
     if (!dir.exists() && !dir.mkdirs()) {
       return@withContext Result.failure(IllegalStateException("تعذّر إنشاء مجلد حفظ صوت الأذان"))
+    }
+    if (!SAFE_ID_REGEX.matches(muezzin.id)) {
+      return@withContext Result.failure(IllegalArgumentException("معرّف المؤذن غير صالح"))
     }
     val targetFile = File(dir, "${muezzin.id}.mp3")
     val tempFile = File(dir, "${muezzin.id}.mp3.tmp")

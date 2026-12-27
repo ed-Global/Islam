@@ -223,16 +223,24 @@ fun NotificationsScreen(
             stopPreview()
           }
         }
-        player.setOnCompletionListener {
-          stopPreview()
-        }
-        player.setOnErrorListener { _, _, _ ->
-          previewErrorMsg = if (localFile == null) {
-            "تعذّر تشغيل المعاينة — تحقّق من الاتصال بالإنترنت أو حمّل الصوت أولاً"
+        player.setOnCompletionListener { mp ->
+          if (activePreviewPlayer === mp) {
+            stopPreview()
           } else {
-            "تعذّر تشغيل ملف أذان ${muezzin.nameAr}"
+            runCatching { mp.release() }
           }
-          stopPreview()
+        }
+        player.setOnErrorListener { mp, _, _ ->
+          if (activePreviewPlayer === mp) {
+            previewErrorMsg = if (localFile == null) {
+              "تعذّر تشغيل المعاينة — تحقّق من الاتصال بالإنترنت أو حمّل الصوت أولاً"
+            } else {
+              "تعذّر تشغيل ملف أذان ${muezzin.nameAr}"
+            }
+            stopPreview()
+          } else {
+            runCatching { mp.release() }
+          }
           true
         }
         player.prepareAsync()
@@ -629,7 +637,7 @@ fun NotificationsScreen(
                     previewErrorMsg = null
                     val started = onTestFullAdhan()
                     if (!started) {
-                      testFeedback = "تعذّر تشغيل الأذان التجريبي على هذا الجهاز" to true
+                      previewErrorMsg = "تعذّر تشغيل الأذان التجريبي على هذا الجهاز"
                     }
                   },
                   shape = RoundedCornerShape(12.dp),
