@@ -127,6 +127,145 @@ enum class NotificationSoundOption(
   }
 }
 
+enum class AdhanPlaybackMode(
+  val id: String,
+  val labelAr: String,
+  val descriptionAr: String,
+) {
+  NOTIFICATION_ONLY(
+    id = "notification",
+    labelAr = "إشعار فقط",
+    descriptionAr = "إشعار بنغمة قصيرة (افتراضي النظام أو تكبيرة أو بداية الأذان)",
+  ),
+  FULL_ADHAN_AUDIO(
+    id = "full_audio",
+    labelAr = "الأذان الكامل بالصوت",
+    descriptionAr = "تشغيل صوت المؤذن المختار كاملًا في الخلفية مع زر إيقاف",
+  );
+
+  companion object {
+    fun fromId(id: String?): AdhanPlaybackMode =
+      entries.firstOrNull { it.id == id } ?: NOTIFICATION_ONLY
+  }
+}
+
+@Immutable
+data class AdhanMuezzin(
+  val id: String,
+  val nameAr: String,
+  val locationAr: String,
+  val approxBytes: Long,
+  val downloadUrl: String,
+)
+
+object AdhanMuezzinCatalog {
+  const val DEFAULT_ID = "ali_mulla"
+
+  val muezzins: List<AdhanMuezzin> = listOf(
+    AdhanMuezzin(
+      id = "ali_mulla",
+      nameAr = "علي بن أحمد ملا",
+      locationAr = "الحرم المكي",
+      approxBytes = 492_824L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Ali_Ibn_Ahmad_Mala_1_-_Al_Haram_Al_Maki_%28%D8%B9%D9%84%D9%8A_%D8%A8%D9%86_%D8%A3%D8%AD%D9%85%D8%AF_%D9%85%D9%84%D8%A7_-_%D8%A7%D9%84%D8%AD%D8%B1%D9%85_%D8%A7%D9%84%D9%85%D9%83%D9%8A%29.mp3",
+    ),
+    AdhanMuezzin(
+      id = "haram_madani",
+      nameAr = "أذان الحرم المدني",
+      locationAr = "المدينة المنورة",
+      approxBytes = 379_784L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Adhan_Al_Haram_Al_Madani_-_Al_Madinah_1_%28%D8%A3%D8%B0%D8%A7%D9%86_%D8%A7%D9%84%D8%AD%D8%B1%D9%85_%D8%A7%D9%84%D9%85%D8%AF%D9%86%D9%8A_-_%D8%A7%D9%84%D9%85%D8%AF%D9%8A%D9%86%D8%A9_%D8%A7%D9%84%D9%85%D9%86%D9%88%D8%B1%D8%A9%29.mp3",
+    ),
+    AdhanMuezzin(
+      id = "mishary_alafasy",
+      nameAr = "مشاري راشد العفاسي",
+      locationAr = "الكويت",
+      approxBytes = 621_967L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Mishary_Al_Afasy_-_HQ_%28%D9%85%D8%B4%D8%A7%D8%B1%D9%8A_%D8%A7%D9%84%D8%B9%D9%81%D8%A7%D8%B3%D9%8A%29.mp3",
+    ),
+    AdhanMuezzin(
+      id = "abdulbasit",
+      nameAr = "عبد الباسط عبد الصمد",
+      locationAr = "مصر",
+      approxBytes = 489_872L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Abdulbasit_Abdusamad_1_-_Egypt_%28%D8%B9%D8%A8%D8%AF_%D8%A7%D9%84%D8%A8%D8%A7%D8%B3%D8%B7_%D8%B9%D8%A8%D8%AF_%D8%A7%D9%84%D8%B5%D9%85%D8%AF_-_%D9%85%D8%B5%D8%B1%29.mp3",
+    ),
+    AdhanMuezzin(
+      id = "nasser_qatami",
+      nameAr = "ناصر القطامي",
+      locationAr = "السعودية",
+      approxBytes = 530_748L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Nasser_Al_Qatami_-_HQ_%28%D9%86%D8%A7%D8%B5%D8%B1_%D8%A7%D9%84%D9%82%D8%B7%D8%A7%D9%85%D9%8A%29.mp3",
+    ),
+    AdhanMuezzin(
+      id = "muhammad_refaat",
+      nameAr = "محمد رفعت",
+      locationAr = "القاهرة",
+      approxBytes = 411_318L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Muhammad_Refaat_-_Cairo_%28%D9%85%D8%AD%D9%85%D8%AF_%D8%B1%D9%81%D8%B9%D8%AA_-_%D8%A7%D9%84%D9%82%D8%A7%D9%87%D8%B1%D8%A9%29.mp3",
+    ),
+    AdhanMuezzin(
+      id = "minshawi",
+      nameAr = "محمد صديق المنشاوي",
+      locationAr = "مصر",
+      approxBytes = 503_264L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Mohamed_Siddiq_El-Minshawi_-_Egypt_1_%28%D9%85%D8%AD%D9%85%D8%AF_%D8%B5%D8%AF%D9%8A%D9%82_%D8%A7%D9%84%D9%85%D9%86%D8%B4%D8%A7%D9%88%D9%8A_-_%D9%85%D8%B5%D8%B1%29.mp3",
+    ),
+    AdhanMuezzin(
+      id = "hussary",
+      nameAr = "محمود خليل الحصري",
+      locationAr = "القاهرة",
+      approxBytes = 258_926L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Mahmoud_Khalil_Al_Hussary_-_Cairo_%28%D9%85%D8%AD%D9%85%D9%88%D8%AF_%D8%AE%D9%84%D9%8A%D9%84_%D8%A7%D9%84%D8%AD%D8%B5%D8%B1%D9%8A_-_%D8%A7%D9%84%D9%82%D8%A7%D9%87%D8%B1%D8%A9%29.mp3",
+    ),
+    AdhanMuezzin(
+      id = "ali_banna",
+      nameAr = "محمود علي البنا",
+      locationAr = "القاهرة",
+      approxBytes = 335_954L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Mahmoud_Ali_Al_Banna_-_Cairo_%28%D9%85%D8%AD%D9%85%D9%88%D8%AF_%D8%B9%D9%84%D9%8A_%D8%A7%D9%84%D8%A8%D9%86%D8%A7_-_%D8%A7%D9%84%D9%82%D8%A7%D9%87%D8%B1%D8%A9%29.mp3",
+    ),
+    AdhanMuezzin(
+      id = "mustafa_ismail",
+      nameAr = "مصطفى إسماعيل",
+      locationAr = "مصر",
+      approxBytes = 739_896L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Mustafa_Ismail_-_Egypt_%28%D9%85%D8%B5%D8%B7%D9%81%D9%89_%D8%A5%D8%B3%D9%85%D8%A7%D8%B9%D9%8A%D9%84_-_%D9%85%D8%B5%D8%B1%29.mp3",
+    ),
+    AdhanMuezzin(
+      id = "yasser_dosari",
+      nameAr = "ياسر الدوسري",
+      locationAr = "السعودية",
+      approxBytes = 1_462_921L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Yasser_Al-Dosari_-_Saudi_Arabia_%28%D9%8A%D8%A7%D8%B3%D8%B1_%D8%A7%D9%84%D8%AF%D9%88%D8%B3%D8%B1%D9%8A_-_%D8%A7%D9%84%D9%85%D9%85%D9%84%D9%83%D8%A9_%D8%A7%D9%84%D8%B9%D8%B1%D8%A8%D9%8A%D8%A9_%D8%A7%D9%84%D8%B3%D8%B9%D9%88%D8%AF%D9%8A%D8%A9%29.mp3",
+    ),
+    AdhanMuezzin(
+      id = "al_aqsa",
+      nameAr = "أذان المسجد الأقصى",
+      locationAr = "القدس",
+      approxBytes = 307_298L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Adhan_Al_Aqsa_-_Jerusalem_%28%D8%A3%D8%B0%D8%A7%D9%86_%D8%A7%D9%84%D9%85%D8%B3%D8%AC%D8%AF_%D8%A7%D9%84%D8%A3%D9%82%D8%B5%D9%89_-_%D8%A7%D9%84%D9%82%D8%AF%D8%B3%29.mp3",
+    ),
+    AdhanMuezzin(
+      id = "faruq_hadrawe",
+      nameAr = "فاروق حضراوي",
+      locationAr = "الحرم المكي",
+      approxBytes = 559_496L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Faruq_Abdul_Rahman_Hadrawe_-_Al_Haram_Al_Maki_%28%D9%81%D8%A7%D8%B1%D9%88%D9%82_%D8%B9%D8%A8%D8%AF%D8%A7%D9%84%D8%B1%D8%AD%D9%85%D9%86_%D8%AD%D8%B6%D8%B1%D8%A7%D9%88%D9%8A_-_%D8%A7%D9%84%D8%AD%D8%B1%D9%85_%D8%A7%D9%84%D9%85%D9%83%D9%8A%29.mp3",
+    ),
+    AdhanMuezzin(
+      id = "nayf_fedah",
+      nameAr = "نايف فداح",
+      locationAr = "الحرم المكي",
+      approxBytes = 421_256L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Nayf_Fedah_-_Al_Haram_Al_Maki_%28%D9%86%D8%A7%D9%8A%D9%81_%D9%81%D8%AF%D8%A7%D8%AD_-_%D8%A7%D9%84%D8%AD%D8%B1%D9%85_%D8%A7%D9%84%D9%85%D9%83%D9%8A%29.mp3",
+    ),
+  )
+
+  fun fromId(id: String?): AdhanMuezzin =
+    muezzins.firstOrNull { it.id == id } ?: muezzins.first()
+}
+
 @Immutable
 data class NotificationSettings(
   val prePrayerEnabled: Boolean = true,
@@ -144,6 +283,8 @@ data class NotificationSettings(
   val exactAlarmEnabled: Boolean = false,
   val exactAlarmUserDisabled: Boolean = false,
   val adhanSound: NotificationSoundOption = NotificationSoundOption.DEFAULT,
+  val adhanPlaybackMode: AdhanPlaybackMode = AdhanPlaybackMode.NOTIFICATION_ONLY,
+  val selectedMuezzinId: String = AdhanMuezzinCatalog.DEFAULT_ID,
 ) {
   fun shouldUseExactAlarms(canScheduleExact: Boolean): Boolean =
     exactAlarmEnabled && canScheduleExact

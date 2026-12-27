@@ -352,6 +352,7 @@ object KhatmahPlanner {
     todayDateKey: String,
   ): KhatmahPersistedState {
     if (state.status == KhatmahStatus.NONE) return state
+    val summaryBefore = computeTodaySummary(state, todayDateKey)
     val safeStart = clampPage(state.startPage)
     val clampedReached = reachedPage.coerceIn(safeStart, MAX_PAGE)
     val newCompleted = (clampedReached - safeStart + 1).coerceIn(0, state.totalPagesToRead)
@@ -359,6 +360,8 @@ object KhatmahPlanner {
     val prevLog = state.dayLogs.firstOrNull { it.dateKey == todayDateKey }?.pagesRead ?: 0
     val updatedLogValue = (prevLog + delta).coerceAtLeast(0)
     val updatedLogs = upsertDayLog(state.dayLogs, todayDateKey, updatedLogValue)
+    val reachedTodayGoal = updatedLogValue >= summaryBefore.targetPagesToday && summaryBefore.targetPagesToday > 0
+    val reachedKhatmahEnd = newCompleted >= state.totalPagesToRead
     val next = state.copy(
       status = if (state.status == KhatmahStatus.COMPLETED && newCompleted < state.totalPagesToRead) {
         KhatmahStatus.ACTIVE
@@ -368,7 +371,11 @@ object KhatmahPlanner {
       completedDateKey = if (newCompleted < state.totalPagesToRead) "" else state.completedDateKey,
       pagesCompleted = newCompleted,
       dayLogs = updatedLogs,
-      todayCheckSnapshot = if (delta > 0 && state.todayCheckSnapshot?.dateKey != todayDateKey) {
+      todayCheckSnapshot = if (
+        delta > 0 &&
+        (reachedTodayGoal || reachedKhatmahEnd) &&
+        state.todayCheckSnapshot?.dateKey != todayDateKey
+      ) {
         KhatmahTodayCheckSnapshot(
           dateKey = todayDateKey,
           previousPagesCompleted = state.pagesCompleted.coerceIn(0, state.totalPagesToRead),

@@ -6,7 +6,9 @@ import android.content.Intent
 import android.os.PowerManager
 import com.example.audio.QuranDownloadQueueManager
 import com.example.audio.QuranDownloadService
+import com.example.audio.QuranPlaybackService
 import com.example.data.AdhkarRepository
+import com.example.model.AdhanPlaybackMode
 import com.example.model.NotificationType
 import com.example.model.PrayerId
 import com.example.security.BackupIntegrityHelper
@@ -74,17 +76,30 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
 
         if (notificationSettings.isEnabledFor(type, prayerId)) {
           notificationAttempted = true
-          AzkarNotificationManager.showNotification(
-            context = appContext,
-            type = type,
-            title = title,
-            body = body,
-            notificationId = notifId,
-            targetTab = targetTab,
-            targetCategoryId = targetCategoryId,
-            targetCycleKey = targetCycleKey,
-            adhanSound = notificationSettings.adhanSound,
-          )
+          val shouldPlayFullAdhan = type == NotificationType.ADHAN &&
+            notificationSettings.adhanPlaybackMode == AdhanPlaybackMode.FULL_ADHAN_AUDIO
+          val startedFullAdhan = if (shouldPlayFullAdhan) {
+            QuranPlaybackService.startFullAdhan(
+              context = appContext,
+              title = title,
+              muezzinId = notificationSettings.selectedMuezzinId,
+            )
+          } else {
+            false
+          }
+          if (!startedFullAdhan) {
+            AzkarNotificationManager.showNotification(
+              context = appContext,
+              type = type,
+              title = title,
+              body = body,
+              notificationId = notifId,
+              targetTab = targetTab,
+              targetCategoryId = targetCategoryId,
+              targetCycleKey = targetCycleKey,
+              adhanSound = notificationSettings.adhanSound,
+            )
+          }
         }
 
         // Keep the rolling 7-day alarm window and home-screen widgets up to date

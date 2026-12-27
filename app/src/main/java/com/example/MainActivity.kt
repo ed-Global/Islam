@@ -181,6 +181,10 @@ class MainActivity : ComponentActivity() {
       val notificationSettings by viewModel.notificationSettings.collectAsStateWithLifecycle()
       val notificationSettingsLoaded by viewModel.notificationSettingsLoaded.collectAsStateWithLifecycle()
       val exactAlarmFeedback by viewModel.exactAlarmFeedback.collectAsStateWithLifecycle()
+      val downloadedMuezzinIds by viewModel.downloadedMuezzinIds.collectAsStateWithLifecycle()
+      val downloadingMuezzinId by viewModel.downloadingMuezzinId.collectAsStateWithLifecycle()
+      val adhanDownloadMessage by viewModel.adhanDownloadMessage.collectAsStateWithLifecycle()
+      val isFullAdhanPlaying by viewModel.isFullAdhanPlaying.collectAsStateWithLifecycle()
       val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
       val homeSubScreen by viewModel.homeSubScreen.collectAsStateWithLifecycle()
       val dhikrHeaderAyahText by viewModel.dhikrHeaderAyahText.collectAsStateWithLifecycle()
@@ -1409,11 +1413,22 @@ class MainActivity : ComponentActivity() {
                     )
                   },
                   onSelectAdhanSound = viewModel::selectAdhanSound,
+                  onSelectAdhanPlaybackMode = viewModel::selectAdhanPlaybackMode,
+                  onSelectAdhanMuezzin = viewModel::selectAdhanMuezzin,
+                  downloadedMuezzinIds = downloadedMuezzinIds,
+                  downloadingMuezzinId = downloadingMuezzinId,
+                  adhanDownloadMessage = adhanDownloadMessage,
+                  isFullAdhanPlaying = isFullAdhanPlaying,
+                  onDownloadMuezzin = viewModel::downloadMuezzin,
+                  onDeleteMuezzin = viewModel::deleteMuezzin,
+                  onTestFullAdhan = viewModel::testFullAdhanPlayback,
+                  onStopFullAdhan = viewModel::stopFullAdhanPlayback,
                   onSendTestNotification = viewModel::sendTestNotification,
                   onRequestNotificationPermission = requestNotificationPermissionOrOpenSettings,
                   onOpenBatteryGuide = { settingsSubScreen = SettingsSubScreen.BATTERY_GUIDE },
                   onBack = {
                     viewModel.clearExactAlarmFeedback()
+                    viewModel.clearAdhanDownloadMessage()
                     settingsSubScreen = SettingsSubScreen.MAIN
                   },
                   initialScroll = viewModel.getListScroll(com.example.viewmodel.ListUiStateMemory.KEY_SETTINGS_NOTIFICATIONS),

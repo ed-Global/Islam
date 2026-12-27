@@ -78,6 +78,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import com.example.util.KhatmahPlanner
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -141,6 +142,7 @@ fun TasbeehScreen(
   }
 
   if (showCustomTargetDialog) {
+    val parsedTarget = KhatmahPlanner.parseStrictIntInRange(customTargetInput, 1, 99_999)
     AlertDialog(
       onDismissRequest = { showCustomTargetDialog = false },
       title = { Text("تحديد هدف مخصص") },
@@ -152,16 +154,22 @@ fun TasbeehScreen(
           },
           label = { Text("العدد المستهدف") },
           singleLine = true,
+          isError = customTargetInput.isNotEmpty() && parsedTarget == null,
+          supportingText = if (customTargetInput.isNotEmpty() && parsedTarget == null) {
+            { Text("أدخل رقمًا بين ١ و٩٩٩٩٩") }
+          } else {
+            null
+          },
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           modifier = Modifier.fillMaxWidth(),
         )
       },
       confirmButton = {
         Button(
+          enabled = parsedTarget != null,
           onClick = {
-            val parsed = customTargetInput.toIntOrNull()
-            if (parsed != null && parsed > 0) {
-              onSelectTarget(parsed)
+            if (parsedTarget != null) {
+              onSelectTarget(parsedTarget)
             }
             showCustomTargetDialog = false
           },

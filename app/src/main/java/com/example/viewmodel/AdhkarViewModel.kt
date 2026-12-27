@@ -50,6 +50,9 @@ import com.example.model.GpsUiStatus
 import com.example.model.HapticStrength
 import com.example.model.HomeSubScreen
 import com.example.model.IqamaIntervals
+import com.example.model.AdhanMuezzin
+import com.example.model.AdhanMuezzinCatalog
+import com.example.model.AdhanPlaybackMode
 import com.example.model.MushafBookmark
 import com.example.model.MushafReadingPosition
 import com.example.model.NotificationSettings
@@ -74,6 +77,8 @@ import com.example.model.computeNextAyahRef
 import com.example.model.computePreviousAyahRef
 import com.example.model.findNearestCity
 import com.example.model.findPrayerCity
+import com.example.audio.QuranPlaybackService
+import com.example.notifications.AdhanAudioManager
 import com.example.notifications.AzkarNotificationManager
 import com.example.notifications.NotificationScheduler
 import com.example.security.AppIntegrityGuard
@@ -524,6 +529,17 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val _exactAlarmFeedback = MutableStateFlow<String?>(null)
   val exactAlarmFeedback: StateFlow<String?> = _exactAlarmFeedback.asStateFlow()
 
+  private val _downloadedMuezzinIds = MutableStateFlow<Set<String>>(emptySet())
+  val downloadedMuezzinIds: StateFlow<Set<String>> = _downloadedMuezzinIds.asStateFlow()
+
+  private val _downloadingMuezzinId = MutableStateFlow<String?>(null)
+  val downloadingMuezzinId: StateFlow<String?> = _downloadingMuezzinId.asStateFlow()
+
+  private val _adhanDownloadMessage = MutableStateFlow<Pair<String, Boolean>?>(null)
+  val adhanDownloadMessage: StateFlow<Pair<String, Boolean>?> = _adhanDownloadMessage.asStateFlow()
+
+  val isFullAdhanPlaying: StateFlow<Boolean> = QuranPlaybackService.isAdhanPlaying
+
   private val _currentTab = MutableStateFlow(AppTab.HOME)
   val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
 
@@ -770,6 +786,7 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       _onboardingFlagsLoaded.value = true
       _prayerSettingsLoaded.value = true
       _notificationSettingsLoaded.value = true
+      _downloadedMuezzinIds.value = AdhanAudioManager.downloadedIds(getApplication())
       rescheduleNotifications()
     }
 
@@ -1048,6 +1065,77 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       AzkarNotificationManager.createChannels(getApplication(), sound)
     }
     rescheduleNotifications()
+  }
+
+  fun selectAdhanPlaybackMode(mode: AdhanPlaybackMode) {
+    if (_notificationSettings.value.adhanPlaybackMode == mode) return
+    _notificationSettings.value = _notificationSettings.value.copy(adhanPlaybackMode = mode)
+    scheduleSaveNotificationSettings()
+    if (mode == AdhanPlaybackMode.FULL_ADHAN_AUDIO) {
+      refreshDownloadedMuezzins()
+    }
+  }
+
+  fun selectAdhanMuezzin(muezzinId: String) {
+    val safeId = AdhanMuezzinCatalog.fromId(muezzinId).id
+    if (_notificationSettings.value.selectedMuezzinId == safeId) return
+    _notificationSettings.value = _notificationSettings.value.copy(selectedMuezzinId = safeId)
+    scheduleSaveNotificationSettings()
+  }
+
+  fun refreshDownloadedMuezzins() {
+    viewModelScope.launch(Dispatchers.IO) {
+      _downloadedMuezzinIds.value = AdhanAudioManager.downloadedIds(getApplication())
+    }
+  }
+
+  fun downloadMuezzin(muezzin: AdhanMuezzin) {
+    if (_downloadingMuezzinId.value != null) return
+    _downloadingMuezzinId.value = muezzin.id
+    _adhanDownloadMessage.value = null
+    viewModelScope.launch(Dispatchers.IO) {
+      val result = AdhanAudioManager.downloadMuezzin(getApplication(), muezzin)
+      _downloadingMuezzinId.value = null
+      if (result.isSuccess) {
+        _downloadedMuezzinIds.value = AdhanAudioManager.downloadedIds(getApplication())
+        _notificationSettings.value = _notificationSettings.value.copy(
+          selectedMuezzinId = muezzin.id,
+        )
+        scheduleSaveNotificationSettings()
+        _adhanDownloadMessage.value = "تم تحميل أذان ${muezzin.nameAr} واختياره بنجاح" to false
+      } else {
+        _adhanDownloadMessage.value = "تعذّر تحميل أذان ${muezzin.nameAr} — تحقّق من الاتصال بالإنترنت وحاول مرة أخرى" to true
+      }
+    }
+  }
+
+  fun deleteMuezzin(muezzinId: String) {
+    viewModelScope.launch(Dispatchers.IO) {
+      val safeMuezzin = AdhanMuezzinCatalog.fromId(muezzinId)
+      val deleted = AdhanAudioManager.deleteMuezzin(getApplication(), safeMuezzin.id)
+      _downloadedMuezzinIds.value = AdhanAudioManager.downloadedIds(getApplication())
+      if (deleted) {
+        _adhanDownloadMessage.value = "تم حذف ملف أذان ${safeMuezzin.nameAr} من الجهاز" to false
+      }
+    }
+  }
+
+  fun clearAdhanDownloadMessage() {
+    _adhanDownloadMessage.value = null
+  }
+
+  fun testFullAdhanPlayback(): Boolean {
+    val muezzinId = _notificationSettings.value.selectedMuezzinId
+    val muezzin = AdhanMuezzinCatalog.fromId(muezzinId)
+    return QuranPlaybackService.startFullAdhan(
+      context = getApplication(),
+      title = "تجربة الأذان — ${muezzin.nameAr}",
+      muezzinId = muezzinId,
+    )
+  }
+
+  fun stopFullAdhanPlayback() {
+    QuranPlaybackService.stopFullAdhan(getApplication())
   }
 
   fun enableAllDefaultNotifications() {

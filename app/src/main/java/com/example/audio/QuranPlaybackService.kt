@@ -12,23 +12,34 @@ import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.Icon
 import androidx.core.graphics.toColorInt
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaMetadata
+import android.media.MediaPlayer
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.view.KeyEvent
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
+import com.example.R
 import com.example.data.AdhkarRepository
+import com.example.model.AdhanMuezzinCatalog
 import com.example.model.AppThemeId
 import com.example.model.AudioPlayerUiState
+import com.example.notifications.AdhanAudioManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 
@@ -47,10 +58,25 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
   private var cachedArtworkBitmap: Bitmap? = null
   private var cachedThemeId: AppThemeId = AppThemeId.ISLAMIC_GREEN
   private var lastState: AudioPlayerUiState? = null
+  private var adhanPlayer: MediaPlayer? = null
+  private var adhanWakeLock: PowerManager.WakeLock? = null
+  private var adhanAudioFocusRequest: AudioFocusRequest? = null
+  private var isAdhanForegroundStarted = false
+  private var isAdhanActive = false
+  private var adhanUsingFallback = false
+  private var currentAdhanTitle: String = "الأذان"
+  private var currentAdhanMuezzinId: String = AdhanMuezzinCatalog.DEFAULT_ID
+
+  private val adhanFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+    if (focusChange == AudioManager.AUDIOFOCUS_LOSS && isAdhanActive) {
+      stopAdhanPlayback(stopServiceIfIdle = true)
+    }
+  }
 
   override fun onCreate() {
     super.onCreate()
     ensureSilentPlaybackChannel()
+    ensureAdhanPlaybackChannel()
 
     // Read active theme colors locally (zero network) for colorized notification & cover artwork
     serviceScope.launch(Dispatchers.IO) {
@@ -144,9 +170,24 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    when (intent?.action) {
+      ACTION_START_ADHAN -> {
+        val title = intent.getStringExtra(EXTRA_ADHAN_TITLE)?.takeIf { it.isNotBlank() } ?: "الأذان"
+        val muezzinId = intent.getStringExtra(EXTRA_ADHAN_MUEZZIN_ID) ?: AdhanMuezzinCatalog.DEFAULT_ID
+        startAdhanPlayback(title = title, muezzinId = muezzinId)
+        return START_NOT_STICKY
+      }
+      ACTION_STOP_ADHAN -> {
+        stopAdhanPlayback(stopServiceIfIdle = true)
+        return START_NOT_STICKY
+      }
+    }
+
     val controller = QuranAudioControllerHolder.activeController
     if (controller == null) {
-      stopServiceGracefully()
+      if (!isAdhanActive) {
+        stopServiceGracefully()
+      }
       return START_NOT_STICKY
     }
 
@@ -155,6 +196,7 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
         if (controller.uiState.value.isPlaying) {
           controller.pausePlayback()
         } else {
+          if (isAdhanActive) stopAdhanPlayback(stopServiceIfIdle = false)
           controller.resumePlayback()
         }
       }
@@ -171,7 +213,9 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
       else -> {
         val state = controller.uiState.value
         if (state.activeSurahId == null) {
-          stopServiceGracefully()
+          if (!isAdhanActive) {
+            stopServiceGracefully()
+          }
           return START_NOT_STICKY
         }
         startOrUpdateNotification(state)
@@ -198,7 +242,9 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
         controller.persistLastListenNow()
       }
     }
-    stopServiceGracefully()
+    if (!isAdhanActive) {
+      stopServiceGracefully()
+    }
     super.onTaskRemoved(rootIntent)
   }
 
@@ -279,7 +325,7 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
       isBuffering = state.isBuffering,
     )
 
-    if (pinAsForeground) {
+    if (pinAsForeground && !isAdhanActive) {
       if (!isForegroundStarted) {
         try {
           val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -300,7 +346,7 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
         }
       }
     } else {
-      if (isForegroundStarted) {
+      if (isForegroundStarted && !isAdhanActive) {
         runCatching {
           ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_DETACH)
         }
@@ -531,6 +577,292 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
     }
   }
 
+  private fun ensureAdhanPlaybackChannel() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+      if (nm.getNotificationChannel(ADHAN_CHANNEL_ID) != null) return
+      val channel = NotificationChannel(
+        ADHAN_CHANNEL_ID,
+        "تشغيل الأذان الكامل بالصوت",
+        NotificationManager.IMPORTANCE_HIGH,
+      ).apply {
+        description = "عرض إشعار مع زر إيقاف أثناء تشغيل صوت الأذان الكامل"
+        setSound(null, null)
+        enableVibration(true)
+        setShowBadge(true)
+      }
+      nm.createNotificationChannel(channel)
+    }
+  }
+
+  private fun startAdhanPlayback(title: String, muezzinId: String) {
+    stopAdhanPlayback(stopServiceIfIdle = false)
+
+    // Pause Quran playback before promoting Adhan foreground notification so pause callback won't detach it.
+    val controller = QuranAudioControllerHolder.activeController
+    if (controller != null && (controller.uiState.value.isPlaying || controller.uiState.value.isBuffering)) {
+      controller.pausePlayback()
+    }
+
+    currentAdhanTitle = title
+    currentAdhanMuezzinId = muezzinId
+    isAdhanActive = true
+    _isAdhanPlaying.value = true
+
+    val localFile = AdhanAudioManager.getLocalFileIfReady(applicationContext, muezzinId)
+    val muezzin = AdhanMuezzinCatalog.fromId(muezzinId)
+    adhanUsingFallback = localFile == null
+    val subtitle = if (localFile != null) {
+      "بصوت ${muezzin.nameAr} (${muezzin.locationAr})"
+    } else {
+      "الأذان المختصر (حمّل صوت المؤذن لسماع الأذان الكامل)"
+    }
+
+    ensureAdhanPlaybackChannel()
+    val notification = buildAdhanNotification(title = title, subtitle = subtitle)
+    try {
+      val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+      } else {
+        0
+      }
+      ServiceCompat.startForeground(this, ADHAN_NOTIFICATION_ID, notification, fgsType)
+      isAdhanForegroundStarted = true
+      isForegroundStarted = false
+    } catch (_: Exception) {
+      isAdhanForegroundStarted = false
+      if (canPostNotifications()) {
+        runCatching {
+          val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+          nm?.notify(ADHAN_NOTIFICATION_ID, notification)
+        }
+      }
+    }
+
+    acquireAdhanWakeLock()
+    requestAdhanAudioFocus()
+    prepareAndPlayAdhan(localFilePath = localFile?.absolutePath, allowFallback = localFile != null)
+  }
+
+  private fun prepareAndPlayAdhan(localFilePath: String?, allowFallback: Boolean) {
+    releaseAdhanPlayerOnly()
+    var created: MediaPlayer? = null
+    try {
+      val player = MediaPlayer()
+      created = player
+      player.setAudioAttributes(
+        AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_ALARM)
+          .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+          .build(),
+      )
+      if (localFilePath != null) {
+        player.setDataSource(localFilePath)
+      } else {
+        resources.openRawResourceFd(R.raw.adhan_short).use { afd ->
+          player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+        }
+      }
+      player.setOnPreparedListener { mp ->
+        if (!isAdhanActive || adhanPlayer !== mp) {
+          runCatching { mp.release() }
+          return@setOnPreparedListener
+        }
+        runCatching { mp.start() }.onFailure {
+          if (allowFallback) {
+            adhanUsingFallback = true
+            updateAdhanNotificationFallbackText()
+            prepareAndPlayAdhan(localFilePath = null, allowFallback = false)
+          } else {
+            stopAdhanPlayback(stopServiceIfIdle = true)
+          }
+        }
+      }
+      player.setOnCompletionListener {
+        stopAdhanPlayback(stopServiceIfIdle = true)
+      }
+      player.setOnErrorListener { _, _, _ ->
+        if (allowFallback && isAdhanActive) {
+          adhanUsingFallback = true
+          updateAdhanNotificationFallbackText()
+          prepareAndPlayAdhan(localFilePath = null, allowFallback = false)
+        } else {
+          stopAdhanPlayback(stopServiceIfIdle = true)
+        }
+        true
+      }
+      adhanPlayer = player
+      player.prepareAsync()
+    } catch (_: Exception) {
+      runCatching { created?.release() }
+      adhanPlayer = null
+      if (allowFallback && isAdhanActive) {
+        adhanUsingFallback = true
+        updateAdhanNotificationFallbackText()
+        prepareAndPlayAdhan(localFilePath = null, allowFallback = false)
+      } else {
+        stopAdhanPlayback(stopServiceIfIdle = true)
+      }
+    }
+  }
+
+  private fun updateAdhanNotificationFallbackText() {
+    if (!canPostNotifications() || !isAdhanActive) return
+    val notification = buildAdhanNotification(
+      title = currentAdhanTitle,
+      subtitle = "تم تشغيل الأذان المختصر الاحتياطي",
+    )
+    runCatching {
+      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+      nm?.notify(ADHAN_NOTIFICATION_ID, notification)
+    }
+  }
+
+  private fun buildAdhanNotification(title: String, subtitle: String): Notification {
+    val openAppIntent = Intent(this, MainActivity::class.java).apply {
+      flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+    val contentPending = PendingIntent.getActivity(
+      this,
+      200,
+      openAppIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+    val stopPending = serviceActionPendingIntent(ACTION_STOP_ADHAN, 201)
+    val (primaryColor, _, _) = resolveThemeColors()
+
+    val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Notification.Builder(this, ADHAN_CHANNEL_ID)
+    } else {
+      @Suppress("DEPRECATION")
+      Notification.Builder(this)
+    }
+    builder
+      .setSmallIcon(R.drawable.ic_stat_azkar)
+      .setContentTitle(title)
+      .setContentText(subtitle)
+      .setContentIntent(contentPending)
+      .setDeleteIntent(stopPending)
+      .setOngoing(true)
+      .setOnlyAlertOnce(true)
+      .setCategory(Notification.CATEGORY_ALARM)
+      .setVisibility(Notification.VISIBILITY_PUBLIC)
+      .setColor(primaryColor)
+      .addAction(
+        Notification.Action.Builder(
+          Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel),
+          "إيقاف الأذان",
+          stopPending,
+        ).build(),
+      )
+    return builder.build()
+  }
+
+  private fun releaseAdhanPlayerOnly() {
+    val old = adhanPlayer
+    adhanPlayer = null
+    if (old != null) {
+      runCatching { if (old.isPlaying) old.stop() }
+      runCatching { old.release() }
+    }
+  }
+
+  private fun acquireAdhanWakeLock() {
+    releaseAdhanWakeLock()
+    try {
+      val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+      adhanWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "azkari:full_adhan_playback").apply {
+        setReferenceCounted(false)
+        acquire(ADHAN_WAKELOCK_TIMEOUT_MS)
+      }
+    } catch (_: Exception) {
+      adhanWakeLock = null
+    }
+  }
+
+  private fun releaseAdhanWakeLock() {
+    try {
+      if (adhanWakeLock?.isHeld == true) {
+        adhanWakeLock?.release()
+      }
+    } catch (_: Exception) {
+    }
+    adhanWakeLock = null
+  }
+
+  private fun requestAdhanAudioFocus() {
+    val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+          .setAudioAttributes(
+            AudioAttributes.Builder()
+              .setUsage(AudioAttributes.USAGE_ALARM)
+              .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+              .build(),
+          )
+          .setOnAudioFocusChangeListener(adhanFocusChangeListener)
+          .build()
+        adhanAudioFocusRequest = req
+        am.requestAudioFocus(req)
+      } else {
+        @Suppress("DEPRECATION")
+        am.requestAudioFocus(
+          adhanFocusChangeListener,
+          AudioManager.STREAM_ALARM,
+          AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE,
+        )
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun abandonAdhanAudioFocus() {
+    val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        adhanAudioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+        adhanAudioFocusRequest = null
+      } else {
+        @Suppress("DEPRECATION")
+        am.abandonAudioFocus(adhanFocusChangeListener)
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun stopAdhanPlayback(stopServiceIfIdle: Boolean) {
+    releaseAdhanPlayerOnly()
+    abandonAdhanAudioFocus()
+    releaseAdhanWakeLock()
+    isAdhanActive = false
+    adhanUsingFallback = false
+    _isAdhanPlaying.value = false
+
+    runCatching {
+      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+      nm?.cancel(ADHAN_NOTIFICATION_ID)
+    }
+
+    if (isAdhanForegroundStarted) {
+      isAdhanForegroundStarted = false
+      val quranState = lastState
+      if (quranState != null && quranState.activeSurahId != null &&
+        QuranAudioLogic.shouldKeepForegroundNotificationPinned(quranState.isPlaying, quranState.isBuffering)
+      ) {
+        startOrUpdateNotification(quranState)
+      } else {
+        runCatching {
+          ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        }
+      }
+    }
+
+    if (stopServiceIfIdle && !isForegroundStarted && lastState?.activeSurahId == null) {
+      stopServiceGracefully()
+    }
+  }
+
   private fun stopServiceGracefully() {
     artworkJob?.cancel()
     artworkJob = null
@@ -538,6 +870,13 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
     cachedArtworkKey = null
     lastState = null
     QuranAudioControllerHolder.activeController?.attachServiceBridge(null)
+    if (isAdhanActive) {
+      runCatching {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.cancel(NOTIFICATION_ID)
+      }
+      return
+    }
     if (isForegroundStarted) {
       runCatching {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -557,6 +896,12 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
   }
 
   override fun onDestroy() {
+    releaseAdhanPlayerOnly()
+    abandonAdhanAudioFocus()
+    releaseAdhanWakeLock()
+    isAdhanActive = false
+    isAdhanForegroundStarted = false
+    _isAdhanPlaying.value = false
     artworkJob?.cancel()
     artworkJob = null
     cachedArtworkBitmap = null
@@ -570,6 +915,7 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
     runCatching {
       val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
       nm?.cancel(NOTIFICATION_ID)
+      nm?.cancel(ADHAN_NOTIFICATION_ID)
     }
     mediaSession?.let {
       runCatching { it.isActive = false }
@@ -582,6 +928,10 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
   companion object {
     const val CHANNEL_ID = "quran_audio_playback_silent"
     const val NOTIFICATION_ID = 4201
+    const val ADHAN_CHANNEL_ID = "azkari_adhan_live_playback"
+    const val ADHAN_NOTIFICATION_ID = 4205
+    private const val ADHAN_WAKELOCK_TIMEOUT_MS = 5 * 60 * 1000L
+
     const val ACTION_OPEN_AUDIO_PLAYER = "com.example.audio.action.OPEN_AUDIO_PLAYER"
     const val ACTION_START_OR_UPDATE = "com.example.audio.action.START_OR_UPDATE"
     const val ACTION_PLAY_PAUSE = "com.example.audio.action.PLAY_PAUSE"
@@ -590,5 +940,36 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
     const val ACTION_FORWARD_10 = "com.example.audio.action.FORWARD_10"
     const val ACTION_NEXT = "com.example.audio.action.NEXT"
     const val ACTION_STOP = "com.example.audio.action.STOP"
+    const val ACTION_START_ADHAN = "com.example.audio.action.START_ADHAN"
+    const val ACTION_STOP_ADHAN = "com.example.audio.action.STOP_ADHAN"
+    const val EXTRA_ADHAN_TITLE = "com.example.audio.extra.ADHAN_TITLE"
+    const val EXTRA_ADHAN_MUEZZIN_ID = "com.example.audio.extra.ADHAN_MUEZZIN_ID"
+
+    private val _isAdhanPlaying = MutableStateFlow(false)
+    val isAdhanPlaying: StateFlow<Boolean> = _isAdhanPlaying.asStateFlow()
+
+    fun startFullAdhan(context: Context, title: String, muezzinId: String): Boolean {
+      return try {
+        val intent = Intent(context, QuranPlaybackService::class.java).apply {
+          action = ACTION_START_ADHAN
+          putExtra(EXTRA_ADHAN_TITLE, title)
+          putExtra(EXTRA_ADHAN_MUEZZIN_ID, muezzinId)
+        }
+        ContextCompat.startForegroundService(context, intent)
+        true
+      } catch (_: Exception) {
+        false
+      }
+    }
+
+    fun stopFullAdhan(context: Context) {
+      try {
+        val intent = Intent(context, QuranPlaybackService::class.java).apply {
+          action = ACTION_STOP_ADHAN
+        }
+        context.startService(intent)
+      } catch (_: Exception) {
+      }
+    }
   }
 }

@@ -153,7 +153,7 @@ object TahfeezPlanner {
     var availableMemSlots = 0
     for (offset in 0 until calendarBudget) {
       val weekday = weekdayAtOffset(startWeekday, offset)
-      if (weekday !in breakWeekdays) {
+      if (offset == 0 || weekday !in breakWeekdays) {
         availableMemSlots++
       }
     }

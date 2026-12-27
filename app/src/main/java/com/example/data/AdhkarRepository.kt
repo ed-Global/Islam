@@ -114,6 +114,8 @@ class AdhkarRepository(private val context: Context) {
     val NOTIF_EXACT_ALARM = booleanPreferencesKey("notif_exact_alarm")
     val NOTIF_EXACT_ALARM_USER_DISABLED = booleanPreferencesKey("notif_exact_alarm_user_disabled")
     val NOTIF_ADHAN_SOUND = stringPreferencesKey("notif_adhan_sound")
+    val NOTIF_ADHAN_PLAYBACK_MODE = stringPreferencesKey("notif_adhan_playback_mode")
+    val NOTIF_ADHAN_MUEZZIN_ID = stringPreferencesKey("notif_adhan_muezzin_id")
 
     val LAST_SEEN_VERSION_NAME = stringPreferencesKey("last_seen_version_name")
     val HAS_SEEN_DHIKR_INFO_HINT = booleanPreferencesKey("has_seen_dhikr_info_hint")
@@ -462,6 +464,8 @@ class AdhkarRepository(private val context: Context) {
         exactAlarmEnabled = prefs[Keys.NOTIF_EXACT_ALARM] ?: false,
         exactAlarmUserDisabled = prefs[Keys.NOTIF_EXACT_ALARM_USER_DISABLED] ?: false,
         adhanSound = NotificationSoundOption.fromId(prefs[Keys.NOTIF_ADHAN_SOUND]),
+        adhanPlaybackMode = com.example.model.AdhanPlaybackMode.fromId(prefs[Keys.NOTIF_ADHAN_PLAYBACK_MODE]),
+        selectedMuezzinId = com.example.model.AdhanMuezzinCatalog.fromId(prefs[Keys.NOTIF_ADHAN_MUEZZIN_ID]).id,
       )
     }.distinctUntilChanged()
 
@@ -604,6 +608,8 @@ class AdhkarRepository(private val context: Context) {
       prefs[Keys.NOTIF_EXACT_ALARM] = updated.exactAlarmEnabled
       prefs[Keys.NOTIF_EXACT_ALARM_USER_DISABLED] = updated.exactAlarmUserDisabled
       prefs[Keys.NOTIF_ADHAN_SOUND] = updated.adhanSound.id
+      prefs[Keys.NOTIF_ADHAN_PLAYBACK_MODE] = updated.adhanPlaybackMode.id
+      prefs[Keys.NOTIF_ADHAN_MUEZZIN_ID] = com.example.model.AdhanMuezzinCatalog.fromId(updated.selectedMuezzinId).id
     }
   }
 
@@ -738,6 +744,8 @@ class AdhkarRepository(private val context: Context) {
       put("fridayKahfEnabled", notifications.fridayKahfEnabled)
       put("fastingEnabled", notifications.fastingEnabled)
       put("adhanSound", notifications.adhanSound.id)
+      put("adhanPlaybackMode", notifications.adhanPlaybackMode.id)
+      put("selectedMuezzinId", com.example.model.AdhanMuezzinCatalog.fromId(notifications.selectedMuezzinId).id)
     }
     root.put("notifications", notifObj)
 
@@ -977,6 +985,14 @@ class AdhkarRepository(private val context: Context) {
           if (notifObj.has("adhanSound")) {
             prefs[Keys.NOTIF_ADHAN_SOUND] =
               NotificationSoundOption.fromId(notifObj.optString("adhanSound")).id
+          }
+          if (notifObj.has("adhanPlaybackMode")) {
+            prefs[Keys.NOTIF_ADHAN_PLAYBACK_MODE] =
+              com.example.model.AdhanPlaybackMode.fromId(notifObj.optString("adhanPlaybackMode")).id
+          }
+          if (notifObj.has("selectedMuezzinId")) {
+            prefs[Keys.NOTIF_ADHAN_MUEZZIN_ID] =
+              com.example.model.AdhanMuezzinCatalog.fromId(notifObj.optString("selectedMuezzinId")).id
           }
           if (notifObj.has("fastingEnabled")) {
             prefs[Keys.NOTIF_FASTING] = notifObj.optBoolean("fastingEnabled", true)

@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -65,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -769,7 +771,10 @@ private fun KhatmahWizardDialog(
   val previewRemaining = when (startType) {
     KhatmahStartType.AL_FATIHAH -> 604
     KhatmahStartType.PAGE -> 604 - (validStartPage ?: 1) + 1
-    KhatmahStartType.SURAH -> 604 // resolved accurately via Mushaf catalog on confirm
+    KhatmahStartType.SURAH -> {
+      val sp = surahSummaries.firstOrNull { it.id == selectedSurahId }?.startPage?.takeIf { it in 1..604 } ?: 1
+      604 - sp + 1
+    }
   }
 
   val filteredSurahs = remember(surahSummaries, surahQuery) {
@@ -848,13 +853,17 @@ private fun KhatmahWizardDialog(
           Row(
             modifier = Modifier
               .fillMaxWidth()
-              .heightIn(min = 48.dp),
+              .heightIn(min = 48.dp)
+              .clip(RoundedCornerShape(10.dp))
+              .clickable(role = Role.RadioButton) { startType = option }
+              .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             RadioButton(
               selected = startType == option,
-              onClick = { startType = option },
+              onClick = null,
             )
+            Spacer(modifier = Modifier.width(8.dp))
             Text(option.labelAr, style = MaterialTheme.typography.bodyMedium)
           }
         }

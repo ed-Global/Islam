@@ -35,7 +35,10 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -48,6 +51,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -73,10 +78,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.model.AdhanMuezzin
+import com.example.model.AdhanMuezzinCatalog
+import com.example.model.AdhanPlaybackMode
 import com.example.model.NotificationSettings
 import com.example.model.NotificationSoundOption
 import com.example.model.NotificationType
 import com.example.model.PrayerId
+import com.example.notifications.AdhanAudioManager
 import com.example.notifications.AzkarNotificationManager
 import com.example.ui.components.ArabesqueHeaderBackground
 import com.example.ui.theme.LocalAzkarColors
@@ -93,6 +102,16 @@ fun NotificationsScreen(
   onTogglePrayerNotification: (NotificationType, PrayerId, Boolean) -> Unit,
   onToggleExactAlarm: (Boolean) -> Unit,
   onSelectAdhanSound: (NotificationSoundOption) -> Unit = {},
+  onSelectAdhanPlaybackMode: (AdhanPlaybackMode) -> Unit = {},
+  onSelectAdhanMuezzin: (String) -> Unit = {},
+  downloadedMuezzinIds: Set<String> = emptySet(),
+  downloadingMuezzinId: String? = null,
+  adhanDownloadMessage: Pair<String, Boolean>? = null,
+  isFullAdhanPlaying: Boolean = false,
+  onDownloadMuezzin: (AdhanMuezzin) -> Unit = {},
+  onDeleteMuezzin: (String) -> Unit = {},
+  onTestFullAdhan: () -> Boolean = { false },
+  onStopFullAdhan: () -> Unit = {},
   onSendTestNotification: () -> Boolean,
   onRequestNotificationPermission: () -> Unit,
   onOpenBatteryGuide: () -> Unit,
@@ -107,6 +126,9 @@ fun NotificationsScreen(
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   var testFeedback by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
   var previewingSound by remember { mutableStateOf<NotificationSoundOption?>(null) }
+  var previewingMuezzinId by remember { mutableStateOf<String?>(null) }
+  var previewLoadingMuezzinId by remember { mutableStateOf<String?>(null) }
+  var previewErrorMsg by remember { mutableStateOf<String?>(null) }
   var activePreviewPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
 
   val stopPreview: () -> Unit = {
@@ -120,6 +142,8 @@ fun NotificationsScreen(
     }
     activePreviewPlayer = null
     previewingSound = null
+    previewingMuezzinId = null
+    previewLoadingMuezzinId = null
   }
 
   val togglePreview: (NotificationSoundOption) -> Unit = { option ->
@@ -127,6 +151,7 @@ fun NotificationsScreen(
       stopPreview()
     } else {
       stopPreview()
+      previewErrorMsg = null
       val soundUri = AzkarNotificationManager.resolveSoundUri(context, option)
       if (soundUri != null) {
         var createdPlayer: MediaPlayer? = null
@@ -158,6 +183,66 @@ fun NotificationsScreen(
           }
           stopPreview()
         }
+      }
+    }
+  }
+
+  val toggleMuezzinPreview: (AdhanMuezzin) -> Unit = { muezzin ->
+    if (previewingMuezzinId == muezzin.id || previewLoadingMuezzinId == muezzin.id) {
+      stopPreview()
+    } else {
+      stopPreview()
+      previewErrorMsg = null
+      if (isFullAdhanPlaying) {
+        onStopFullAdhan()
+      }
+      val localFile = AdhanAudioManager.getLocalFileIfReady(context, muezzin.id)
+      val sourcePath = localFile?.absolutePath ?: muezzin.downloadUrl
+      var createdPlayer: MediaPlayer? = null
+      try {
+        val player = MediaPlayer()
+        createdPlayer = player
+        player.setAudioAttributes(
+          AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+            .build(),
+        )
+        player.setDataSource(sourcePath)
+        previewLoadingMuezzinId = muezzin.id
+        previewingMuezzinId = muezzin.id
+        activePreviewPlayer = player
+        player.setOnPreparedListener { mp ->
+          if (activePreviewPlayer !== mp) {
+            runCatching { mp.release() }
+            return@setOnPreparedListener
+          }
+          previewLoadingMuezzinId = null
+          runCatching { mp.start() }.onFailure {
+            previewErrorMsg = "تعذّر تشغيل معاينة صوت ${muezzin.nameAr}"
+            stopPreview()
+          }
+        }
+        player.setOnCompletionListener {
+          stopPreview()
+        }
+        player.setOnErrorListener { _, _, _ ->
+          previewErrorMsg = if (localFile == null) {
+            "تعذّر تشغيل المعاينة — تحقّق من الاتصال بالإنترنت أو حمّل الصوت أولاً"
+          } else {
+            "تعذّر تشغيل ملف أذان ${muezzin.nameAr}"
+          }
+          stopPreview()
+          true
+        }
+        player.prepareAsync()
+      } catch (_: Exception) {
+        try {
+          createdPlayer?.release()
+        } catch (_: Exception) {
+        }
+        previewErrorMsg = "تعذّر تجهيز معاينة صوت ${muezzin.nameAr}"
+        stopPreview()
       }
     }
   }
@@ -422,67 +507,341 @@ fun NotificationsScreen(
         ) {
           Column(modifier = Modifier.padding(16.dp)) {
             Text(
-              text = "صوت إشعار الأذان",
+              text = "طريقة التنبيه عند الأذان",
               style = MaterialTheme.typography.titleMedium,
               color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-              text = "ينطبق على إشعار الأذان عند دخول وقت الصلاة وعلى زر «اختبار الإشعار»",
+              text = "اختر بين إشعار قصير أو تشغيل الأذان الكامل بالصوت مع اختيار المؤذن",
               style = MaterialTheme.typography.bodySmall,
               color = LocalAzkarColors.current.mutedText,
             )
             Spacer(modifier = Modifier.height(10.dp))
-            NotificationSoundOption.entries.forEachIndexed { index, option ->
-              if (index > 0) {
-                HorizontalDivider(
-                  color = LocalAzkarColors.current.cardBorder.copy(alpha = 0.6f),
-                  modifier = Modifier.padding(vertical = 2.dp),
+
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              AdhanPlaybackMode.entries.forEach { mode ->
+                val selected = notificationSettings.adhanPlaybackMode == mode
+                FilterChip(
+                  selected = selected,
+                  onClick = {
+                    stopPreview()
+                    previewErrorMsg = null
+                    onSelectAdhanPlaybackMode(mode)
+                  },
+                  label = {
+                    Text(
+                      text = mode.labelAr,
+                      style = MaterialTheme.typography.labelLarge,
+                    )
+                  },
+                  modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("adhan_mode_${mode.id}"),
                 )
               }
-              val selected = notificationSettings.adhanSound == option
-              val isPlaying = previewingSound == option
-              val hasPreview = AzkarNotificationManager.rawResIdFor(option) != null
-              Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .heightIn(min = 52.dp)
-                  .clip(RoundedCornerShape(12.dp))
-                  .clickable { onSelectAdhanSound(option) }
-                  .padding(vertical = 6.dp, horizontal = 4.dp)
-                  .testTag("adhan_sound_option_${option.id}"),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                RadioButton(
-                  selected = selected,
-                  onClick = { onSelectAdhanSound(option) },
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(
-                    text = option.labelAr,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                  )
-                  Text(
-                    text = option.descriptionAr,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = LocalAzkarColors.current.mutedText,
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (notificationSettings.adhanPlaybackMode == AdhanPlaybackMode.NOTIFICATION_ONLY) {
+              NotificationSoundOption.entries.forEachIndexed { index, option ->
+                if (index > 0) {
+                  HorizontalDivider(
+                    color = LocalAzkarColors.current.cardBorder.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(vertical = 2.dp),
                   )
                 }
-                if (hasPreview) {
-                  IconButton(
-                    onClick = { togglePreview(option) },
+                val selected = notificationSettings.adhanSound == option
+                val isPlaying = previewingSound == option
+                val hasPreview = AzkarNotificationManager.rawResIdFor(option) != null
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onSelectAdhanSound(option) }
+                    .padding(vertical = 6.dp, horizontal = 4.dp)
+                    .testTag("adhan_sound_option_${option.id}"),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  RadioButton(
+                    selected = selected,
+                    onClick = { onSelectAdhanSound(option) },
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = option.labelAr,
+                      style = MaterialTheme.typography.bodyLarge,
+                      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                      color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                      text = option.descriptionAr,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = LocalAzkarColors.current.mutedText,
+                    )
+                  }
+                  if (hasPreview) {
+                    IconButton(
+                      onClick = { togglePreview(option) },
+                      modifier = Modifier
+                        .size(48.dp)
+                        .testTag("adhan_sound_preview_${option.id}"),
+                    ) {
+                      Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "إيقاف المعاينة" else "معاينة الصوت",
+                        tint = MaterialTheme.colorScheme.primary,
+                      )
+                    }
+                  }
+                }
+              }
+            } else {
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = LocalAzkarColors.current.softPrimaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  text = "يعمل الأذان بصوت المنبّه في الخلفية مع زر «إيقاف الأذان» في الإشعار. حمّل صوت المؤذن مرة واحدة ليعمل بدون إنترنت؛ وإن لم يكن محمّلاً يعمل الأذان المختصر المدمج تلقائياً.",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.padding(12.dp),
+                )
+              }
+
+              Spacer(modifier = Modifier.height(10.dp))
+
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Button(
+                  onClick = {
+                    stopPreview()
+                    previewErrorMsg = null
+                    val started = onTestFullAdhan()
+                    if (!started) {
+                      testFeedback = "تعذّر تشغيل الأذان التجريبي على هذا الجهاز" to true
+                    }
+                  },
+                  shape = RoundedCornerShape(12.dp),
+                  modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("test_full_adhan_button"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Spacer(modifier = Modifier.width(6.dp))
+                  Text(
+                    text = "تجربة الأذان الكامل الآن",
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                }
+                if (isFullAdhanPlaying) {
+                  OutlinedButton(
+                    onClick = onStopFullAdhan,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
-                      .size(48.dp)
-                      .testTag("adhan_sound_preview_${option.id}"),
+                      .heightIn(min = 48.dp)
+                      .testTag("stop_full_adhan_button"),
                   ) {
                     Icon(
-                      imageVector = if (isPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
-                      contentDescription = if (isPlaying) "إيقاف المعاينة" else "معاينة الصوت",
-                      tint = MaterialTheme.colorScheme.primary,
+                      imageVector = Icons.Rounded.Stop,
+                      contentDescription = "إيقاف الأذان",
+                      modifier = Modifier.size(18.dp),
                     )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("إيقاف")
+                  }
+                }
+              }
+
+              adhanDownloadMessage?.let { (message, isError) ->
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = if (isError) {
+                    MaterialTheme.colorScheme.errorContainer
+                  } else {
+                    LocalAzkarColors.current.softPrimaryContainer
+                  },
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isError) {
+                      MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                      MaterialTheme.colorScheme.primary
+                    },
+                    modifier = Modifier.padding(10.dp),
+                  )
+                }
+              }
+
+              previewErrorMsg?.let { message ->
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                  shape = RoundedCornerShape(10.dp),
+                  color = MaterialTheme.colorScheme.errorContainer,
+                  modifier = Modifier.fillMaxWidth(),
+                ) {
+                  Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(10.dp),
+                  )
+                }
+              }
+
+              Spacer(modifier = Modifier.height(10.dp))
+              Text(
+                text = "اختر صوت المؤذن (${AdhanMuezzinCatalog.muezzins.size})",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+              Spacer(modifier = Modifier.height(4.dp))
+
+              AdhanMuezzinCatalog.muezzins.forEachIndexed { index, muezzin ->
+                if (index > 0) {
+                  HorizontalDivider(
+                    color = LocalAzkarColors.current.cardBorder.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(vertical = 2.dp),
+                  )
+                }
+                val selected = notificationSettings.selectedMuezzinId == muezzin.id
+                val isDownloaded = muezzin.id in downloadedMuezzinIds
+                val isDownloading = downloadingMuezzinId == muezzin.id
+                val isPreviewing = previewingMuezzinId == muezzin.id
+                val isPreviewLoading = previewLoadingMuezzinId == muezzin.id
+                val sizeLabel = remember(muezzin.approxBytes) {
+                  AdhanAudioManager.formatSizeLabelAr(muezzin.approxBytes)
+                }
+
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 58.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onSelectAdhanMuezzin(muezzin.id) }
+                    .padding(vertical = 6.dp, horizontal = 4.dp)
+                    .testTag("adhan_muezzin_${muezzin.id}"),
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  RadioButton(
+                    selected = selected,
+                    onClick = { onSelectAdhanMuezzin(muezzin.id) },
+                  )
+                  Spacer(modifier = Modifier.width(4.dp))
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = muezzin.nameAr,
+                      style = MaterialTheme.typography.bodyLarge,
+                      fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                      color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Row(
+                      verticalAlignment = Alignment.CenterVertically,
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                      Text(
+                        text = "${muezzin.locationAr} • $sizeLabel",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = LocalAzkarColors.current.mutedText,
+                      )
+                      if (isDownloaded) {
+                        Icon(
+                          imageVector = Icons.Rounded.CheckCircle,
+                          contentDescription = "محمّل",
+                          tint = MaterialTheme.colorScheme.primary,
+                          modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                          text = "محمّل",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.primary,
+                          fontWeight = FontWeight.SemiBold,
+                        )
+                      }
+                    }
+                  }
+
+                  IconButton(
+                    onClick = { toggleMuezzinPreview(muezzin) },
+                    modifier = Modifier
+                      .size(48.dp)
+                      .testTag("adhan_muezzin_preview_${muezzin.id}"),
+                  ) {
+                    if (isPreviewLoading) {
+                      CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(20.dp),
+                      )
+                    } else {
+                      Icon(
+                        imageVector = if (isPreviewing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPreviewing) "إيقاف المعاينة" else "معاينة صوت ${muezzin.nameAr}",
+                        tint = MaterialTheme.colorScheme.primary,
+                      )
+                    }
+                  }
+
+                  if (isDownloading) {
+                    Box(
+                      contentAlignment = Alignment.Center,
+                      modifier = Modifier.size(48.dp),
+                    ) {
+                      CircularProgressIndicator(
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(22.dp),
+                      )
+                    }
+                  } else if (isDownloaded) {
+                    IconButton(
+                      onClick = { onDeleteMuezzin(muezzin.id) },
+                      modifier = Modifier
+                        .size(48.dp)
+                        .testTag("adhan_muezzin_delete_${muezzin.id}"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "حذف أذان ${muezzin.nameAr}",
+                        tint = MaterialTheme.colorScheme.error,
+                      )
+                    }
+                  } else {
+                    IconButton(
+                      onClick = { onDownloadMuezzin(muezzin) },
+                      enabled = downloadingMuezzinId == null,
+                      modifier = Modifier
+                        .size(48.dp)
+                        .testTag("adhan_muezzin_download_${muezzin.id}"),
+                    ) {
+                      Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = "تحميل أذان ${muezzin.nameAr}",
+                        tint = if (downloadingMuezzinId == null) {
+                          MaterialTheme.colorScheme.primary
+                        } else {
+                          LocalAzkarColors.current.mutedText.copy(alpha = 0.5f)
+                        },
+                      )
+                    }
                   }
                 }
               }
