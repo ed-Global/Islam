@@ -696,11 +696,19 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
           }
         }
       }
-      player.setOnCompletionListener {
+      player.setOnCompletionListener { mp ->
+        if (!isAdhanActive || adhanPlayer !== mp) {
+          runCatching { mp.release() }
+          return@setOnCompletionListener
+        }
         stopAdhanPlayback(stopServiceIfIdle = true)
       }
-      player.setOnErrorListener { _, _, _ ->
-        if (allowFallback && isAdhanActive) {
+      player.setOnErrorListener { mp, _, _ ->
+        if (!isAdhanActive || adhanPlayer !== mp) {
+          runCatching { mp.release() }
+          return@setOnErrorListener true
+        }
+        if (allowFallback) {
           adhanUsingFallback = true
           updateAdhanNotificationFallbackText()
           prepareAndPlayAdhan(localFilePath = null, allowFallback = false)

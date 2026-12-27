@@ -4,15 +4,20 @@ import com.example.model.AdhanMuezzinCatalog
 import com.example.model.NotificationSoundOption
 import com.example.notifications.AdhanPreviewLogic
 import com.example.notifications.AdhanPreviewState
+import com.example.notifications.AzkarNotificationManager
 import com.example.notifications.MuezzinFilter
+import com.example.model.NotificationType
 import com.example.viewmodel.WelcomeStep
 import com.example.viewmodel.resolveInitialWelcomeStep
+import com.example.viewmodel.shouldShowAdhanFeaturePrompt
 import com.example.viewmodel.shouldShowWelcomeOnboarding
 import com.example.viewmodel.welcomeStepAfterBatteryResolved
 import com.example.viewmodel.welcomeStepAfterLocationResolved
 import com.example.viewmodel.welcomeStepAfterNotificationsResolved
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -52,8 +57,73 @@ class AdhanPreviewAndExactAlarmOnboardingTest {
   @Test
   fun bundledDurationHintCoversEveryOption() {
     assertEquals("النظام", AdhanPreviewLogic.bundledDurationHint(NotificationSoundOption.DEFAULT))
-    assertEquals("~3 ث", AdhanPreviewLogic.bundledDurationHint(NotificationSoundOption.TAKBEER))
-    assertEquals("~15 ث", AdhanPreviewLogic.bundledDurationHint(NotificationSoundOption.ADHAN_SHORT))
+    assertEquals("~15 ث", AdhanPreviewLogic.bundledDurationHint(NotificationSoundOption.TAKBEER))
+    assertEquals("~19 ث", AdhanPreviewLogic.bundledDurationHint(NotificationSoundOption.ADHAN_SHORT))
+    assertEquals("~21 ث", AdhanPreviewLogic.bundledDurationHint(NotificationSoundOption.ABDULBASIT))
+    assertEquals("~14 ث", AdhanPreviewLogic.bundledDurationHint(NotificationSoundOption.DEGHREERI))
+  }
+
+  @Test
+  fun famousShortAdhanOptionsUseDistinctV2ChannelsAndValidRawResources() {
+    val nonDefault = listOf(
+      NotificationSoundOption.TAKBEER,
+      NotificationSoundOption.ADHAN_SHORT,
+      NotificationSoundOption.ABDULBASIT,
+      NotificationSoundOption.DEGHREERI,
+    )
+    val channels = nonDefault.map {
+      AzkarNotificationManager.channelIdFor(NotificationType.ADHAN, it)
+    }
+    assertEquals(nonDefault.size, channels.toSet().size)
+    channels.forEach { ch ->
+      assertTrue("Expected _v2 channel suffix for $ch", ch.endsWith("_v2"))
+      assertNotEquals(NotificationType.ADHAN.channelId, ch)
+    }
+    nonDefault.forEach { opt ->
+      assertNotNull(AzkarNotificationManager.rawResIdFor(opt))
+      assertEquals(opt, NotificationSoundOption.fromId(opt.id))
+    }
+  }
+
+  @Test
+  fun adhanFeaturePromptShowsOnceAfterWelcomeForCurrentInstall() {
+    val installTime = 1_735_000_000_000L
+    assertTrue(
+      shouldShowAdhanFeaturePrompt(
+        hasShownAdhanFeaturePrompt = false,
+        hasShownWelcome = true,
+        storedInstallTimeMillis = installTime,
+        currentInstallTimeMillis = installTime,
+        isWelcomeDialogActive = false,
+      ),
+    )
+    assertFalse(
+      shouldShowAdhanFeaturePrompt(
+        hasShownAdhanFeaturePrompt = true,
+        hasShownWelcome = true,
+        storedInstallTimeMillis = installTime,
+        currentInstallTimeMillis = installTime,
+        isWelcomeDialogActive = false,
+      ),
+    )
+    assertFalse(
+      shouldShowAdhanFeaturePrompt(
+        hasShownAdhanFeaturePrompt = false,
+        hasShownWelcome = true,
+        storedInstallTimeMillis = installTime,
+        currentInstallTimeMillis = installTime,
+        isWelcomeDialogActive = true,
+      ),
+    )
+    assertFalse(
+      shouldShowAdhanFeaturePrompt(
+        hasShownAdhanFeaturePrompt = false,
+        hasShownWelcome = false,
+        storedInstallTimeMillis = 0L,
+        currentInstallTimeMillis = installTime,
+        isWelcomeDialogActive = false,
+      ),
+    )
   }
 
   @Test

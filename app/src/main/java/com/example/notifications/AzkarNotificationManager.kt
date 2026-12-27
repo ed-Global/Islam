@@ -53,12 +53,18 @@ object AzkarNotificationManager {
     return pm.isIgnoringBatteryOptimizations(context.packageName)
   }
 
+  private const val ADHAN_SOUND_CHANNEL_SUFFIX = "_v2"
+  private val LEGACY_ADHAN_CHANNEL_IDS = listOf(
+    "azkari_adhan_takbeer",
+    "azkari_adhan_short",
+  )
+
   fun channelIdFor(
     type: NotificationType,
     adhanSound: NotificationSoundOption = NotificationSoundOption.DEFAULT,
   ): String {
     return if (type == NotificationType.ADHAN && adhanSound != NotificationSoundOption.DEFAULT) {
-      "${type.channelId}_${adhanSound.id}"
+      "${type.channelId}_${adhanSound.id}$ADHAN_SOUND_CHANNEL_SUFFIX"
     } else {
       type.channelId
     }
@@ -68,6 +74,8 @@ object AzkarNotificationManager {
     NotificationSoundOption.DEFAULT -> null
     NotificationSoundOption.TAKBEER -> R.raw.adhan_takbeer
     NotificationSoundOption.ADHAN_SHORT -> R.raw.adhan_short
+    NotificationSoundOption.ABDULBASIT -> R.raw.adhan_abdulbasit_short
+    NotificationSoundOption.DEGHREERI -> R.raw.adhan_deghreri_short
   }
 
   fun resolveSoundUri(context: Context, sound: NotificationSoundOption): Uri? {
@@ -100,6 +108,14 @@ object AzkarNotificationManager {
         }
       }
       manager.createNotificationChannels(channels)
+    }
+
+    LEGACY_ADHAN_CHANNEL_IDS.forEach { legacyId ->
+      runCatching {
+        if (manager.getNotificationChannel(legacyId) != null) {
+          manager.deleteNotificationChannel(legacyId)
+        }
+      }
     }
 
     if (adhanSound != NotificationSoundOption.DEFAULT) {

@@ -111,6 +111,8 @@ fun NotificationsScreen(
   onBack: () -> Unit,
   initialScroll: com.example.viewmodel.ListScrollPosition = com.example.viewmodel.ListScrollPosition(),
   onSaveScroll: (Int, Int) -> Unit = { _, _ -> },
+  scrollToAdhanCard: Boolean = false,
+  onConsumedScrollToAdhanCard: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   BackHandler(onBack = onBack)
@@ -131,6 +133,15 @@ fun NotificationsScreen(
       listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
     }
       .collect { (index, offset) -> onSaveScroll(index, offset) }
+  }
+
+  LaunchedEffect(scrollToAdhanCard) {
+    if (scrollToAdhanCard) {
+      // Index of notif_sound_card: header (0), optional permission warning, types card, accuracy card, sound card
+      val targetIndex = if (!hasNotificationPermission) 4 else 3
+      listState.animateScrollToItem(targetIndex)
+      onConsumedScrollToAdhanCard()
+    }
   }
 
   LaunchedEffect(hasNotificationPermission) {

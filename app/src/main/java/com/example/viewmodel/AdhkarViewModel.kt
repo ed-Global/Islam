@@ -251,6 +251,19 @@ fun welcomeStepAfterBatteryResolved(
   return if (needsExactAlarm) WelcomeStep.EXACT_ALARM else WelcomeStep.NONE
 }
 
+fun shouldShowAdhanFeaturePrompt(
+  hasShownAdhanFeaturePrompt: Boolean,
+  hasShownWelcome: Boolean,
+  storedInstallTimeMillis: Long,
+  currentInstallTimeMillis: Long,
+  isWelcomeDialogActive: Boolean,
+): Boolean {
+  if (hasShownAdhanFeaturePrompt || isWelcomeDialogActive) return false
+  return hasShownWelcome &&
+    storedInstallTimeMillis > 0L &&
+    storedInstallTimeMillis == currentInstallTimeMillis
+}
+
 fun selectCityForPrayerSettings(
   current: PrayerSettings,
   cityId: String,
@@ -1148,9 +1161,12 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     viewModelScope.launch(Dispatchers.IO) {
       val safeMuezzin = AdhanMuezzinCatalog.fromId(muezzinId)
       val deleted = AdhanAudioManager.deleteMuezzin(getApplication(), safeMuezzin.id)
-      _downloadedMuezzinIds.value = AdhanAudioManager.downloadedIds(getApplication())
-      if (deleted) {
-        _adhanDownloadMessage.value = "تم حذف ملف أذان ${safeMuezzin.nameAr} من الجهاز" to false
+      val refreshedIds = AdhanAudioManager.downloadedIds(getApplication())
+      kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+        _downloadedMuezzinIds.value = refreshedIds
+        if (deleted) {
+          _adhanDownloadMessage.value = "تم حذف ملف أذان ${safeMuezzin.nameAr} من الجهاز" to false
+        }
       }
     }
   }
@@ -1302,6 +1318,21 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     val currentVersion = BuildConfig.VERSION_NAME
     viewModelScope.launch(Dispatchers.IO + NonCancellable) {
       repository.saveLastSeenVersionName(currentVersion)
+    }
+  }
+
+  fun markAdhanFeaturePromptShown(alsoMarkWhatsNewSeen: Boolean = false) {
+    if (_onboardingFlags.value.hasShownAdhanFeaturePromptV216) return
+    _onboardingFlags.value = _onboardingFlags.value.copy(hasShownAdhanFeaturePromptV216 = true)
+    if (alsoMarkWhatsNewSeen) {
+      _showWhatsNew.value = false
+    }
+    val currentVersion = BuildConfig.VERSION_NAME
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      repository.markAdhanFeaturePromptV216Shown()
+      if (alsoMarkWhatsNewSeen) {
+        repository.saveLastSeenVersionName(currentVersion)
+      }
     }
   }
 

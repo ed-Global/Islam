@@ -114,6 +114,7 @@ import com.example.viewmodel.AdhkarViewModel
 import com.example.viewmodel.WelcomeStep
 import com.example.viewmodel.isLocationConfigured
 import com.example.viewmodel.resolveInitialWelcomeStep
+import com.example.viewmodel.shouldShowAdhanFeaturePrompt
 import com.example.viewmodel.shouldShowWelcomeOnboarding
 import com.example.viewmodel.welcomeStepAfterBatteryResolved
 import com.example.viewmodel.welcomeStepAfterLocationPermissionResult
@@ -262,6 +263,7 @@ class MainActivity : ComponentActivity() {
       var batteryStepHint by rememberSaveable { mutableStateOf<String?>(null) }
       var awaitingExactAlarmReturn by rememberSaveable { mutableStateOf(false) }
       var exactAlarmStepHint by rememberSaveable { mutableStateOf<String?>(null) }
+      var scrollNotificationsToAdhanCard by rememberSaveable { mutableStateOf(false) }
 
       val openAppDetailsSettings: () -> Unit = {
         try {
@@ -979,9 +981,66 @@ class MainActivity : ComponentActivity() {
           WelcomeStep.NONE -> Unit
         }
 
+        val displayAdhanFeaturePrompt = onboardingFlagsLoaded &&
+          shouldShowAdhanFeaturePrompt(
+            hasShownAdhanFeaturePrompt = onboardingFlags.hasShownAdhanFeaturePromptV216,
+            hasShownWelcome = onboardingFlags.hasShownWelcome,
+            storedInstallTimeMillis = onboardingFlags.welcomeInstallTimeMillis,
+            currentInstallTimeMillis = viewModel.currentInstallTimeMillis,
+            isWelcomeDialogActive = activeWelcomeStep != WelcomeStep.NONE,
+          )
+
+        if (displayAdhanFeaturePrompt) {
+          AlertDialog(
+            onDismissRequest = { viewModel.markAdhanFeaturePromptShown(alsoMarkWhatsNewSeen = true) },
+            title = {
+              Text(
+                text = "جديد: أصوات الأذان والمؤذنين",
+                fontWeight = FontWeight.Bold,
+              )
+            },
+            text = {
+              Text(
+                text = "أضفنا 4 أصوات قصيرة مشهورة بجودة عالية (علي بن أحمد ملا، مشاري العفاسي، عبد الباسط عبد الصمد، حمد الدغريري)، بالإضافة للأذان الكامل بـ 14 مؤذناً مع إمكانية المعاينة قبل الاختيار والعمل بدون إنترنت.\n\nهل ترغب في فتح القائمة وتجربة الصوت المناسب لك الآن؟",
+              )
+            },
+            confirmButton = {
+              Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                Button(
+                  onClick = {
+                    viewModel.markAdhanFeaturePromptShown(alsoMarkWhatsNewSeen = true)
+                    scrollNotificationsToAdhanCard = true
+                    settingsSubScreen = SettingsSubScreen.NOTIFICATIONS
+                    viewModel.selectTab(AppTab.SETTINGS)
+                  },
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("open_adhan_feature_prompt_button"),
+                ) {
+                  Text("استكشاف واختيار صوت الأذان")
+                }
+                TextButton(
+                  onClick = { viewModel.markAdhanFeaturePromptShown(alsoMarkWhatsNewSeen = true) },
+                  modifier = Modifier.testTag("skip_adhan_feature_prompt_button"),
+                ) {
+                  Text(
+                    text = "ليس الآن",
+                    style = MaterialTheme.typography.labelMedium,
+                  )
+                }
+              }
+            },
+          )
+        }
+
         if (
           showWhatsNew &&
           onboardingFlagsLoaded &&
+          !displayAdhanFeaturePrompt &&
           activeWelcomeStep == WelcomeStep.NONE &&
           onboardingFlags.hasShownWelcome &&
           onboardingFlags.welcomeInstallTimeMillis == viewModel.currentInstallTimeMillis
@@ -1546,6 +1605,8 @@ class MainActivity : ComponentActivity() {
                   onSaveScroll = { idx, off ->
                     viewModel.saveListScroll(com.example.viewmodel.ListUiStateMemory.KEY_SETTINGS_NOTIFICATIONS, idx, off)
                   },
+                  scrollToAdhanCard = scrollNotificationsToAdhanCard,
+                  onConsumedScrollToAdhanCard = { scrollNotificationsToAdhanCard = false },
                   modifier = modifier,
                 )
 

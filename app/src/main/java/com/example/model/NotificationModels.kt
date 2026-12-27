@@ -112,13 +112,23 @@ enum class NotificationSoundOption(
   ),
   TAKBEER(
     id = "takbeer",
-    labelAr = "تكبيرة (الله أكبر)",
-    descriptionAr = "تكبيرة قصيرة عند دخول وقت الصلاة (~3 ثوانٍ)",
+    labelAr = "علي بن أحمد ملا (الحرم المكي)",
+    descriptionAr = "بداية الأذان والتكبيرة بجودة عالية نقية (~15 ثانية)",
   ),
   ADHAN_SHORT(
     id = "adhan_short",
-    labelAr = "بداية الأذان",
-    descriptionAr = "أول مقطع من الأذان عند دخول وقت الصلاة (~15 ثانية)",
+    labelAr = "مشاري راشد العفاسي (الكويت)",
+    descriptionAr = "بداية الأذان الشهيرة بصوت نقي (~19 ثانية)",
+  ),
+  ABDULBASIT(
+    id = "abdulbasit_short",
+    labelAr = "عبد الباسط عبد الصمد (مصر)",
+    descriptionAr = "تكبيرة وبداية الأذان الخالدة بجودة نقية (~21 ثانية)",
+  ),
+  DEGHREERI(
+    id = "deghreri_short",
+    labelAr = "حمد الدغريري (السعودية)",
+    descriptionAr = "بداية أذان حديثة وعذبة (~14 ثانية)",
   );
 
   companion object {
@@ -166,8 +176,8 @@ object AdhanMuezzinCatalog {
       id = "ali_mulla",
       nameAr = "علي بن أحمد ملا",
       locationAr = "الحرم المكي",
-      approxBytes = 492_824L,
-      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Ali_Ibn_Ahmad_Mala_1_-_Al_Haram_Al_Maki_%28%D8%B9%D9%84%D9%8A_%D8%A8%D9%86_%D8%A3%D8%AD%D9%85%D8%AF_%D9%85%D9%84%D8%A7_-_%D8%A7%D9%84%D8%AD%D8%B1%D9%85_%D8%A7%D9%84%D9%85%D9%83%D9%8A%29.mp3",
+      approxBytes = 3_171_055L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Ali_Ibn_Ahmad_Mala_HQ.mp3",
     ),
     AdhanMuezzin(
       id = "haram_madani",
@@ -180,22 +190,22 @@ object AdhanMuezzinCatalog {
       id = "mishary_alafasy",
       nameAr = "مشاري راشد العفاسي",
       locationAr = "الكويت",
-      approxBytes = 621_967L,
-      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Mishary_Al_Afasy_-_HQ_%28%D9%85%D8%B4%D8%A7%D8%B1%D9%8A_%D8%A7%D9%84%D8%B9%D9%81%D8%A7%D8%B3%D9%8A%29.mp3",
+      approxBytes = 2_062_113L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Mishary_Rashid_Alafasy_2_-_Kuwait_%28%D9%85%D8%B4%D8%A7%D8%B1%D9%8A_%D8%B1%D8%A7%D8%B4%D8%AF_%D8%A7%D9%84%D8%B9%D9%81%D8%A7%D8%B3%D9%8A_-_%D8%A7%D9%84%D9%83%D9%88%D9%8A%D8%AA%29.mp3",
     ),
     AdhanMuezzin(
       id = "abdulbasit",
       nameAr = "عبد الباسط عبد الصمد",
       locationAr = "مصر",
-      approxBytes = 489_872L,
-      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Abdulbasit_Abdusamad_1_-_Egypt_%28%D8%B9%D8%A8%D8%AF_%D8%A7%D9%84%D8%A8%D8%A7%D8%B3%D8%B7_%D8%B9%D8%A8%D8%AF_%D8%A7%D9%84%D8%B5%D9%85%D8%AF_-_%D9%85%D8%B5%D8%B1%29.mp3",
+      approxBytes = 4_495_998L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Abdulbasit_Abdusamad_3_-_Egypt_%28%D8%B9%D8%A8%D8%AF_%D8%A7%D9%84%D8%A8%D8%A7%D8%B3%D8%B7_%D8%B9%D8%A8%D8%AF_%D8%A7%D9%84%D8%B5%D9%85%D8%AF_-_%D9%85%D8%B5%D8%B1%29.mp3",
     ),
     AdhanMuezzin(
       id = "nasser_qatami",
       nameAr = "ناصر القطامي",
       locationAr = "السعودية",
-      approxBytes = 530_748L,
-      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Nasser_Al_Qatami_-_HQ_%28%D9%86%D8%A7%D8%B5%D8%B1_%D8%A7%D9%84%D9%82%D8%B7%D8%A7%D9%85%D9%8A%29.mp3",
+      approxBytes = 2_117_341L,
+      downloadUrl = "https://raw.githubusercontent.com/Kiwifu/adhan-mp3/main/Nasser_Al_Qatami_1_-_Saudi_Arabia_%28%D9%86%D8%A7%D8%B5%D8%B1_%D8%A7%D9%84%D9%82%D8%B7%D8%A7%D9%85%D9%8A_-_%D8%A7%D9%84%D9%85%D9%85%D9%84%D9%83%D8%A9_%D8%A7%D9%84%D8%B9%D8%B1%D8%A8%D9%8A%D8%A9_%D8%A7%D9%84%D8%B3%D8%B9%D9%88%D8%AF%D9%8A%D8%A9%29.mp3",
     ),
     AdhanMuezzin(
       id = "muhammad_refaat",
@@ -387,4 +397,5 @@ data class OnboardingFlags(
   val welcomeInstallTimeMillis: Long = 0L,
   val askedOsNotifPerm: Boolean = false,
   val askedOsLocationPerm: Boolean = false,
+  val hasShownAdhanFeaturePromptV216: Boolean = false,
 )

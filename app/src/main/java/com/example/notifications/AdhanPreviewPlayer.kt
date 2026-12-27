@@ -65,8 +65,10 @@ object AdhanPreviewLogic {
 
   fun bundledDurationHint(option: NotificationSoundOption): String = when (option) {
     NotificationSoundOption.DEFAULT -> "النظام"
-    NotificationSoundOption.TAKBEER -> "~3 ث"
-    NotificationSoundOption.ADHAN_SHORT -> "~15 ث"
+    NotificationSoundOption.TAKBEER -> "~15 ث"
+    NotificationSoundOption.ADHAN_SHORT -> "~19 ث"
+    NotificationSoundOption.ABDULBASIT -> "~21 ث"
+    NotificationSoundOption.DEGHREERI -> "~14 ث"
   }
 
   fun filterMuezzins(

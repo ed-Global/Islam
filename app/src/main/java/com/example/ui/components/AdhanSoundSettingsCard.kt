@@ -322,7 +322,7 @@ fun AdhanSoundSettingsCard(
         AdhanModeCard(
           mode = AdhanPlaybackMode.NOTIFICATION_ONLY,
           title = "إشعار قصير",
-          subtitle = "تكبيرة أو نغمة مدمجة",
+          subtitle = "4 أصوات مشهورة بجودة عالية",
           icon = Icons.Rounded.NotificationsActive,
           selected = !isFullMode,
           onClick = {
@@ -919,6 +919,8 @@ private fun BundledSoundOptionCard(
               NotificationSoundOption.DEFAULT -> Icons.Rounded.NotificationsActive
               NotificationSoundOption.TAKBEER -> Icons.AutoMirrored.Rounded.VolumeUp
               NotificationSoundOption.ADHAN_SHORT -> Icons.Rounded.MusicNote
+              NotificationSoundOption.ABDULBASIT -> Icons.Rounded.RecordVoiceOver
+              NotificationSoundOption.DEGHREERI -> Icons.Rounded.GraphicEq
             },
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,

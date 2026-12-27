@@ -130,6 +130,7 @@ class AdhkarRepository(private val context: Context) {
     val LAST_RESCHEDULED_AT = longPreferencesKey("last_rescheduled_at")
     val LAST_RESCHEDULED_INSTALL_TIME = longPreferencesKey("last_rescheduled_install_time")
     val INTERNAL_INTENT_TOKEN = stringPreferencesKey("internal_intent_token")
+    val HAS_SHOWN_ADHAN_FEATURE_PROMPT_V216 = booleanPreferencesKey("has_shown_adhan_feature_prompt_v216")
   }
 
   suspend fun ensureInternalIntentSecret(): String {
@@ -486,6 +487,7 @@ class AdhkarRepository(private val context: Context) {
         welcomeInstallTimeMillis = prefs[InstallKeys.WELCOME_INSTALL_TIME] ?: 0L,
         askedOsNotifPerm = prefs[InstallKeys.ASKED_OS_NOTIF_PERM] ?: false,
         askedOsLocationPerm = prefs[InstallKeys.ASKED_OS_LOCATION_PERM] ?: false,
+        hasShownAdhanFeaturePromptV216 = prefs[InstallKeys.HAS_SHOWN_ADHAN_FEATURE_PROMPT_V216] ?: false,
       )
     }.distinctUntilChanged()
 
@@ -645,6 +647,12 @@ class AdhkarRepository(private val context: Context) {
   suspend fun markAskedOsLocationPerm() {
     context.installStateDataStore.edit { prefs ->
       prefs[InstallKeys.ASKED_OS_LOCATION_PERM] = true
+    }
+  }
+
+  suspend fun markAdhanFeaturePromptV216Shown() {
+    context.installStateDataStore.edit { prefs ->
+      prefs[InstallKeys.HAS_SHOWN_ADHAN_FEATURE_PROMPT_V216] = true
     }
   }
 
