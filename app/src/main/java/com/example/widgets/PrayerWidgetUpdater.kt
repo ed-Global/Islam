@@ -222,13 +222,18 @@ object PrayerWidgetUpdater {
     )
   }
 
+  internal fun computeBoundaryTriggerAt(
+    nextPrayerMillis: Long,
+    nowMillis: Long,
+  ): Long = maxOf(nextPrayerMillis + 2_000L, nowMillis + 5_000L)
+
   private fun scheduleNextBoundaryRefresh(
     context: Context,
     nextPrayerMillis: Long,
     nowMillis: Long,
   ) {
     val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-    val triggerAt = maxOf(nextPrayerMillis + 2_000L, nowMillis + 60_000L)
+    val triggerAt = computeBoundaryTriggerAt(nextPrayerMillis, nowMillis)
     val intent = Intent(context, PrayerTimesWidgetProvider::class.java).apply {
       action = ACTION_REFRESH_WIDGETS
       setPackage(context.packageName)

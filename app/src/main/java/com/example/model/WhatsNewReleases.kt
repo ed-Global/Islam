@@ -23,6 +23,24 @@ object WhatsNewReleases {
 
   val releases: List<WhatsNewRelease> = listOf(
     WhatsNewRelease(
+      versionName = "2.15.8",
+      headline = "إصلاحات صيانة واستقرار",
+      features = listOf(
+        WhatsNewFeature(
+          title = "تحسين استقرار معاينة صوت الأذان",
+          description = "تحرير مشغّل المعاينة الصوتية بأمان عند حدوث خطأ أثناء التجهيز أو التشغيل في شاشة الإشعارات.",
+        ),
+        WhatsNewFeature(
+          title = "تحديث أسرع للأداة بعد دخول وقت الصلاة",
+          description = "تقليص الحد الأدنى لموعد تحديث أداة مواقيت الصلاة على الشاشة الرئيسية لتتحدث مباشرة بعد الأذان.",
+        ),
+        WhatsNewFeature(
+          title = "إزالة افتراضات غير آمنة وكود زائد",
+          description = "استبدال التحقق غير الآمن في حوار تقدير حجم تنزيل القرآن بقراءة محلية آمنة، وإزالة فحص إصدار أندرويد قديم غير ضروري في مجدول التنزيل.",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
       versionName = "2.15.7",
       headline = "إصلاح شريط تقديم وتأخير التلاوة وإعدادات التحديث",
       features = listOf(

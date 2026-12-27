@@ -129,28 +129,33 @@ fun NotificationsScreen(
       stopPreview()
       val soundUri = AzkarNotificationManager.resolveSoundUri(context, option)
       if (soundUri != null) {
+        var createdPlayer: MediaPlayer? = null
         try {
-          val player = MediaPlayer().apply {
-            setAudioAttributes(
-              AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build(),
-            )
-            setDataSource(context, soundUri)
-            setOnCompletionListener {
-              stopPreview()
-            }
-            setOnErrorListener { _, _, _ ->
-              stopPreview()
-              true
-            }
-            prepare()
-            start()
+          val player = MediaPlayer()
+          createdPlayer = player
+          player.setAudioAttributes(
+            AudioAttributes.Builder()
+              .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+              .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+              .build(),
+          )
+          player.setDataSource(context, soundUri)
+          player.setOnCompletionListener {
+            stopPreview()
           }
+          player.setOnErrorListener { _, _, _ ->
+            stopPreview()
+            true
+          }
+          player.prepare()
+          player.start()
           activePreviewPlayer = player
           previewingSound = option
         } catch (_: Exception) {
+          try {
+            createdPlayer?.release()
+          } catch (_: Exception) {
+          }
           stopPreview()
         }
       }

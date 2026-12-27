@@ -250,10 +250,11 @@ fun SettingsScreen(
             text = "سيتم تنزيل تلاوة ${grp.reciterName} كملف صوت مستقل لكل آية في مجلد جديد، ما يضمن مزامنة دقيقة بالبناء بدون أي انحراف متراكم أو الحاجة لتوقيتات خارجية.",
             style = MaterialTheme.typography.bodyMedium,
           )
+          val estimatedBytes = pendingPerAyahEstimatedBytes
           val sizeText = when {
             pendingPerAyahEstimating -> "جارٍ حساب الحجم المتوقع من المصدر…"
-            pendingPerAyahEstimatedBytes != null && pendingPerAyahEstimatedBytes!! > 0L ->
-              "الحجم التقريبي للمصحف كاملاً: ${com.example.audio.QuranDownloadLogic.formatMegabytesAr(pendingPerAyahEstimatedBytes!!)}"
+            estimatedBytes != null && estimatedBytes > 0L ->
+              "الحجم التقريبي للمصحف كاملاً: ${com.example.audio.QuranDownloadLogic.formatMegabytesAr(estimatedBytes)}"
             else -> "تعذّر تقدير الحجم حالياً (قد لا يدعم هذا القارئ التنزيل لكل آية أو لا يوجد اتصال)."
           }
           Surface(
