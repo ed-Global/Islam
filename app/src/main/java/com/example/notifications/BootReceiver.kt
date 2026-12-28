@@ -74,6 +74,9 @@ class BootReceiver : BroadcastReceiver() {
           nowMillis = now,
         )
         repo.markScheduledState(now, repo.getPackageFirstInstallTimeMillis())
+        runCatching {
+          com.example.update.UpdateNotificationAndScheduler.ensureDailyUpdateCheckScheduled(appContext)
+        }
         if (action == Intent.ACTION_BOOT_COMPLETED) {
           val audioRepo = com.example.data.QuranAudioRepository(appContext)
           val rawQueue = audioRepo.loadPersistedQueueJson()

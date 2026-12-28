@@ -185,6 +185,7 @@ fun SettingsScreen(
   onLoadCustomAmbientBitmap: suspend (String) -> android.graphics.Bitmap? = { null },
   updateUiState: com.example.update.AppUpdateUiState = com.example.update.AppUpdateUiState(),
   onToggleAutoUpdateCheck: (Boolean) -> Unit = {},
+  onToggleUpdateNotify: (Boolean) -> Unit = {},
   onCheckForUpdatesManually: () -> Unit = {},
   onOpenUpdateDialog: () -> Unit = {},
   modifier: Modifier = Modifier,
@@ -1919,10 +1920,17 @@ fun SettingsScreen(
 
           SettingsSwitchRow(
             title = "التحقق التلقائي من التحديثات",
-            subtitle = "يفحص وجود إصدار أحدث عند فتح التطبيق مرة يوميًا",
+            subtitle = "يفحص وجود إصدار أحدث يوميًا عند توفر الاتصال",
             checked = updateUiState.autoCheckEnabled,
             onCheckedChange = onToggleAutoUpdateCheck,
             testTag = "about_auto_update_switch",
+          )
+          SettingsSwitchRow(
+            title = "إشعار عند وجود تحديث",
+            subtitle = "يرسل إشعارًا هادئًا مرة واحدة لكل إصدار جديد",
+            checked = updateUiState.notifyEnabled,
+            onCheckedChange = onToggleUpdateNotify,
+            testTag = "about_update_notify_switch",
           )
           Spacer(modifier = Modifier.height(8.dp))
           OutlinedButton(

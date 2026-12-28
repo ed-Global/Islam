@@ -306,4 +306,138 @@ object UpdateLogic {
       null
     }
   }
+
+  /**
+   * Maps any install seed deterministically to a minute offset in `0..600`, representing
+   * a fixed daily local check time between 10:00 and 20:00 inclusive.
+   */
+  fun pickDailyCheckOffsetMinutes(seed: Long): Int {
+    val span = UpdateConfig.DAILY_WINDOW_RANGE_MINUTES + 1
+    val nonNegative = if (seed == Long.MIN_VALUE) 0L else kotlin.math.abs(seed)
+    return (nonNegative % span.toLong()).toInt()
+  }
+
+  /**
+   * Computes the next trigger timestamp at the install's fixed local time (10:00..20:00).
+   * When [forceNextDay] is true (after a check ran), schedules ~24 hours later at the same time.
+   */
+  fun computeNextDailyCheckTriggerMillis(
+    nowMillis: Long,
+    offsetMinutes: Int,
+    timeZone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    forceNextDay: Boolean = false,
+  ): Long {
+    val safeOffset = offsetMinutes.coerceIn(0, UpdateConfig.DAILY_WINDOW_RANGE_MINUTES)
+    val targetHour = UpdateConfig.DAILY_WINDOW_START_HOUR + (safeOffset / 60)
+    val targetMinute = safeOffset % 60
+    val cal = java.util.Calendar.getInstance(timeZone).apply {
+      timeInMillis = nowMillis
+      set(java.util.Calendar.HOUR_OF_DAY, targetHour)
+      set(java.util.Calendar.MINUTE, targetMinute)
+      set(java.util.Calendar.SECOND, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }
+    if (forceNextDay) {
+      cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+    }
+    val minFutureMillis = nowMillis + 60_000L
+    while (cal.timeInMillis <= minFutureMillis) {
+      cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+    }
+    return cal.timeInMillis
+  }
+
+  /**
+   * Strict gate for the daily background alarm and app-open daily check:
+   * blocks when feature is disabled, auto-check is off, offline mode is ON, or no network exists.
+   * Existing [shouldRunAutomaticCheck] is intentionally kept unchanged for legacy unit tests.
+   */
+  fun shouldRunDailyBackgroundCheck(
+    featureEnabled: Boolean,
+    autoCheckEnabled: Boolean,
+    isOfflineMode: Boolean,
+    isNetworkAvailable: Boolean,
+    lastSuccessCheckAtMs: Long,
+    nowMs: Long,
+    intervalMs: Long = UpdateConfig.CHECK_INTERVAL_MS,
+  ): Boolean {
+    if (!featureEnabled || !autoCheckEnabled || isOfflineMode || !isNetworkAvailable) {
+      return false
+    }
+    if (lastSuccessCheckAtMs <= 0L) return true
+    return (nowMs - lastSuccessCheckAtMs) >= intervalMs
+  }
+
+  fun isVersionSkipped(versionName: String, skippedVersion: String?): Boolean {
+    if (skippedVersion.isNullOrBlank()) return false
+    val cmp = compareVersions(versionName, skippedVersion)
+    return cmp == 0 || (cmp == null && versionName.equals(skippedVersion.trim(), ignoreCase = true))
+  }
+
+  fun shouldSendUpdateNotification(
+    release: ReleaseInfo?,
+    currentVersion: String,
+    notifyEnabled: Boolean,
+    hasNotificationPermission: Boolean,
+    skippedVersion: String?,
+    lastNotifiedVersion: String?,
+  ): Boolean {
+    if (release == null || !notifyEnabled || !hasNotificationPermission) return false
+    if (!isRemoteVersionNewer(release.versionName, currentVersion)) return false
+    if (!isAllowedGitHubHttpsUrl(release.downloadUrl)) return false
+    if (isVersionSkipped(release.versionName, skippedVersion)) return false
+    if (!lastNotifiedVersion.isNullOrBlank()) {
+      val cmp = compareVersions(release.versionName, lastNotifiedVersion)
+      if (cmp == 0 || (cmp == null && release.versionName.equals(lastNotifiedVersion.trim(), ignoreCase = true))) {
+        return false
+      }
+    }
+    return true
+  }
+
+  fun shouldCancelUpdateNotification(
+    currentVersion: String,
+    lastNotifiedVersion: String?,
+    cachedRelease: ReleaseInfo?,
+  ): Boolean {
+    if (!lastNotifiedVersion.isNullOrBlank()) {
+      val cmp = compareVersions(currentVersion, lastNotifiedVersion)
+      if (cmp != null && cmp >= 0) return true
+    }
+    if (cachedRelease != null) {
+      val cmp = compareVersions(currentVersion, cachedRelease.versionName)
+      if (cmp != null && cmp >= 0) return true
+    }
+    return false
+  }
+
+  fun shouldShowUpdateDialog(
+    release: ReleaseInfo?,
+    currentVersion: String,
+    skippedVersion: String?,
+    lastLaterAtMs: Long,
+    snoozedUntilMs: Long,
+    nowMs: Long,
+    shownThisSession: Boolean,
+    isEligibleScreenState: Boolean,
+    intervalMs: Long = UpdateConfig.CHECK_INTERVAL_MS,
+  ): Boolean {
+    if (release == null || shownThisSession || !isEligibleScreenState) return false
+    if (!isRemoteVersionNewer(release.versionName, currentVersion)) return false
+    if (!isAllowedGitHubHttpsUrl(release.downloadUrl)) return false
+    if (isVersionSkipped(release.versionName, skippedVersion)) return false
+    if (lastLaterAtMs > 0L && (nowMs - lastLaterAtMs) < intervalMs) return false
+    if (snoozedUntilMs > nowMs) return false
+    return true
+  }
+
+  fun buildSimulatedRelease(): ReleaseInfo = ReleaseInfo(
+    versionName = UpdateConfig.SIMULATED_UPDATE_VERSION,
+    rawTagName = "v${UpdateConfig.SIMULATED_UPDATE_VERSION}",
+    title = UpdateConfig.SIMULATED_UPDATE_TITLE,
+    releaseNotesPlain = sanitizeReleaseNotesToPlainText(UpdateConfig.SIMULATED_UPDATE_NOTES_AR),
+    downloadUrl = UpdateConfig.SIMULATED_UPDATE_URL,
+    isApkAsset = false,
+    htmlUrl = UpdateConfig.SIMULATED_UPDATE_URL,
+  )
 }

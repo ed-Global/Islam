@@ -8,16 +8,21 @@ import com.example.audio.QuranDownloadQueueManager
 import com.example.audio.QuranDownloadService
 import com.example.audio.QuranPlaybackService
 import com.example.data.AdhkarRepository
+import com.example.data.QuranAudioRepository
 import com.example.model.AdhanPlaybackMode
 import com.example.model.NotificationType
 import com.example.model.PrayerId
 import com.example.security.BackupIntegrityHelper
 import com.example.security.IntentSecurityHelper
+import com.example.update.AppUpdateManager
+import com.example.update.UpdateConfig
+import com.example.update.UpdateNotificationAndScheduler
 import com.example.widgets.PrayerWidgetUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class AzkarAlarmReceiver : BroadcastReceiver() {
 
@@ -43,6 +48,10 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
       return
     }
     val typeId = intent.getStringExtra(NotificationScheduler.EXTRA_TYPE_ID) ?: return
+    if (typeId == UpdateConfig.TYPE_UPDATE_CHECK) {
+      handleDailyUpdateCheckAlarm(context.applicationContext)
+      return
+    }
     val type = NotificationType.fromId(typeId) ?: return
     val rawTitle = intent.getStringExtra(NotificationScheduler.EXTRA_TITLE) ?: type.titleAr
     val rawBody = intent.getStringExtra(NotificationScheduler.EXTRA_BODY) ?: type.channelDescAr
@@ -130,6 +139,44 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
           )
         }
       } finally {
+        releaseWakeLockSafely(wakeLock)
+        pendingResult.finish()
+      }
+    }
+  }
+
+  private fun handleDailyUpdateCheckAlarm(appContext: Context) {
+    val wakeLock = acquireTimedWakeLock(appContext, "azkari:update_check")
+    val pendingResult = goAsync()
+    CoroutineScope(Dispatchers.IO).launch {
+      try {
+        withTimeoutOrNull(UpdateConfig.DAILY_ALARM_TOTAL_TIMEOUT_MS) {
+          val repo = AdhkarRepository(appContext)
+          if (IntentSecurityHelper.getCachedInstallSecret() == null) {
+            repo.ensureInternalIntentSecret()
+          }
+          val audioRepo = QuranAudioRepository(appContext)
+          val offlineEnabled = runCatching {
+            audioRepo.preferencesFlow.first().offlineModeEnabled
+          }.getOrDefault(false)
+          val networkAvailable = audioRepo.isNetworkAvailable()
+          val updateManager = AppUpdateManager(appContext)
+          val foundRelease = updateManager.checkFromDailyAlarm(
+            isOfflineMode = offlineEnabled,
+            isNetworkAvailable = networkAvailable,
+            totalTimeoutMs = UpdateConfig.DAILY_ALARM_TOTAL_TIMEOUT_MS,
+          )
+          updateManager.maybeShowUpdateNotification(foundRelease)
+        }
+      } catch (_: Exception) {
+        // Silently ignore background update check errors
+      } finally {
+        runCatching {
+          UpdateNotificationAndScheduler.ensureDailyUpdateCheckScheduled(
+            context = appContext,
+            forceNextDay = true,
+          )
+        }
         releaseWakeLockSafely(wakeLock)
         pendingResult.finish()
       }

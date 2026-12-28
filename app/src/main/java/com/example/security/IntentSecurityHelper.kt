@@ -90,4 +90,39 @@ object IntentSecurityHelper {
     val safeCycle = targetCycleKey?.trim().orEmpty()
     return "v1|$safeTab|$safeCat|$safeCycle"
   }
+
+  fun signUpdateDialogPayload(
+    secretToken: String,
+    targetTab: String,
+    versionName: String,
+  ): String? {
+    val secretBytes = BackupIntegrityHelper.decodeBase64Url(secretToken) ?: return null
+    val payload = "v1|update_dialog|${targetTab.trim()}|${versionName.trim()}"
+    val mac = Mac.getInstance(HMAC_ALGORITHM)
+    mac.init(SecretKeySpec(secretBytes, HMAC_ALGORITHM))
+    val tag = mac.doFinal(payload.toByteArray(StandardCharsets.UTF_8))
+    return BackupIntegrityHelper.encodeBase64Url(tag)
+  }
+
+  fun verifyUpdateDialogPayload(
+    secretToken: String?,
+    suppliedTag: String?,
+    targetTab: String?,
+    versionName: String?,
+  ): Boolean {
+    if (secretToken.isNullOrBlank() || suppliedTag.isNullOrBlank() || targetTab.isNullOrBlank() || versionName.isNullOrBlank()) {
+      return false
+    }
+    if (targetTab !in ALLOWED_NOTIFICATION_TABS) {
+      return false
+    }
+    val expectedTag = signUpdateDialogPayload(
+      secretToken = secretToken,
+      targetTab = targetTab,
+      versionName = versionName,
+    ) ?: return false
+    val expectedBytes = BackupIntegrityHelper.decodeBase64Url(expectedTag) ?: return false
+    val suppliedBytes = BackupIntegrityHelper.decodeBase64Url(suppliedTag) ?: return false
+    return MessageDigest.isEqual(expectedBytes, suppliedBytes)
+  }
 }

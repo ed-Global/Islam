@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -70,6 +71,10 @@ fun SyncDiagnosticsScreen(
   report: SyncAccuracyReport?,
   onRunTest: (reciterKey: String, surahId: Int, surahNameAr: String) -> Unit,
   onBack: () -> Unit,
+  simulatedUpdateActive: Boolean = false,
+  updateSimulationFeedback: String? = null,
+  onSimulateUpdateAvailable: () -> Unit = {},
+  onClearSimulatedUpdate: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   BackHandler(onBack = onBack)
@@ -355,6 +360,61 @@ fun SyncDiagnosticsScreen(
                   )
                 }
               }
+            }
+          }
+        }
+      }
+
+      item {
+        Card(
+          shape = RoundedCornerShape(16.dp),
+          colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+          border = BorderStroke(1.dp, extended.cardBorder),
+        ) {
+          Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+              text = "اختبار التحديثات",
+              style = MaterialTheme.typography.titleSmall,
+              fontWeight = FontWeight.Bold,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+              text = if (simulatedUpdateActive) {
+                "الحالة: محاكاة نشطة لإصدار ${com.example.update.UpdateConfig.SIMULATED_UPDATE_VERSION}"
+              } else {
+                "الحالة: لا توجد محاكاة نشطة. يعمل هذا القسم محليًا دون اتصال بالإنترنت."
+              },
+              style = MaterialTheme.typography.bodySmall,
+              color = extended.mutedText,
+            )
+            Button(
+              onClick = onSimulateUpdateAvailable,
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("simulate_update_available_button"),
+            ) {
+              Text("محاكاة وجود تحديث")
+            }
+            OutlinedButton(
+              onClick = onClearSimulatedUpdate,
+              enabled = simulatedUpdateActive,
+              shape = RoundedCornerShape(12.dp),
+              modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("clear_simulated_update_button"),
+            ) {
+              Text("مسح المحاكاة")
+            }
+            if (!updateSimulationFeedback.isNullOrBlank()) {
+              Text(
+                text = updateSimulationFeedback,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.testTag("update_simulation_feedback"),
+              )
             }
           }
         }

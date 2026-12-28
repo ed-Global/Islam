@@ -237,6 +237,9 @@ class MainActivity : ComponentActivity() {
       val activeAmbientTafsirMap by viewModel.activeAmbientTafsirMap.collectAsStateWithLifecycle()
       val dailyTasksState by viewModel.dailyTasksState.collectAsStateWithLifecycle()
       val updateUiState by viewModel.updateUiState.collectAsStateWithLifecycle()
+      val updateDialogShownThisSession by viewModel.updateDialogShownThisSession.collectAsStateWithLifecycle()
+      val pendingOpenUpdateDialog by viewModel.pendingOpenUpdateDialog.collectAsStateWithLifecycle()
+      val updateSimFeedback by viewModel.updateSimFeedback.collectAsStateWithLifecycle()
       var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
 
       val snackbarHostState = remember { SnackbarHostState() }
@@ -499,12 +502,16 @@ class MainActivity : ComponentActivity() {
         val targetCycleKey = launchIntent.getStringExtra(AzkarNotificationManager.EXTRA_TARGET_CYCLE_KEY)
         val targetTab = launchIntent.getStringExtra(AzkarNotificationManager.EXTRA_TARGET_TAB)
         val authTag = launchIntent.getStringExtra(IntentSecurityHelper.EXTRA_INTENT_AUTH_TAG)
+        val openUpdateDialog = launchIntent.getBooleanExtra(com.example.update.UpdateConfig.EXTRA_OPEN_UPDATE_DIALOG, false)
+        val updateVersion = launchIntent.getStringExtra(com.example.update.UpdateConfig.EXTRA_UPDATE_VERSION)
 
         fun clearLaunchExtras() {
           launchIntent.removeExtra(AzkarNotificationManager.EXTRA_TARGET_CATEGORY_ID)
           launchIntent.removeExtra(AzkarNotificationManager.EXTRA_TARGET_CYCLE_KEY)
           launchIntent.removeExtra(AzkarNotificationManager.EXTRA_TARGET_TAB)
           launchIntent.removeExtra(IntentSecurityHelper.EXTRA_INTENT_AUTH_TAG)
+          launchIntent.removeExtra(com.example.update.UpdateConfig.EXTRA_OPEN_UPDATE_DIALOG)
+          launchIntent.removeExtra(com.example.update.UpdateConfig.EXTRA_UPDATE_VERSION)
           pendingLaunchIntent = null
         }
 
@@ -519,6 +526,20 @@ class MainActivity : ComponentActivity() {
 
         if (launchIntent.action != IntentSecurityHelper.ACTION_OPEN_NOTIFICATION) {
           clearLaunchExtras()
+          return@LaunchedEffect
+        }
+
+        if (openUpdateDialog) {
+          val isAuthenticUpdate = viewModel.isVerifiedUpdateDialogIntent(
+            targetTab = targetTab,
+            versionName = updateVersion,
+            suppliedAuthTag = authTag,
+          )
+          clearLaunchExtras()
+          if (isAuthenticUpdate) {
+            viewModel.selectTab(AppTab.HOME)
+            viewModel.requestOpenUpdateDialogFromNotification()
+          }
           return@LaunchedEffect
         }
 
@@ -1049,6 +1070,66 @@ class MainActivity : ComponentActivity() {
         }
 
         val activeUpdateRelease = updateUiState.bannerRelease ?: updateUiState.latestKnownRelease
+        val isEligibleForAutoUpdateDialog = onboardingFlagsLoaded &&
+          !displayAdhanFeaturePrompt &&
+          !showWhatsNew &&
+          activeWelcomeStep == WelcomeStep.NONE &&
+          currentTab == AppTab.HOME &&
+          homeSubScreen == HomeSubScreen.NONE &&
+          activeCategoryId == null &&
+          activeSurahContent == null &&
+          !isAmbientModeOpen &&
+          !isQuranListenOpen &&
+          !isRecitersScreenOpen &&
+          !showFullDownloadReciterPicker
+
+        LaunchedEffect(
+          pendingOpenUpdateDialog,
+          activeUpdateRelease,
+          displayAdhanFeaturePrompt,
+          showWhatsNew,
+          activeWelcomeStep,
+        ) {
+          if (
+            pendingOpenUpdateDialog &&
+            activeUpdateRelease != null &&
+            !displayAdhanFeaturePrompt &&
+            !showWhatsNew &&
+            activeWelcomeStep == WelcomeStep.NONE
+          ) {
+            viewModel.consumePendingOpenUpdateDialog()
+            viewModel.markUpdateDialogShownThisSession()
+            showUpdateDialog = true
+          }
+        }
+
+        LaunchedEffect(
+          activeUpdateRelease,
+          updateUiState.skippedVersion,
+          updateUiState.lastLaterAtMs,
+          updateUiState.snoozedUntilMs,
+          updateDialogShownThisSession,
+          isEligibleForAutoUpdateDialog,
+          showUpdateDialog,
+        ) {
+          if (
+            !showUpdateDialog &&
+            com.example.update.UpdateLogic.shouldShowUpdateDialog(
+              release = activeUpdateRelease,
+              currentVersion = BuildConfig.VERSION_NAME,
+              skippedVersion = updateUiState.skippedVersion,
+              lastLaterAtMs = updateUiState.lastLaterAtMs,
+              snoozedUntilMs = updateUiState.snoozedUntilMs,
+              nowMs = System.currentTimeMillis(),
+              shownThisSession = updateDialogShownThisSession,
+              isEligibleScreenState = isEligibleForAutoUpdateDialog,
+            )
+          ) {
+            viewModel.markUpdateDialogShownThisSession()
+            showUpdateDialog = true
+          }
+        }
+
         if (showUpdateDialog && activeUpdateRelease != null) {
           com.example.ui.components.UpdateDetailsDialog(
             release = activeUpdateRelease,
@@ -1555,6 +1636,7 @@ class MainActivity : ComponentActivity() {
                   onLoadCustomAmbientBitmap = viewModel::loadCustomAmbientBitmap,
                   updateUiState = updateUiState,
                   onToggleAutoUpdateCheck = viewModel::setAutoUpdateCheckEnabled,
+                  onToggleUpdateNotify = viewModel::setUpdateNotifyEnabled,
                   onCheckForUpdatesManually = viewModel::checkForUpdatesManually,
                   onOpenUpdateDialog = { showUpdateDialog = true },
                   modifier = modifier,
@@ -1629,6 +1711,10 @@ class MainActivity : ComponentActivity() {
                   report = syncReport,
                   onRunTest = viewModel::runSyncAccuracyDiagnostic,
                   onBack = { settingsSubScreen = SettingsSubScreen.MAIN },
+                  simulatedUpdateActive = updateUiState.isSimulated,
+                  updateSimulationFeedback = updateSimFeedback,
+                  onSimulateUpdateAvailable = viewModel::simulateUpdateForTesting,
+                  onClearSimulatedUpdate = viewModel::clearSimulatedUpdate,
                   modifier = modifier,
                 )
               }

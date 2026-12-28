@@ -437,11 +437,72 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
   private val updateManager = AppUpdateManager(application)
   val updateUiState: StateFlow<AppUpdateUiState> = updateManager.uiState
 
+  private val _updateDialogShownThisSession = MutableStateFlow(false)
+  val updateDialogShownThisSession: StateFlow<Boolean> = _updateDialogShownThisSession.asStateFlow()
+
+  private val _pendingOpenUpdateDialog = MutableStateFlow(false)
+  val pendingOpenUpdateDialog: StateFlow<Boolean> = _pendingOpenUpdateDialog.asStateFlow()
+
+  private val _updateSimFeedback = MutableStateFlow<String?>(null)
+  val updateSimFeedback: StateFlow<String?> = _updateSimFeedback.asStateFlow()
+
   private val analyticsManager = AnonymousAnalyticsManager(application)
 
   fun setAutoUpdateCheckEnabled(enabled: Boolean) {
     viewModelScope.launch(Dispatchers.IO + NonCancellable) {
       updateManager.setAutoCheckEnabled(enabled)
+      if (enabled) {
+        runCatching {
+          com.example.update.UpdateNotificationAndScheduler.ensureDailyUpdateCheckScheduled(getApplication())
+        }
+      }
+    }
+  }
+
+  fun setUpdateNotifyEnabled(enabled: Boolean) {
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      updateManager.setNotifyEnabled(enabled)
+      if (!enabled) {
+        com.example.update.UpdateNotificationAndScheduler.cancelUpdateNotification(getApplication())
+      }
+    }
+  }
+
+  fun markUpdateDialogShownThisSession() {
+    _updateDialogShownThisSession.value = true
+  }
+
+  fun requestOpenUpdateDialogFromNotification() {
+    _pendingOpenUpdateDialog.value = true
+  }
+
+  fun consumePendingOpenUpdateDialog() {
+    _pendingOpenUpdateDialog.value = false
+  }
+
+  fun simulateUpdateForTesting() {
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      if (IntentSecurityHelper.getCachedInstallSecret() == null) {
+        repository.ensureInternalIntentSecret()
+      }
+      val release = updateManager.simulateUpdateAvailable()
+      _updateDialogShownThisSession.value = false
+      val notified = updateManager.maybeShowUpdateNotification(release)
+      _pendingOpenUpdateDialog.value = true
+      _updateSimFeedback.value = if (notified) {
+        "تم تفعيل المحاكاة (${release.versionName}) وإرسال الإشعار."
+      } else {
+        "تم تفعيل المحاكاة (${release.versionName})؛ تعذر إرسال الإشعار (تحقق من إذن الإشعارات أو تفعيل إشعار التحديث)."
+      }
+    }
+  }
+
+  fun clearSimulatedUpdate() {
+    viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+      updateManager.clearSimulatedUpdate()
+      _pendingOpenUpdateDialog.value = false
+      _updateDialogShownThisSession.value = false
+      _updateSimFeedback.value = "تم مسح المحاكاة وإلغاء الإشعار."
     }
   }
 
@@ -691,10 +752,20 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       }.getOrDefault(false)
       val networkAvailable = isAudioNetworkAvailable()
       launch {
-        updateManager.checkAutomaticallyIfNeeded(
+        runCatching {
+          com.example.update.UpdateNotificationAndScheduler.createUpdateChannel(getApplication())
+          com.example.update.UpdateNotificationAndScheduler.ensureDailyUpdateCheckScheduled(getApplication())
+        }
+        if (IntentSecurityHelper.getCachedInstallSecret() == null) {
+          runCatching { repository.ensureInternalIntentSecret() }
+        }
+        val availableRelease = updateManager.checkAutomaticallyIfNeeded(
           isOfflineMode = offlineEnabled,
           isNetworkAvailable = networkAvailable,
         )
+        runCatching {
+          updateManager.maybeShowUpdateNotification(availableRelease)
+        }
       }
       launch {
         analyticsManager.sendDailyPingIfNeeded(
@@ -1087,6 +1158,9 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
         nowMillis = now,
       )
       repository.markScheduledState(now, currentInstallTimeMillis)
+      runCatching {
+        com.example.update.UpdateNotificationAndScheduler.ensureDailyUpdateCheckScheduled(getApplication())
+      }
     }
   }
 
@@ -2571,6 +2645,20 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
       targetTab = targetTab,
       targetCategoryId = targetCategoryId,
       targetCycleKey = targetCycleKey,
+    )
+  }
+
+  suspend fun isVerifiedUpdateDialogIntent(
+    targetTab: String?,
+    versionName: String?,
+    suppliedAuthTag: String?,
+  ): Boolean {
+    val secret = withContext(Dispatchers.IO) { repository.ensureInternalIntentSecret() }
+    return IntentSecurityHelper.verifyUpdateDialogPayload(
+      secretToken = secret,
+      suppliedTag = suppliedAuthTag,
+      targetTab = targetTab,
+      versionName = versionName,
     )
   }
 

@@ -202,7 +202,7 @@ fun UpdateDetailsDialog(
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
               .fillMaxWidth()
-              .height(48.dp)
+              .heightIn(min = 48.dp)
               .testTag("update_dialog_later_button"),
           ) {
             Text("لاحقًا")
@@ -212,7 +212,7 @@ fun UpdateDetailsDialog(
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
               .fillMaxWidth()
-              .height(48.dp)
+              .heightIn(min = 48.dp)
               .testTag("update_dialog_skip_button"),
           ) {
             Text("تخطي هذا الإصدار")
@@ -225,7 +225,7 @@ fun UpdateDetailsDialog(
         onClick = onDownload,
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier
-          .height(48.dp)
+          .heightIn(min = 48.dp)
           .testTag("update_dialog_download_button"),
       ) {
         Icon(

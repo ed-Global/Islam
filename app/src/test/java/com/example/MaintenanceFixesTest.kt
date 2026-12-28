@@ -36,7 +36,7 @@ class MaintenanceFixesTest {
   @Test
   fun whatsNewTopEntryMatchesBuildConfigVersion2158() {
     val currentVersion = BuildConfig.VERSION_NAME
-    assertEquals("2.16.1", currentVersion)
+    assertEquals("2.16.2", currentVersion)
     assertEquals(currentVersion, WhatsNewReleases.releases.first().versionName)
     val resolved = WhatsNewReleases.forVersion(currentVersion)
     assertEquals(currentVersion, resolved.versionName)
