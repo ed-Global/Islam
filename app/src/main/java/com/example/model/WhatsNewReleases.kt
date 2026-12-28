@@ -23,6 +23,24 @@ object WhatsNewReleases {
 
   val releases: List<WhatsNewRelease> = listOf(
     WhatsNewRelease(
+      versionName = "2.16.1",
+      headline = "مراجعة تكاملية وإصلاحات استقرار",
+      features = listOf(
+        WhatsNewFeature(
+          title = "منع البث الشبكي في وضع التحفيظ دون اتصال",
+          description = "إغلاق ثغرة كانت تسمح لوضع الحفظ بتشغيل الآيات عبر الإنترنت لقارئي Quran.com وAlQuran Cloud رغم تفعيل وضع عدم الاتصال.",
+        ),
+        WhatsNewFeature(
+          title = "إصلاح إعادة ضبط أذكار اليوم بعد منتصف الليل",
+          description = "تصفير جميع دورات أذكار ما بعد الصلاة التابعة ليوم الفجر الحالي عند إعادة ضبط أذكار اليوم بين منتصف الليل والفجر.",
+        ),
+        WhatsNewFeature(
+          title = "توسيع اختبارات الربط والتكامل",
+          description = "إضافة مجموعة اختبارات تتحقق من ربط الإشعارات والوجهات، وتغيّر الجدولة مع الموقع وطريقة الحساب، والختمة، وقائمة الانتظار، ووضع عدم الاتصال.",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
       versionName = "2.16.0",
       headline = "أصوات أذان عالية الجودة وتجربة معاينة محسّنة",
       features = listOf(

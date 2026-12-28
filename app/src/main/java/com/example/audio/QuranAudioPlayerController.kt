@@ -2371,7 +2371,12 @@ class QuranAudioPlayerController(
     surahId: Int,
     cfg: MemorizationConfig,
   ) {
-    if (reciter.quranComAyahRecitationId > 0 && repository.isNetworkAvailable()) {
+    val isOffline = _uiState.value.offlineModeEnabled
+    val canStreamOnline = QuranAudioLogic.canStreamMemorizationOnline(
+      offlineModeEnabled = isOffline,
+      isNetworkAvailable = repository.isNetworkAvailable(),
+    )
+    if (reciter.quranComAyahRecitationId > 0 && canStreamOnline) {
       val ayahMap = repository.resolveQuranComAyahAudioUrls(reciter, surahId)
       if (ayahMap.isNotEmpty()) {
         for (ayah in cfg.startAyah..cfg.endAyah) {
@@ -2410,7 +2415,7 @@ class QuranAudioPlayerController(
       }
     }
 
-    if (reciter.fallbackEditionIdentifier.isNotBlank() && repository.isNetworkAvailable()) {
+    if (reciter.fallbackEditionIdentifier.isNotBlank() && canStreamOnline) {
       runAlQuranMemorizationLoop(reciter, surahId, cfg)
       return
     }
@@ -2424,7 +2429,11 @@ class QuranAudioPlayerController(
       isBuffering = false,
       isPlaying = false,
       memorization = MemorizationRuntimeState(),
-      errorMessage = "التلاوة آية بآية غير متوفرة لهذا القارئ؛ يمكنك استخدام «التشغيل العادي» أو اختيار قارئ يدعم تلاوة الآيات (مثل العفاسي أو الحصري أو المنشاوي).",
+      errorMessage = if (isOffline) {
+        OFFLINE_NOT_DOWNLOADED_MSG
+      } else {
+        "التلاوة آية بآية غير متوفرة لهذا القارئ؛ يمكنك استخدام «التشغيل العادي» أو اختيار قارئ يدعم تلاوة الآيات (مثل العفاسي أو الحصري أو المنشاوي)."
+      },
     )
   }
 
@@ -2433,11 +2442,17 @@ class QuranAudioPlayerController(
     surahId: Int,
     cfg: MemorizationConfig,
   ) {
-    if (!repository.isNetworkAvailable()) {
+    val isOffline = _uiState.value.offlineModeEnabled
+    if (!QuranAudioLogic.canStreamMemorizationOnline(isOffline, repository.isNetworkAvailable())) {
       _uiState.value = _uiState.value.copy(
         isBuffering = false,
+        isPlaying = false,
         memorization = MemorizationRuntimeState(),
-        errorMessage = "وضع الحفظ آية بآية مع هذا القارئ يحتاج اتصالاً بالإنترنت (أو نزّل السورة عند قارئ يدعم توقيت الآيات من MP3Quran).",
+        errorMessage = if (isOffline) {
+          OFFLINE_NOT_DOWNLOADED_MSG
+        } else {
+          "وضع الحفظ آية بآية مع هذا القارئ يحتاج اتصالاً بالإنترنت (أو نزّل السورة عند قارئ يدعم توقيت الآيات من MP3Quran)."
+        },
       )
       return
     }

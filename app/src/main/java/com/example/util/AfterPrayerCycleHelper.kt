@@ -172,4 +172,21 @@ object AfterPrayerCycleHelper {
       ) <= 0
     }
   }
+
+  /**
+   * Determines whether an after-prayer cycle entry should survive "reset today's adhkar".
+   * Clears both the calendar-day key and the active Fajr-day key so resetting between
+   * 00:00 and Fajr removes all obligatory prayer cycles from the active Fajr day.
+   */
+  fun shouldKeepCycleOnDailyReset(
+    cycleKey: String,
+    activeCycleKey: String?,
+    todayDateKey: String,
+    activeCycleDateKey: String? = null,
+  ): Boolean {
+    if (activeCycleKey != null && cycleKey == activeCycleKey) return false
+    if (todayDateKey.isNotBlank() && cycleKey.startsWith("$todayDateKey:")) return false
+    if (!activeCycleDateKey.isNullOrBlank() && cycleKey.startsWith("$activeCycleDateKey:")) return false
+    return true
+  }
 }

@@ -531,14 +531,22 @@ class AdhkarRepository(private val context: Context) {
     }
   }
 
-  suspend fun resetTodayProgress(activeCycleKey: String? = null) {
+  suspend fun resetTodayProgress(
+    activeCycleKey: String? = null,
+    activeCycleDateKey: String? = null,
+  ) {
     val today = currentDateKey()
     context.azkarDataStore.edit { prefs ->
       prefs[Keys.PROGRESS_DATE] = today
       prefs[Keys.PROGRESS_JSON] = "{}"
       val existingCycles = parseAfterPrayerCyclesMap(prefs[Keys.AFTER_PRAYER_CYCLES_JSON] ?: "{}")
       val filteredCycles = existingCycles.filterKeys { cycleKey ->
-        cycleKey != activeCycleKey && !cycleKey.startsWith("$today:")
+        com.example.util.AfterPrayerCycleHelper.shouldKeepCycleOnDailyReset(
+          cycleKey = cycleKey,
+          activeCycleKey = activeCycleKey,
+          todayDateKey = today,
+          activeCycleDateKey = activeCycleDateKey,
+        )
       }
       prefs[Keys.AFTER_PRAYER_CYCLES_JSON] = encodeAfterPrayerCyclesMap(filteredCycles)
     }

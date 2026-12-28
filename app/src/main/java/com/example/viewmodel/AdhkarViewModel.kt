@@ -2515,16 +2515,26 @@ class AdhkarViewModel(application: Application) : AndroidViewModel(application) 
     hasDirtyProgress = false
     hasDirtyAfterPrayerProgress = false
     val today = repository.currentDateKey()
-    val activeCycleKey = _currentAfterPrayerCycle.value.cycleKey
+    val activeCycle = _currentAfterPrayerCycle.value
+    val activeCycleKey = activeCycle.cycleKey
+    val activeCycleDateKey = activeCycle.cycleDateKey
     _dailyProgress.value = DailyAdhkarProgress(date = today)
     _afterPrayerProgress.value = AfterPrayerCycleProgress(
       cyclesByKey = _afterPrayerProgress.value.cyclesByKey.filterKeys { cycleKey ->
-        cycleKey != activeCycleKey && !cycleKey.startsWith("$today:")
+        AfterPrayerCycleHelper.shouldKeepCycleOnDailyReset(
+          cycleKey = cycleKey,
+          activeCycleKey = activeCycleKey,
+          todayDateKey = today,
+          activeCycleDateKey = activeCycleDateKey,
+        )
       },
     )
     viewModelScope.launch {
       withContext(Dispatchers.IO) {
-        repository.resetTodayProgress(activeCycleKey)
+        repository.resetTodayProgress(
+          activeCycleKey = activeCycleKey,
+          activeCycleDateKey = activeCycleDateKey,
+        )
       }
       onDone()
     }

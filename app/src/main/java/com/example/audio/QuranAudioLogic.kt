@@ -395,6 +395,15 @@ object QuranAudioLogic {
     if (pendingTargetMs < 0L || nowMs >= pendingUntilMs) return false
     return kotlin.math.abs(reportedPosMs - pendingTargetMs) > toleranceMs
   }
+
+  /**
+   * Returns true only when online streaming for memorization mode is permitted:
+   * strictly blocked whenever offline mode is enabled, even if network is available.
+   */
+  fun canStreamMemorizationOnline(
+    offlineModeEnabled: Boolean,
+    isNetworkAvailable: Boolean,
+  ): Boolean = !offlineModeEnabled && isNetworkAvailable
 }
 
 object SleepTimerMath {
