@@ -62,6 +62,9 @@ jobs:
           fi
           echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
 
+      - name: Clean AI Studio traces
+        run: bash .github/scripts/clean.sh
+
       - name: Build Release APK & AAB
         run: |
           if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
@@ -70,6 +73,9 @@ jobs:
           else
             gradle :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
           fi
+
+      - name: Check AI Studio traces
+        run: python3 .github/scripts/check.py
 
       - name: Upload Release APK
         uses: actions/upload-artifact@v4
