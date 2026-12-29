@@ -375,7 +375,7 @@ class FunctionalIntegrationLinksTest {
   @Test
   fun whatsNewForBuildConfigVersionReturnsNew2161EntryFirst() {
     val version = BuildConfig.VERSION_NAME
-    assertEquals("2.16.2", version)
+    assertEquals("2.16.3", version)
     assertEquals(version, WhatsNewReleases.releases.first().versionName)
     val resolved = WhatsNewReleases.forVersion(version)
     assertEquals(version, resolved.versionName)

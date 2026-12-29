@@ -18,8 +18,8 @@ android {
     applicationId = "com.aistudio.azkari.rkmqvw"
     minSdk = 24
     targetSdk = 36
-    versionCode = 39
-    versionName = "2.16.2"
+    versionCode = 40
+    versionName = "2.16.3"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -23,6 +23,24 @@ object WhatsNewReleases {
 
   val releases: List<WhatsNewRelease> = listOf(
     WhatsNewRelease(
+      versionName = "2.16.3",
+      headline = "إصلاح صوت الأذان وتنظيف قنوات الإشعارات",
+      features = listOf(
+        WhatsNewFeature(
+          title = "تشغيل الأذان عبر قناة المنبّه",
+          description = "نقل قنوات الأذان المدمجة إلى استخدام صوت المنبّه (v3) وحذف قنوات v2 القديمة بالكامل لتجنب كتم الأذان في وضع الصامت أو الاهتزاز.",
+        ),
+        WhatsNewFeature(
+          title = "حماية الإشعار الصوتي الاحتياطي",
+          description = "فصل معرّف الإشعار الاحتياطي عن إشعار الخدمة ومنع إيقاف الصوت عند تعذّر التشغيل المباشر أو حدوث خطأ في الخلفية.",
+        ),
+        WhatsNewFeature(
+          title = "تحسين النسخ الاحتياطي وتنظيف البناء",
+          description = "استثناء ملفات الأذان المحمّلة من النسخ الاحتياطي التلقائي وإزالة النصوص الداخلية القديمة لضمان توافق بناء Release على GitHub.",
+        ),
+      ),
+    ),
+    WhatsNewRelease(
       versionName = "2.16.2",
       headline = "فحص يومي تلقائي للتحديثات",
       features = listOf(

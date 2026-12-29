@@ -364,7 +364,7 @@ class DailyAutoUpdateCheckTest {
   @Test
   fun whatsNewForBuildConfigVersionReturnsNew2162Entry() {
     val current = BuildConfig.VERSION_NAME
-    assertEquals("2.16.2", current)
+    assertEquals("2.16.3", current)
     val first = WhatsNewReleases.releases.first()
     assertEquals(current, first.versionName)
     val resolved = WhatsNewReleases.forVersion(current)
