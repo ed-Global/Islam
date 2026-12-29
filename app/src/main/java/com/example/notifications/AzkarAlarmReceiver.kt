@@ -10,6 +10,7 @@ import com.example.audio.QuranPlaybackService
 import com.example.data.AdhkarRepository
 import com.example.data.QuranAudioRepository
 import com.example.model.AdhanPlaybackMode
+import com.example.model.NotificationSoundOption
 import com.example.model.NotificationType
 import com.example.model.PrayerId
 import com.example.security.BackupIntegrityHelper
@@ -87,11 +88,22 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
           notificationAttempted = true
           val shouldPlayFullAdhan = type == NotificationType.ADHAN &&
             notificationSettings.adhanPlaybackMode == AdhanPlaybackMode.FULL_ADHAN_AUDIO
+          val fallbackSound = if (shouldPlayFullAdhan) {
+            AzkarNotificationManager.resolveFallbackAdhanSound(notificationSettings.adhanSound)
+          } else {
+            notificationSettings.adhanSound
+          }
           val startedFullAdhan = if (shouldPlayFullAdhan) {
             QuranPlaybackService.startFullAdhan(
               context = appContext,
               title = title,
               muezzinId = notificationSettings.selectedMuezzinId,
+              fallbackBody = body,
+              fallbackNotifId = notifId,
+              fallbackSound = fallbackSound,
+              fallbackTargetTab = targetTab,
+              fallbackCategoryId = targetCategoryId,
+              fallbackCycleKey = targetCycleKey,
             )
           } else {
             false
@@ -106,7 +118,7 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
               targetTab = targetTab,
               targetCategoryId = targetCategoryId,
               targetCycleKey = targetCycleKey,
-              adhanSound = notificationSettings.adhanSound,
+              adhanSound = fallbackSound,
             )
           }
         }
@@ -136,6 +148,11 @@ class AzkarAlarmReceiver : BroadcastReceiver() {
             targetTab = targetTab,
             targetCategoryId = targetCategoryId,
             targetCycleKey = targetCycleKey,
+            adhanSound = if (type == NotificationType.ADHAN) {
+              NotificationSoundOption.ADHAN_SHORT
+            } else {
+              NotificationSoundOption.DEFAULT
+            },
           )
         }
       } finally {

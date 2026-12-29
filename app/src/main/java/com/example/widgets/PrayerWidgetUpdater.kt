@@ -32,7 +32,7 @@ data class PrayerWidgetSnapshot(
 
 object PrayerWidgetUpdater {
 
-  const val ACTION_REFRESH_WIDGETS = "com.aistudio.azkari.action.REFRESH_WIDGETS"
+  const val ACTION_REFRESH_WIDGETS = "com.krsan.azkari.action.REFRESH_WIDGETS"
   private const val WIDGET_CLICK_REQUEST_CODE = 7701
   private const val WIDGET_REFRESH_REQUEST_CODE = 7702
   private const val WIDGET_BOUNDARY_ALARM_CODE = 7703

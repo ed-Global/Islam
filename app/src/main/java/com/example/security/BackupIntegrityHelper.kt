@@ -1,5 +1,6 @@
 package com.example.security
 
+import com.example.BuildConfig
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import javax.crypto.Mac
@@ -14,7 +15,8 @@ object BackupIntegrityHelper {
   const val MAX_TEXT_LENGTH = 200
   const val MAX_KEY_LENGTH = 64
 
-  private const val EXPECTED_APP_ID = "com.aistudio.azkari.rkmqvw"
+  private val EXPECTED_APP_ID: String
+    get() = BuildConfig.APPLICATION_ID
   private const val HMAC_ALGORITHM = "HmacSHA256"
 
   private val CYCLE_KEY_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}:(fajr|dhuhr|asr|maghrib|isha)$")

@@ -7,6 +7,7 @@
     <cloud-backup>
         <exclude domain="file" path="datastore/azkari_install_state.preferences_pb" />
         <exclude domain="file" path="quran_audio" />
+        <exclude domain="file" path="adhan_audio" />
         <exclude domain="file" path="timings" />
         <exclude domain="file" path="ambient_backgrounds" />
         <exclude domain="root" path="cache" />
@@ -14,6 +15,7 @@
     <device-transfer>
         <exclude domain="file" path="datastore/azkari_install_state.preferences_pb" />
         <exclude domain="file" path="quran_audio" />
+        <exclude domain="file" path="adhan_audio" />
         <exclude domain="file" path="timings" />
         <exclude domain="file" path="ambient_backgrounds" />
         <exclude domain="root" path="cache" />

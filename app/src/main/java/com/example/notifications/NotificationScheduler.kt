@@ -18,7 +18,7 @@ object NotificationScheduler {
   private const val KEY_LEGACY_ALARMS_CLEARED = "legacy_alarms_cleared_v1"
   private const val ALARM_CLOCK_SHOW_REQUEST_CODE = 8899
 
-  const val ACTION_TRIGGER_AZKARI_ALARM = "com.aistudio.azkari.action.TRIGGER_ALARM"
+  const val ACTION_TRIGGER_AZKARI_ALARM = "com.krsan.azkari.action.TRIGGER_ALARM"
   const val EXTRA_TYPE_ID = "extra_type_id"
   const val EXTRA_TITLE = "extra_title"
   const val EXTRA_BODY = "extra_body"

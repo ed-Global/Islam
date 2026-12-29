@@ -31,7 +31,10 @@ import com.example.data.AdhkarRepository
 import com.example.model.AdhanMuezzinCatalog
 import com.example.model.AppThemeId
 import com.example.model.AudioPlayerUiState
+import com.example.model.NotificationSoundOption
+import com.example.model.NotificationType
 import com.example.notifications.AdhanAudioManager
+import com.example.notifications.AzkarNotificationManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -66,6 +69,12 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
   private var adhanUsingFallback = false
   private var currentAdhanTitle: String = "الأذان"
   private var currentAdhanMuezzinId: String = AdhanMuezzinCatalog.DEFAULT_ID
+  private var currentAdhanFallbackBody: String = "حان الآن وقت الصلاة"
+  private var currentAdhanFallbackNotifId: Int = ADHAN_FALLBACK_NOTIFICATION_ID
+  private var currentAdhanFallbackSound: NotificationSoundOption = NotificationSoundOption.ADHAN_SHORT
+  private var currentAdhanFallbackTab: String = "PRAYER_TIMES"
+  private var currentAdhanFallbackCategoryId: String? = null
+  private var currentAdhanFallbackCycleKey: String? = null
 
   private val adhanFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
     if (focusChange == AudioManager.AUDIOFOCUS_LOSS && isAdhanActive) {
@@ -175,7 +184,26 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
       ACTION_START_ADHAN -> {
         val title = intent.getStringExtra(EXTRA_ADHAN_TITLE)?.takeIf { it.isNotBlank() } ?: "الأذان"
         val muezzinId = intent.getStringExtra(EXTRA_ADHAN_MUEZZIN_ID) ?: AdhanMuezzinCatalog.DEFAULT_ID
-        startAdhanPlayback(title = title, muezzinId = muezzinId)
+        val fallbackBody = intent.getStringExtra(EXTRA_ADHAN_FALLBACK_BODY)?.takeIf { it.isNotBlank() }
+          ?: "حان الآن وقت الصلاة"
+        val fallbackNotifId = intent.getIntExtra(EXTRA_ADHAN_FALLBACK_NOTIF_ID, ADHAN_FALLBACK_NOTIFICATION_ID)
+        val fallbackSound = AzkarNotificationManager.resolveFallbackAdhanSound(
+          NotificationSoundOption.fromId(intent.getStringExtra(EXTRA_ADHAN_FALLBACK_SOUND_ID)),
+        )
+        val fallbackTab = intent.getStringExtra(EXTRA_ADHAN_FALLBACK_TARGET_TAB)?.takeIf { it.isNotBlank() }
+          ?: "PRAYER_TIMES"
+        val fallbackCat = intent.getStringExtra(EXTRA_ADHAN_FALLBACK_CATEGORY_ID)
+        val fallbackCycle = intent.getStringExtra(EXTRA_ADHAN_FALLBACK_CYCLE_KEY)
+        startAdhanPlayback(
+          title = title,
+          muezzinId = muezzinId,
+          fallbackBody = fallbackBody,
+          fallbackNotifId = fallbackNotifId,
+          fallbackSound = fallbackSound,
+          fallbackTab = fallbackTab,
+          fallbackCategoryId = fallbackCat,
+          fallbackCycleKey = fallbackCycle,
+        )
         return START_NOT_STICKY
       }
       ACTION_STOP_ADHAN -> {
@@ -599,11 +627,26 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
     }
   }
 
-  private fun startAdhanPlayback(title: String, muezzinId: String) {
-    stopAdhanPlayback(stopServiceIfIdle = false)
+  private fun startAdhanPlayback(
+    title: String,
+    muezzinId: String,
+    fallbackBody: String = "حان الآن وقت الصلاة",
+    fallbackNotifId: Int = ADHAN_FALLBACK_NOTIFICATION_ID,
+    fallbackSound: NotificationSoundOption = NotificationSoundOption.ADHAN_SHORT,
+    fallbackTab: String = "PRAYER_TIMES",
+    fallbackCategoryId: String? = null,
+    fallbackCycleKey: String? = null,
+  ) {
+    stopAdhanPlayback(stopServiceIfIdle = false, detachForeground = false)
 
     currentAdhanTitle = title
     currentAdhanMuezzinId = muezzinId
+    currentAdhanFallbackBody = fallbackBody
+    currentAdhanFallbackNotifId = fallbackNotifId
+    currentAdhanFallbackSound = AzkarNotificationManager.resolveFallbackAdhanSound(fallbackSound)
+    currentAdhanFallbackTab = fallbackTab
+    currentAdhanFallbackCategoryId = fallbackCategoryId
+    currentAdhanFallbackCycleKey = fallbackCycleKey
     isAdhanActive = true
     _isAdhanPlaying.value = true
 
@@ -626,12 +669,7 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
       isAdhanForegroundStarted = false
       isAdhanActive = false
       _isAdhanPlaying.value = false
-      if (canPostNotifications()) {
-        runCatching {
-          val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-          nm?.notify(ADHAN_NOTIFICATION_ID, initialNotification)
-        }
-      }
+      postAudibleAdhanFallbackNotification()
       if (!isForegroundStarted && lastState?.activeSurahId == null) {
         stopSelf()
       }
@@ -692,6 +730,7 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
             updateAdhanNotificationFallbackText()
             prepareAndPlayAdhan(localFilePath = null, allowFallback = false)
           } else {
+            postAudibleAdhanFallbackNotification()
             stopAdhanPlayback(stopServiceIfIdle = true)
           }
         }
@@ -713,6 +752,7 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
           updateAdhanNotificationFallbackText()
           prepareAndPlayAdhan(localFilePath = null, allowFallback = false)
         } else {
+          postAudibleAdhanFallbackNotification()
           stopAdhanPlayback(stopServiceIfIdle = true)
         }
         true
@@ -727,8 +767,25 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
         updateAdhanNotificationFallbackText()
         prepareAndPlayAdhan(localFilePath = null, allowFallback = false)
       } else {
+        postAudibleAdhanFallbackNotification()
         stopAdhanPlayback(stopServiceIfIdle = true)
       }
+    }
+  }
+
+  private fun postAudibleAdhanFallbackNotification() {
+    runCatching {
+      AzkarNotificationManager.showNotification(
+        context = applicationContext,
+        type = NotificationType.ADHAN,
+        title = currentAdhanTitle,
+        body = currentAdhanFallbackBody,
+        notificationId = currentAdhanFallbackNotifId,
+        targetTab = currentAdhanFallbackTab,
+        targetCategoryId = currentAdhanFallbackCategoryId,
+        targetCycleKey = currentAdhanFallbackCycleKey,
+        adhanSound = currentAdhanFallbackSound,
+      )
     }
   }
 
@@ -857,7 +914,7 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
     }
   }
 
-  private fun stopAdhanPlayback(stopServiceIfIdle: Boolean) {
+  private fun stopAdhanPlayback(stopServiceIfIdle: Boolean, detachForeground: Boolean = true) {
     releaseAdhanPlayerOnly()
     abandonAdhanAudioFocus()
     releaseAdhanWakeLock()
@@ -865,21 +922,23 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
     adhanUsingFallback = false
     _isAdhanPlaying.value = false
 
-    runCatching {
-      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-      nm?.cancel(ADHAN_NOTIFICATION_ID)
-    }
+    if (detachForeground) {
+      runCatching {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.cancel(ADHAN_NOTIFICATION_ID)
+      }
 
-    if (isAdhanForegroundStarted) {
-      isAdhanForegroundStarted = false
-      val quranState = lastState
-      if (quranState != null && quranState.activeSurahId != null &&
-        QuranAudioLogic.shouldKeepForegroundNotificationPinned(quranState.isPlaying, quranState.isBuffering)
-      ) {
-        startOrUpdateNotification(quranState)
-      } else {
-        runCatching {
-          ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+      if (isAdhanForegroundStarted) {
+        isAdhanForegroundStarted = false
+        val quranState = lastState
+        if (quranState != null && quranState.activeSurahId != null &&
+          QuranAudioLogic.shouldKeepForegroundNotificationPinned(quranState.isPlaying, quranState.isBuffering)
+        ) {
+          startOrUpdateNotification(quranState)
+        } else {
+          runCatching {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+          }
         }
       }
     }
@@ -956,6 +1015,7 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
     const val NOTIFICATION_ID = 4201
     const val ADHAN_CHANNEL_ID = "azkari_adhan_live_playback"
     const val ADHAN_NOTIFICATION_ID = 4205
+    const val ADHAN_FALLBACK_NOTIFICATION_ID = 4206
     private const val ADHAN_WAKELOCK_TIMEOUT_MS = 5 * 60 * 1000L
 
     const val ACTION_OPEN_AUDIO_PLAYER = "com.example.audio.action.OPEN_AUDIO_PLAYER"
@@ -970,16 +1030,42 @@ class QuranPlaybackService : Service(), QuranPlaybackServiceBridge {
     const val ACTION_STOP_ADHAN = "com.example.audio.action.STOP_ADHAN"
     const val EXTRA_ADHAN_TITLE = "com.example.audio.extra.ADHAN_TITLE"
     const val EXTRA_ADHAN_MUEZZIN_ID = "com.example.audio.extra.ADHAN_MUEZZIN_ID"
+    const val EXTRA_ADHAN_FALLBACK_BODY = "com.example.audio.extra.ADHAN_FALLBACK_BODY"
+    const val EXTRA_ADHAN_FALLBACK_NOTIF_ID = "com.example.audio.extra.ADHAN_FALLBACK_NOTIF_ID"
+    const val EXTRA_ADHAN_FALLBACK_SOUND_ID = "com.example.audio.extra.ADHAN_FALLBACK_SOUND_ID"
+    const val EXTRA_ADHAN_FALLBACK_TARGET_TAB = "com.example.audio.extra.ADHAN_FALLBACK_TARGET_TAB"
+    const val EXTRA_ADHAN_FALLBACK_CATEGORY_ID = "com.example.audio.extra.ADHAN_FALLBACK_CATEGORY_ID"
+    const val EXTRA_ADHAN_FALLBACK_CYCLE_KEY = "com.example.audio.extra.ADHAN_FALLBACK_CYCLE_KEY"
 
     private val _isAdhanPlaying = MutableStateFlow(false)
     val isAdhanPlaying: StateFlow<Boolean> = _isAdhanPlaying.asStateFlow()
 
-    fun startFullAdhan(context: Context, title: String, muezzinId: String): Boolean {
+    fun startFullAdhan(
+      context: Context,
+      title: String,
+      muezzinId: String,
+      fallbackBody: String = "حان الآن وقت الصلاة",
+      fallbackNotifId: Int = ADHAN_FALLBACK_NOTIFICATION_ID,
+      fallbackSound: NotificationSoundOption = NotificationSoundOption.ADHAN_SHORT,
+      fallbackTargetTab: String = "PRAYER_TIMES",
+      fallbackCategoryId: String? = null,
+      fallbackCycleKey: String? = null,
+    ): Boolean {
       return try {
         val intent = Intent(context, QuranPlaybackService::class.java).apply {
           action = ACTION_START_ADHAN
           putExtra(EXTRA_ADHAN_TITLE, title)
           putExtra(EXTRA_ADHAN_MUEZZIN_ID, muezzinId)
+          putExtra(EXTRA_ADHAN_FALLBACK_BODY, fallbackBody)
+          putExtra(EXTRA_ADHAN_FALLBACK_NOTIF_ID, fallbackNotifId)
+          putExtra(EXTRA_ADHAN_FALLBACK_SOUND_ID, AzkarNotificationManager.resolveFallbackAdhanSound(fallbackSound).id)
+          putExtra(EXTRA_ADHAN_FALLBACK_TARGET_TAB, fallbackTargetTab)
+          if (!fallbackCategoryId.isNullOrBlank()) {
+            putExtra(EXTRA_ADHAN_FALLBACK_CATEGORY_ID, fallbackCategoryId)
+          }
+          if (!fallbackCycleKey.isNullOrBlank()) {
+            putExtra(EXTRA_ADHAN_FALLBACK_CYCLE_KEY, fallbackCycleKey)
+          }
         }
         ContextCompat.startForegroundService(context, intent)
         true

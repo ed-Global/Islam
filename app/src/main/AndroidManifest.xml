@@ -74,7 +74,7 @@
             android:label="@string/widget_next_prayer_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.aistudio.azkari.action.REFRESH_WIDGETS" />
+                <action android:name="com.krsan.azkari.action.REFRESH_WIDGETS" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -88,7 +88,7 @@
             android:label="@string/widget_prayer_times_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.aistudio.azkari.action.REFRESH_WIDGETS" />
+                <action android:name="com.krsan.azkari.action.REFRESH_WIDGETS" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

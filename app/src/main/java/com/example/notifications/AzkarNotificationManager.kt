@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -53,11 +54,28 @@ object AzkarNotificationManager {
     return pm.isIgnoringBatteryOptimizations(context.packageName)
   }
 
-  private const val ADHAN_SOUND_CHANNEL_SUFFIX = "_v2"
-  private val LEGACY_ADHAN_CHANNEL_IDS = listOf(
+  private const val ADHAN_SOUND_CHANNEL_SUFFIX = "_v3"
+  internal val LEGACY_ADHAN_CHANNEL_IDS = listOf(
     "azkari_adhan_takbeer",
     "azkari_adhan_short",
+    "azkari_adhan_adhan_short",
+    "azkari_adhan_abdulbasit_short",
+    "azkari_adhan_deghreri_short",
+    "azkari_adhan_takbeer_v2",
+    "azkari_adhan_adhan_short_v2",
+    "azkari_adhan_abdulbasit_short_v2",
+    "azkari_adhan_deghreri_short_v2",
+    "azkari_adhan_short_v2",
+    "azkari_adhan_abdulbasit_v2",
+    "azkari_adhan_deghreri_v2",
   )
+
+  fun resolveFallbackAdhanSound(adhanSound: NotificationSoundOption): NotificationSoundOption =
+    if (adhanSound != NotificationSoundOption.DEFAULT) {
+      adhanSound
+    } else {
+      NotificationSoundOption.ADHAN_SHORT
+    }
 
   fun channelIdFor(
     type: NotificationType,
@@ -123,8 +141,8 @@ object AzkarNotificationManager {
       if (manager.getNotificationChannel(variantChannelId) == null) {
         val soundUri = resolveSoundUri(context, adhanSound)
         val audioAttributes = AudioAttributes.Builder()
-          .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-          .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+          .setUsage(AudioAttributes.USAGE_ALARM)
+          .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
           .build()
         val channel = NotificationChannel(
           variantChannelId,
@@ -209,7 +227,7 @@ object AzkarNotificationManager {
 
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O && type == NotificationType.ADHAN) {
       resolveSoundUri(context, adhanSound)?.let { uri ->
-        builder.setSound(uri)
+        builder.setSound(uri, AudioManager.STREAM_ALARM)
       }
     }
 

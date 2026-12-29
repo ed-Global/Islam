@@ -76,7 +76,7 @@ class AdhanPreviewAndExactAlarmOnboardingTest {
     }
     assertEquals(nonDefault.size, channels.toSet().size)
     channels.forEach { ch ->
-      assertTrue("Expected _v2 channel suffix for $ch", ch.endsWith("_v2"))
+      assertTrue("Expected _v3 channel suffix for $ch", ch.endsWith("_v3"))
       assertNotEquals(NotificationType.ADHAN.channelId, ch)
     }
     nonDefault.forEach { opt ->

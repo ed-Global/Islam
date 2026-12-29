@@ -8,7 +8,7 @@ import javax.crypto.spec.SecretKeySpec
 
 object IntentSecurityHelper {
 
-  const val ACTION_OPEN_NOTIFICATION = "com.aistudio.azkari.action.OPEN_NOTIFICATION"
+  const val ACTION_OPEN_NOTIFICATION = "com.krsan.azkari.action.OPEN_NOTIFICATION"
   const val EXTRA_INTENT_AUTH_TAG = "extra_intent_auth_tag"
 
   private const val HMAC_ALGORITHM = "HmacSHA256"
